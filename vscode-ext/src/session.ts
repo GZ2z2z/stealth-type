@@ -69,8 +69,8 @@ export class TypingSession {
   private item: WordbankItem | null = null;
   private lineId = '';
   private cursorIndex = 0;
+  private typedChars: string[] = [];
   private states: CharState[] = [];
-  private currentHasError = false;
   private missedIndices = new Set<number>();
 
   private lineKeystrokes = 0;
@@ -94,8 +94,8 @@ export class TypingSession {
     this.item = item;
     this.lineId = lineId;
     this.cursorIndex = 0;
+    this.typedChars = [];
     this.states = new Array(item.targetText.length).fill('pending');
-    this.currentHasError = false;
     this.missedIndices.clear();
     this.lineKeystrokes = 0;
     this.lineErrors = 0;
@@ -111,13 +111,31 @@ export class TypingSession {
     if (!this.item) {
       return null;
     }
-    return buildLineView(this.item, this.cursorIndex, this.states, this.currentHasError);
+    return buildLineView(this.item, this.cursorIndex, this.typedChars, this.states);
   }
 
   public getLiveCpm(): number {
-    const totalChars = this.sessionChars + this.cursorIndex;
+    let currentCorrect = 0;
+    if (this.item) {
+      for (let i = 0; i < this.cursorIndex; i++) {
+        if (this.typedChars[i] === this.item.targetText[i]) {
+          currentCorrect++;
+        }
+      }
+    }
+    const totalChars = this.sessionChars + currentCorrect;
     const totalMs = this.sessionDurationMs + this.lineActiveMs;
     return calcCpm(totalChars, totalMs);
+  }
+
+  public handleBackspace(): boolean {
+    if (!this.item || this.cursorIndex <= 0) {
+      return false;
+    }
+    this.cursorIndex--;
+    this.typedChars.pop();
+    this.states[this.cursorIndex] = 'pending';
+    return true;
   }
 
   public handleTextBurst(text: string): KeystrokeOutcome[] {
@@ -160,11 +178,13 @@ export class TypingSession {
     const idx = this.cursorIndex;
     this.lineKeystrokes++;
 
+    // Record actual typed char and advance cursor (user backspaces manually to fix errors)
+    this.typedChars.push(ch);
+    this.cursorIndex++;
+
     if (ch === expected) {
       const wasCorrected = this.missedIndices.has(idx);
       this.states[idx] = wasCorrected ? 'corrected' : 'correct';
-      this.currentHasError = false;
-      this.cursorIndex++;
 
       const event: KeystrokeEventData = {
         bankId: this.bankId,
@@ -180,10 +200,14 @@ export class TypingSession {
         latencyMs
       };
 
-      if (this.cursorIndex >= this.item.targetText.length) {
+      const allMatch =
+        this.cursorIndex >= this.item.targetText.length &&
+        !this.states.some((s) => s === 'error');
+
+      if (allMatch) {
         const charCount = this.item.targetText.length;
         const correctedCount = this.missedIndices.size;
-        const firstTryCorrect = charCount - correctedCount;
+        const firstTryCorrect = Math.max(0, charCount - correctedCount);
         const cpm = calcCpm(charCount, this.lineActiveMs);
         const wpm = Math.round((cpm / 5) * 10) / 10;
         const accuracy = charCount > 0 ? firstTryCorrect / charCount : 1;
@@ -223,9 +247,9 @@ export class TypingSession {
       return { accepted: true, ignored: false, lineCompleted: false, event };
     }
 
-    // Wrong key:原地重敲 — stay at current index, mark error (red)
+    // Wrong key: print actual char with red background and advance; user presses Backspace to fix
     this.missedIndices.add(idx);
-    this.currentHasError = true;
+    this.states[idx] = 'error';
     this.lineErrors++;
 
     const event: KeystrokeEventData = {
@@ -247,15 +271,19 @@ export class TypingSession {
 
   public finishSession(): SessionSummaryData {
     // Include any in-progress typed chars if the line was partially completed
-    if (this.item && this.cursorIndex > 0 && this.cursorIndex < this.item.targetText.length) {
+    if (this.item && (this.cursorIndex > 0 || this.lineKeystrokes > 0) && this.cursorIndex < this.item.targetText.length) {
+      let partialCorrect = 0;
       let partialCorrected = 0;
-      for (const idx of this.missedIndices) {
-        if (idx < this.cursorIndex) {
-          partialCorrected++;
+      for (let i = 0; i < this.cursorIndex; i++) {
+        if (this.typedChars[i] === this.item.targetText[i]) {
+          partialCorrect++;
+          if (this.missedIndices.has(i)) {
+            partialCorrected++;
+          }
         }
       }
       this.sessionDurationMs += this.lineActiveMs;
-      this.sessionChars += this.cursorIndex;
+      this.sessionChars += partialCorrect;
       this.sessionKeystrokes += this.lineKeystrokes;
       this.sessionErrors += this.lineErrors;
       this.sessionCorrected += partialCorrected;

@@ -63,8 +63,8 @@ function needsMixedGap(left: TokenKind, right: TokenKind): boolean {
 export function buildLineView(
   item: WordbankItem,
   cursorIndex: number,
-  states: CharState[],
-  currentHasError: boolean
+  typedChars: string[],
+  states: CharState[]
 ): LineView {
   const targetLen = item.targetText.length;
   const slots: VisualSlot[] = [];
@@ -104,25 +104,32 @@ export function buildLineView(
     keyOffset = endKeyIndex;
   }
 
-  // Way A: show already-typed letters plus only the single next letter
-  const visibleCount = targetLen === 0 ? 0 : Math.min(cursorIndex + 1, targetLen);
+  // Render typed characters (actual typed char, green/yellow/red) plus a blank highlighted slot for the next letter
   const visibleKeys: KeyCharView[] = [];
-  for (let i = 0; i < visibleCount; i++) {
-    let state: CharState = states[i] ?? 'pending';
-    if (i === cursorIndex) {
-      state = currentHasError ? 'error' : 'pending';
-    }
+  const typedCount = Math.min(cursorIndex, targetLen);
+  for (let i = 0; i < typedCount; i++) {
     visibleKeys.push({
       index: i,
-      ch: item.targetText[i],
-      state,
+      ch: typedChars[i] ?? ' ',
+      state: states[i] ?? 'pending',
       padRightCh: tokenPadAfter.get(i) ?? 0
     });
   }
+  if (cursorIndex < targetLen) {
+    visibleKeys.push({
+      index: cursorIndex,
+      ch: ' ',
+      state: 'pending',
+      padRightCh: tokenPadAfter.get(cursorIndex) ?? 0
+    });
+  }
 
-  const fingerLabel = cursorIndex < targetLen
-    ? getFingerInfo(item.targetText[cursorIndex]).label
-    : '';
+  let fingerLabel = '';
+  if (cursorIndex < targetLen) {
+    fingerLabel = getFingerInfo(item.targetText[cursorIndex]).label;
+  } else if (states.slice(0, targetLen).some((s) => s === 'error')) {
+    fingerLabel = '退格';
+  }
 
   return {
     slots,

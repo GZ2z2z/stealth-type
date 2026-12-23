@@ -34,6 +34,10 @@
         "title": "StealthType: 打开打字监控软件"
       },
       {
+        "command": "stealthType.backspace",
+        "title": "StealthType: 练习行退格删除"
+      },
+      {
         "command": "stealthType.blockKey",
         "title": "StealthType: 拦截练习行编辑键"
       }
@@ -50,7 +54,7 @@
         "when": "editorTextFocus"
       },
       {
-        "command": "stealthType.blockKey",
+        "command": "stealthType.backspace",
         "key": "backspace",
         "when": "editorTextFocus && stealthType.onInputLine"
       },

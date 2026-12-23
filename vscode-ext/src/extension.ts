@@ -54,7 +54,8 @@ class StealthTypeController implements vscode.Disposable {
 
     registerKeyCapture(context, {
       shouldIntercept: () => this.isCurrentlyOnInputLine(),
-      onText: (text) => this.handleTypedText(text)
+      onText: (text) => this.handleTypedText(text),
+      onBackspace: () => this.handleBackspace()
     });
 
     this.disposables.push(
@@ -361,6 +362,16 @@ class StealthTypeController implements vscode.Disposable {
       this.switchBank();
     } else if (picked.action === 'monitor') {
       this.openMonitor();
+    }
+  }
+
+  private handleBackspace(): void {
+    if (!this.session || !this.active) {
+      return;
+    }
+    if (this.session.handleBackspace()) {
+      this.renderCurrent();
+      this.updateStatusBar();
     }
   }
 

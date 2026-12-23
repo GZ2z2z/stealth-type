@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 export interface KeyCaptureHandlers {
   shouldIntercept: () => boolean;
   onText: (text: string) => void;
+  onBackspace: () => void;
 }
 
 export function registerKeyCapture(
@@ -23,8 +24,18 @@ export function registerKeyCapture(
   );
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('stealthType.backspace', () => {
+      if (!handlers.shouldIntercept()) {
+        return vscode.commands.executeCommand('deleteLeft');
+      }
+      handlers.onBackspace();
+      return undefined;
+    })
+  );
+
+  context.subscriptions.push(
     vscode.commands.registerCommand('stealthType.blockKey', () => {
-      // Intentionally swallow Backspace/Delete/Enter/Tab while cursor is on Line L+2
+      // Intentionally swallow Delete/Enter/Tab while cursor is on Line L+2
       return undefined;
     })
   );
