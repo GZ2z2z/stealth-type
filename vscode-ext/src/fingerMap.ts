@@ -7,6 +7,7 @@ export interface FingerInfo {
   shiftFinger: FingerCode | null;
   label: string;
   baseKey: string;
+  direction: string;
 }
 
 // 10-finger left-to-right numbering matching user specification:
@@ -71,18 +72,39 @@ function getBaseKeyAndShift(ch: string): { baseKey: string; shifted: boolean } {
   return { baseKey: ch, shifted: false };
 }
 
+// Relative reach direction from home row (a s d f j k l ;)
+const BASE_KEY_DIRECTION: Record<string, string> = {
+  // Home row anchors — no reach needed
+  'a': '', 's': '', 'd': '', 'f': '', 'j': '', 'k': '', 'l': '', ';': '', ' ': '',
+  // Same-row sideways
+  'g': '→', 'h': '←', "'": '→',
+  // Upper row (+1)
+  'q': '↑', 'w': '↑', 'e': '↑', 'r': '↑', 't': '↗',
+  'y': '↖', 'u': '↑', 'i': '↑', 'o': '↑', 'p': '↑',
+  '[': '↗', ']': '↗2', '\\': '↗3',
+  // Lower row (-1)
+  'z': '↓', 'x': '↓', 'c': '↓', 'v': '↓', 'b': '↘',
+  'n': '↙', 'm': '↓', ',': '↓', '.': '↓', '/': '↓',
+  // Number / top row (+2)
+  '`': '↖2', '1': '↑2', '2': '↑2', '3': '↑2', '4': '↑2', '5': '↗2',
+  '6': '↖2', '7': '↑2', '8': '↑2', '9': '↑2', '0': '↑2',
+  '-': '↑2→', '=': '↑2→2'
+};
+
 export function getFingerInfo(ch: string): FingerInfo {
   const { baseKey, shifted } = getBaseKeyAndShift(ch);
   const finger: FingerCode = BASE_KEY_FINGER[baseKey] ?? '右5';
+  const direction = BASE_KEY_DIRECTION[baseKey] ?? '';
   if (!shifted) {
-    return { finger, shiftFinger: null, label: finger, baseKey };
+    return { finger, shiftFinger: null, label: finger, baseKey, direction };
   }
   const shiftFinger: FingerCode = finger.startsWith('左') ? '右5' : '左1';
   return {
     finger,
     shiftFinger,
     label: `${shiftFinger}+${finger}`,
-    baseKey
+    baseKey,
+    direction
   };
 }
 

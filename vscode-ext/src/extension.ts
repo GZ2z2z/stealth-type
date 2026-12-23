@@ -4,6 +4,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import * as vscode from 'vscode';
 import { applyLineDelta, computeAnchorLines, isCursorOnInputLine } from './anchorTracker';
+import { AutoCoach, AutoCoachSnapshot } from './autoCoach';
 import { getCommentSyntax } from './commentSyntax';
 import { registerKeyCapture } from './keyCapture';
 import { StealthRenderer } from './renderer';
@@ -23,6 +24,8 @@ class StealthTypeController implements vscode.Disposable {
   private staticBanks: Wordbank[] = [];
   private weakProfile: WeaknessProfile = analyzeWeaknesses(getDataDir());
   private weakLinesCompleted = 0;
+  private autoMode = true;
+  private autoCoach: AutoCoach;
   private currentBank: Wordbank | null = null;
   private lastItemIndex = -1;
 
@@ -56,7 +59,14 @@ class StealthTypeController implements vscode.Disposable {
     this.statusBar.tooltip = 'StealthType 隐蔽指法练习 (Alt+R 开始/结束 · Alt+T 切换词库)';
     this.disposables.push(this.statusBar);
 
+    const savedCoach = context.globalState.get<AutoCoachSnapshot>('stealthType.autoCoachSnapshot');
+    this.autoCoach = AutoCoach.fromSnapshot(savedCoach);
+    this.autoMode = vscode.workspace.getConfiguration('stealthType').get<boolean>('autoCoach', true);
+
     this.reloadBanks();
+    if (this.autoMode) {
+      this.syncCurrentBankToAutoCoach();
+    }
     this.updateStatusBar();
     this.statusBar.show();
 
@@ -118,7 +128,8 @@ class StealthTypeController implements vscode.Disposable {
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (
           (e.affectsConfiguration('stealthType.showFingerHint') ||
-            e.affectsConfiguration('stealthType.fingerHintMode')) &&
+            e.affectsConfiguration('stealthType.fingerHintMode') ||
+            e.affectsConfiguration('stealthType.showDirectionHint')) &&
           this.active
         ) {
           this.scheduleSmartHintTimer();
@@ -147,7 +158,94 @@ class StealthTypeController implements vscode.Disposable {
     }
   }
 
+  private findBankById(id: string): Wordbank | null {
+    return this.banks.find((b) => b.id === id) ?? this.banks[0] ?? null;
+  }
+
+  private saveCoachState(): void {
+    void this.context.globalState.update('stealthType.autoCoachSnapshot', this.autoCoach.getSnapshot());
+  }
+
+  private syncCurrentBankToAutoCoach(): void {
+    this.autoCoach.ensureDate();
+    const stage = this.autoCoach.getCurrentStage();
+    if (stage.bankId === 'weak-drill') {
+      this.refreshWeakDrillBank();
+    }
+    this.currentBank = this.findBankById(stage.bankId);
+  }
+
+  public startAutoCoach(resetToday = false): void {
+    this.autoMode = true;
+    if (resetToday) {
+      this.autoCoach.resetToday();
+      this.saveCoachState();
+    }
+    if (this.staticBanks.length === 0) {
+      this.reloadBanks();
+    }
+    this.syncCurrentBankToAutoCoach();
+    this.lastItemIndex = -1;
+    const stage = this.autoCoach.getCurrentStage();
+
+    if (this.active) {
+      this.finishCurrentSession();
+      this.startNewSessionForCurrentBank();
+    } else {
+      this.toggle();
+    }
+    this.updateStatusBar();
+    vscode.window.setStatusBarMessage(
+      `StealthType 自动模式 [${stage.stageIndex + 1}/${stage.totalStages}]：${stage.label}（${stage.tip}）`,
+      3500
+    );
+  }
+
+  public async selectBank(): Promise<void> {
+    if (this.staticBanks.length === 0) {
+      this.reloadBanks();
+    } else {
+      this.refreshWeakDrillBank();
+    }
+    const items = [
+      {
+        label: '$(rocket) 自动强化模式（默认推荐）',
+        description: this.autoCoach.getStatusLabel(),
+        detail: '按「数字区域 → 符号区域 → 右 Shift → 左 Shift → 强化弱项 → 英文代码 → 中文混打」自动推进',
+        bankId: '__auto__'
+      },
+      ...this.banks.map((b) => ({
+        label: b.id === 'weak-drill' ? '$(target) 强化弱项' : b.name,
+        description: b.id === 'weak-drill' ? this.weakProfile.summaryText : `${b.items.length} 条`,
+        detail: b.id === this.currentBank?.id && !this.autoMode ? '当前练习中' : undefined,
+        bankId: b.id
+      }))
+    ];
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder: '手动选择词库（或切回自动强化模式）'
+    });
+    if (!picked) {
+      return;
+    }
+    if (picked.bankId === '__auto__') {
+      this.startAutoCoach(false);
+      return;
+    }
+    this.autoMode = false;
+    this.currentBank = this.findBankById(picked.bankId);
+    this.lastItemIndex = -1;
+    if (this.active) {
+      this.finishCurrentSession();
+      this.startNewSessionForCurrentBank();
+    } else {
+      this.toggle();
+    }
+    this.updateStatusBar();
+    vscode.window.setStatusBarMessage(`StealthType: 手动词库「${this.currentBank?.name ?? ''}」`, 2500);
+  }
+
   public startWeakDrill(): void {
+    this.autoMode = false;
     if (this.staticBanks.length === 0) {
       this.reloadBanks();
     } else {
@@ -328,7 +426,8 @@ class StealthTypeController implements vscode.Disposable {
     if (!this.active || !this.anchorEditor || !this.session) {
       return;
     }
-    const view = this.session.getView();
+    const showDir = vscode.workspace.getConfiguration('stealthType').get<boolean>('showDirectionHint', true);
+    const view = this.session.getView(showDir);
     if (!view) {
       return;
     }
@@ -346,8 +445,9 @@ class StealthTypeController implements vscode.Disposable {
 
   private updateStatusBar(): void {
     const bankName = this.currentBank?.name ?? '无词库';
+    const label = this.autoMode ? this.autoCoach.getStatusLabel() : bankName;
     if (!this.active || !this.session) {
-      this.statusBar.text = `$(keyboard) ST · ${bankName}`;
+      this.statusBar.text = `$(keyboard) ST · ${label}`;
       return;
     }
     const cpm = Math.round(this.session.getLiveCpm());
@@ -355,11 +455,11 @@ class StealthTypeController implements vscode.Disposable {
       this.recentAccuracies.length >= 2 &&
       this.recentAccuracies.slice(-2).every((a) => a < 0.93);
     if (paceLow) {
-      this.statusBar.text = `$(keyboard) ST · ${bankName} · 放慢节奏稳准度`;
+      this.statusBar.text = `$(keyboard) ST · ${label} · 放慢稳准度`;
     } else {
       this.statusBar.text = cpm > 0
-        ? `$(keyboard) ST · ${bankName} · ${cpm} CPM`
-        : `$(keyboard) ST · ${bankName}`;
+        ? `$(keyboard) ST · ${label} · ${cpm} CPM`
+        : `$(keyboard) ST · ${label}`;
     }
   }
 
@@ -409,8 +509,18 @@ class StealthTypeController implements vscode.Disposable {
     const targetPos = new vscode.Position(this.inputLine, inputText.length);
     editor.selection = new vscode.Selection(targetPos, targetPos);
 
+    if (this.autoMode) {
+      this.syncCurrentBankToAutoCoach();
+    }
     this.startNewSessionForCurrentBank();
     this.syncContextKeys();
+    if (this.autoMode) {
+      const stage = this.autoCoach.getCurrentStage();
+      vscode.window.setStatusBarMessage(
+        `StealthType 自动模式 [${stage.stageIndex + 1}/${stage.totalStages}]：${stage.label}（${stage.tip}）`,
+        3500
+      );
+    }
   }
 
   public stopSession(message?: string): void {
@@ -435,6 +545,7 @@ class StealthTypeController implements vscode.Disposable {
     if (this.banks.length === 0) {
       return;
     }
+    this.autoMode = false;
     this.currentBank = pickRandomBank(this.banks, this.currentBank?.id ?? null);
     if (this.currentBank.id === 'weak-drill') {
       this.refreshWeakDrillBank();
@@ -448,7 +559,7 @@ class StealthTypeController implements vscode.Disposable {
     }
     this.updateStatusBar();
     const extra = this.currentBank.id === 'weak-drill' ? ` [${this.weakProfile.summaryText}]` : '';
-    vscode.window.setStatusBarMessage(`StealthType: 已切换词库「${this.currentBank.name}」${extra}`, 2800);
+    vscode.window.setStatusBarMessage(`StealthType: 已切至手动词库「${this.currentBank.name}」${extra}`, 2800);
   }
 
   public openMonitor(): void {
@@ -477,6 +588,16 @@ class StealthTypeController implements vscode.Disposable {
         action: 'toggle'
       },
       {
+        label: '$(rocket) 自动强化模式（每日全套）',
+        description: this.autoMode ? `当前 · ${this.autoCoach.getStatusLabel()}` : this.autoCoach.getStatusLabel(),
+        action: 'auto'
+      },
+      {
+        label: '$(list-unordered) 手动选择词库...',
+        description: this.autoMode ? '当前为自动模式' : `当前：${this.currentBank?.name ?? '无'}`,
+        action: 'select'
+      },
+      {
         label: '$(target) 强化弱项锻炼',
         description: `${this.weakProfile.summaryText} · Alt+W`,
         action: 'weak'
@@ -488,7 +609,7 @@ class StealthTypeController implements vscode.Disposable {
       },
       {
         label: '$(refresh) 随机切换词库',
-        description: `当前：${this.currentBank?.name ?? '无'} · Alt+T`,
+        description: 'Alt+T',
         action: 'switch'
       },
       {
@@ -503,6 +624,10 @@ class StealthTypeController implements vscode.Disposable {
     }
     if (picked.action === 'toggle') {
       this.toggle();
+    } else if (picked.action === 'auto') {
+      this.startAutoCoach(false);
+    } else if (picked.action === 'select') {
+      await this.selectBank();
     } else if (picked.action === 'weak') {
       this.startWeakDrill();
     } else if (picked.action === 'hint') {
@@ -574,6 +699,28 @@ class StealthTypeController implements vscode.Disposable {
             }
           }
         });
+        if (this.autoMode) {
+          const step = this.autoCoach.recordLineComplete();
+          this.saveCoachState();
+          if (step.stageChanged) {
+            this.finishCurrentSession();
+            this.syncCurrentBankToAutoCoach();
+            this.lastItemIndex = -1;
+            this.startNewSessionForCurrentBank();
+            if (step.dailyRoundCompleted) {
+              vscode.window.setStatusBarMessage(
+                `StealthType: 今日 7 阶段全套强化完成！已自动进入自适应循环（${step.nextStage.label}）`,
+                4000
+              );
+            } else {
+              vscode.window.setStatusBarMessage(
+                `StealthType 自动进阶 [${step.nextStage.stageIndex + 1}/${step.nextStage.totalStages}]：${step.nextStage.label}（${step.nextStage.tip}）`,
+                3500
+              );
+            }
+            return;
+          }
+        }
         this.nextLine();
         return;
       }
@@ -611,6 +758,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('stealthType.toggle', () => controller?.toggle()),
     vscode.commands.registerCommand('stealthType.switchBank', () => controller?.switchBank()),
     vscode.commands.registerCommand('stealthType.weakDrill', () => controller?.startWeakDrill()),
+    vscode.commands.registerCommand('stealthType.selectBank', () => controller?.selectBank()),
+    vscode.commands.registerCommand('stealthType.startAutoCoach', () => controller?.startAutoCoach(false)),
     vscode.commands.registerCommand('stealthType.cycleHintMode', () => controller?.cycleHintMode()),
     vscode.commands.registerCommand('stealthType.openMonitor', () => controller?.openMonitor()),
     vscode.commands.registerCommand('stealthType.statusMenu', () => controller?.showStatusMenu())

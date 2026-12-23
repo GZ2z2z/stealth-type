@@ -115,11 +115,11 @@ export class TypingSession {
     return this.item;
   }
 
-  public getView(): LineView | null {
+  public getView(showDirectionHint = true): LineView | null {
     if (!this.item) {
       return null;
     }
-    return buildLineView(this.item, this.cursorIndex, this.typedChars, this.states);
+    return buildLineView(this.item, this.cursorIndex, this.typedChars, this.states, showDirectionHint);
   }
 
   public getLiveCpm(): number {

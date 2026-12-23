@@ -26,6 +26,10 @@ fn finger_name(code: &str) -> &'static str {
 
 fn bank_display_name(bank_id: &str) -> &'static str {
     match bank_id {
+        "num-ladder" => "数字区域回弹",
+        "pinky-symbols" => "符号区域回弹",
+        "right-shift" => "右 Shift 专项",
+        "left-shift" => "左 Shift 专项",
         "zh-common" => "中文常用",
         "zh-words" => "中文高频词",
         "zh-literature" => "诗词成语",
@@ -501,8 +505,8 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
         });
     } else {
         prescription.push(PrescriptionStep {
-            title: "热身归位 · 标准十指基准位".to_string(),
-            detail: "保持手腕平直不低头，稳住 97% 一次准确率建立肌肉记忆".to_string(),
+            title: "热身归位 · 自动 7 阶段全套强化".to_string(),
+            detail: "按数字区域 → 符号区域 → 右 Shift → 左 Shift → 强化弱项 → 英文 → 中文自动推进".to_string(),
             minutes: 3,
             shortcut: "Alt+R".to_string(),
         });
@@ -894,6 +898,10 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
 pub fn get_wordbank_stats(db: &AppDb) -> Result<WordbankOverview, String> {
     let conn = db.conn.lock().expect("db mutex poisoned");
     let builtin_order = [
+        "num-ladder",
+        "pinky-symbols",
+        "right-shift",
+        "left-shift",
         "zh-common",
         "zh-words",
         "zh-literature",
@@ -1255,7 +1263,7 @@ mod tests {
         assert!((ov.avg_cpm - 190.0).abs() < 0.1);
 
         let wb = get_wordbank_stats(&db).unwrap();
-        assert_eq!(wb.banks.len(), 11);
+        assert_eq!(wb.banks.len(), 15);
         let zh = wb.banks.iter().find(|b| b.bank_id == "zh-common").unwrap();
         assert_eq!(zh.total_chars, 19);
         assert_eq!(zh.total_hanzi, 7);

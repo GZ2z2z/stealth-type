@@ -23,7 +23,7 @@ export function WordbanksView({ data }: WordbanksViewProps) {
       <div className="page-header">
         <div>
           <h1 className="page-title">词库统计</h1>
-          <p className="page-sub">在 VS Code 中按 Alt+T 可随机切换下列 10 大内置词库及动态「强化弱项」词典</p>
+          <p className="page-sub">默认 Alt+R 进入每日 7 阶段自动强化模式；按 Alt+T 或点状态栏菜单可手动切换 14 大内置词库及动态「强化弱项」</p>
         </div>
       </div>
 

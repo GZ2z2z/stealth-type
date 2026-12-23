@@ -26,7 +26,7 @@ test('Way A keeps typed chars and shows a blank highlighted slot for the next le
   // Next letter itself is hidden: empty highlighted slot
   assert.equal(view.visibleKeys[2].ch, ' ');
   assert.equal(view.visibleKeys[2].state, 'pending');
-  assert.equal(view.fingerLabel, '左3'); // 'e' = 左3
+  assert.equal(view.fingerLabel, '左3↑'); // 'e' = 左3↑
   assert.equal(view.slots[0].isHighlighted, true);
   assert.equal(view.slots[1].isHighlighted, false);
 });

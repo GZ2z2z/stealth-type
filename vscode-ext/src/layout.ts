@@ -64,7 +64,8 @@ export function buildLineView(
   item: WordbankItem,
   cursorIndex: number,
   typedChars: string[],
-  states: CharState[]
+  states: CharState[],
+  showDirectionHint = true
 ): LineView {
   const targetLen = item.targetText.length;
   const slots: VisualSlot[] = [];
@@ -126,7 +127,10 @@ export function buildLineView(
 
   let fingerLabel = '';
   if (cursorIndex < targetLen) {
-    fingerLabel = getFingerInfo(item.targetText[cursorIndex]).label;
+    const info = getFingerInfo(item.targetText[cursorIndex]);
+    fingerLabel = showDirectionHint && info.direction
+      ? `${info.label}${info.direction}`
+      : info.label;
   } else if (states.slice(0, targetLen).some((s) => s === 'error')) {
     fingerLabel = '退格';
   }

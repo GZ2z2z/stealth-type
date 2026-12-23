@@ -1,0 +1,219 @@
+export interface AutoCoachStageDef {
+  id: string;
+  label: string;
+  bankPool: string[];
+  targetLines: number;
+  tip: string;
+}
+
+export interface AutoCoachSnapshot {
+  date: string;
+  stageIndex: number;
+  lineInStage: number;
+  roundCompleted: boolean;
+  cycleCount: number;
+}
+
+export interface AutoCoachStageInfo {
+  stageIndex: number;
+  totalStages: number;
+  label: string;
+  bankId: string;
+  targetLines: number;
+  lineInStage: number;
+  tip: string;
+  roundCompleted: boolean;
+}
+
+export interface AutoCoachStepResult {
+  stageChanged: boolean;
+  dailyRoundCompleted: boolean;
+  nextStage: AutoCoachStageInfo;
+}
+
+export const AUTO_COACH_STAGES: readonly AutoCoachStageDef[] = [
+  {
+    id: 'numbers',
+    label: '数字区域',
+    bankPool: ['num-ladder'],
+    targetLines: 3,
+    tip: '伸指敲顶排数字后立刻弹回 F/J 基准位'
+  },
+  {
+    id: 'pinky',
+    label: '符号区域',
+    bankPool: ['pinky-symbols'],
+    targetLines: 3,
+    tip: '以 ; 和 Enter/Backspace 边缘作触觉锚点练 [] \\ / \' - ='
+  },
+  {
+    id: 'rshift',
+    label: '右 Shift',
+    bankPool: ['right-shift'],
+    targetLines: 3,
+    tip: '左手字母与 !@#$% 一律用右小指压 Shift'
+  },
+  {
+    id: 'lshift',
+    label: '左 Shift',
+    bankPool: ['left-shift'],
+    targetLines: 3,
+    tip: '右手字母与 ^&*()_+{}|:"<>? 一律用左小指压 Shift'
+  },
+  {
+    id: 'weak',
+    label: '强化弱项',
+    bankPool: ['weak-drill'],
+    targetLines: 4,
+    tip: '自动聚集你错率最高的词、单键与二连键'
+  },
+  {
+    id: 'english',
+    label: '英文与代码',
+    bankPool: ['en-words', 'en-tech'],
+    targetLines: 3,
+    tip: '放稳节奏，保持 96%+ 准度流畅输入英文与代码'
+  },
+  {
+    id: 'chinese',
+    label: '中文与混打',
+    bankPool: ['zh-common', 'zh-words', 'mixed-all'],
+    targetLines: 4,
+    tip: '中英数标点综合实战，巩固全键盘肌肉记忆'
+  }
+];
+
+const LOOP_POOL: readonly AutoCoachStageDef[] = [
+  { id: 'loop-weak', label: '强化弱项', bankPool: ['weak-drill'], targetLines: 3, tip: '动态弱项强化' },
+  { id: 'loop-num', label: '数字区域', bankPool: ['numbers-symbols', 'num-ladder'], targetLines: 2, tip: '数字与符号巩固' },
+  { id: 'loop-sym', label: '符号区域', bankPool: ['pinky-symbols', 'punct-zh-en'], targetLines: 2, tip: '符号盲打巩固' },
+  { id: 'loop-rshift', label: '右 Shift', bankPool: ['right-shift'], targetLines: 2, tip: '右 Shift 巩固' },
+  { id: 'loop-lshift', label: '左 Shift', bankPool: ['left-shift'], targetLines: 2, tip: '左 Shift 巩固' },
+  { id: 'loop-en', label: '英文实战', bankPool: ['en-tech', 'en-common'], targetLines: 2, tip: '英文实战' },
+  { id: 'loop-zh', label: '中文混打', bankPool: ['mixed-all', 'zh-common', 'zh-literature'], targetLines: 3, tip: '中英混打实战' }
+];
+
+export function getTodayKey(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export class AutoCoach {
+  private date: string;
+  private stageIndex = 0;
+  private lineInStage = 0;
+  private roundCompleted = false;
+  private cycleCount = 0;
+
+  constructor(today: string = getTodayKey()) {
+    this.date = today;
+  }
+
+  public static fromSnapshot(snapshot: AutoCoachSnapshot | undefined, today: string = getTodayKey()): AutoCoach {
+    const coach = new AutoCoach(today);
+    if (snapshot && snapshot.date === today) {
+      coach.stageIndex = Math.max(0, snapshot.stageIndex | 0);
+      coach.lineInStage = Math.max(0, snapshot.lineInStage | 0);
+      coach.roundCompleted = Boolean(snapshot.roundCompleted);
+      coach.cycleCount = Math.max(0, snapshot.cycleCount | 0);
+    }
+    return coach;
+  }
+
+  public ensureDate(today: string = getTodayKey()): boolean {
+    if (this.date !== today) {
+      this.date = today;
+      this.stageIndex = 0;
+      this.lineInStage = 0;
+      this.roundCompleted = false;
+      this.cycleCount = 0;
+      return true;
+    }
+    return false;
+  }
+
+  public getSnapshot(): AutoCoachSnapshot {
+    return {
+      date: this.date,
+      stageIndex: this.stageIndex,
+      lineInStage: this.lineInStage,
+      roundCompleted: this.roundCompleted,
+      cycleCount: this.cycleCount
+    };
+  }
+
+  public resetToday(today: string = getTodayKey()): void {
+    this.date = today;
+    this.stageIndex = 0;
+    this.lineInStage = 0;
+    this.roundCompleted = false;
+    this.cycleCount = 0;
+  }
+
+  public getCurrentStage(): AutoCoachStageInfo {
+    const list = this.roundCompleted ? LOOP_POOL : AUTO_COACH_STAGES;
+    const idx = this.stageIndex % list.length;
+    const def = list[idx];
+    const bankId = def.bankPool[(this.cycleCount + idx) % def.bankPool.length];
+    return {
+      stageIndex: idx,
+      totalStages: list.length,
+      label: def.label,
+      bankId,
+      targetLines: def.targetLines,
+      lineInStage: this.lineInStage,
+      tip: def.tip,
+      roundCompleted: this.roundCompleted
+    };
+  }
+
+  public recordLineComplete(today: string = getTodayKey()): AutoCoachStepResult {
+    this.ensureDate(today);
+    const list = this.roundCompleted ? LOOP_POOL : AUTO_COACH_STAGES;
+    const idx = this.stageIndex % list.length;
+    const def = list[idx];
+
+    this.lineInStage++;
+    if (this.lineInStage < def.targetLines) {
+      return {
+        stageChanged: false,
+        dailyRoundCompleted: false,
+        nextStage: this.getCurrentStage()
+      };
+    }
+
+    this.lineInStage = 0;
+    let dailyRoundCompleted = false;
+    if (!this.roundCompleted) {
+      if (this.stageIndex + 1 >= AUTO_COACH_STAGES.length) {
+        this.roundCompleted = true;
+        this.stageIndex = 0;
+        this.cycleCount++;
+        dailyRoundCompleted = true;
+      } else {
+        this.stageIndex++;
+      }
+    } else {
+      this.stageIndex = (this.stageIndex + 1) % LOOP_POOL.length;
+      if (this.stageIndex === 0) {
+        this.cycleCount++;
+      }
+    }
+
+    return {
+      stageChanged: true,
+      dailyRoundCompleted,
+      nextStage: this.getCurrentStage()
+    };
+  }
+
+  public getStatusLabel(): string {
+    const st = this.getCurrentStage();
+    if (st.roundCompleted) {
+      return `自动循环 · ${st.label} ${st.lineInStage + 1}/${st.targetLines}`;
+    }
+    return `自动 ${st.stageIndex + 1}/${st.totalStages} · ${st.label} ${st.lineInStage + 1}/${st.targetLines}`;
+  }
+}

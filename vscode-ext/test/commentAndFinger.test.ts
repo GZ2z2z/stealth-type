@@ -22,18 +22,19 @@ test('getCommentSyntax maps common languages accurately', () => {
   assert.deepEqual(getCommentSyntax('unknownlang'), { prefix: '//', suffix: '' });
 });
 
-test('getFingerInfo maps lowercase, space, punctuation, and shifted keys', () => {
-  assert.deepEqual(getFingerInfo('s'), { finger: '左2', shiftFinger: null, label: '左2', baseKey: 's' });
-  assert.deepEqual(getFingerInfo('j'), { finger: '右2', shiftFinger: null, label: '右2', baseKey: 'j' });
-  assert.deepEqual(getFingerInfo(' '), { finger: '右1', shiftFinger: null, label: '右1', baseKey: ' ' });
-  assert.deepEqual(getFingerInfo('S'), { finger: '左2', shiftFinger: '右5', label: '右5+左2', baseKey: 's' });
-  assert.deepEqual(getFingerInfo('K'), { finger: '右3', shiftFinger: '左1', label: '左1+右3', baseKey: 'k' });
-  assert.deepEqual(getFingerInfo('!'), { finger: '左1', shiftFinger: '右5', label: '右5+左1', baseKey: '1' });
-  assert.deepEqual(getFingerInfo(','), { finger: '右3', shiftFinger: null, label: '右3', baseKey: ',' });
-  assert.deepEqual(getFingerInfo('.'), { finger: '右4', shiftFinger: null, label: '右4', baseKey: '.' });
-  assert.deepEqual(getFingerInfo('/'), { finger: '右5', shiftFinger: null, label: '右5', baseKey: '/' });
-  assert.deepEqual(getFingerInfo(';'), { finger: '右5', shiftFinger: null, label: '右5', baseKey: ';' });
-  assert.deepEqual(getFingerInfo('"'), { finger: '右5', shiftFinger: '左1', label: '左1+右5', baseKey: "'" });
+test('getFingerInfo maps lowercase, space, punctuation, direction, and shifted keys', () => {
+  assert.deepEqual(getFingerInfo('s'), { finger: '左2', shiftFinger: null, label: '左2', baseKey: 's', direction: '' });
+  assert.deepEqual(getFingerInfo('j'), { finger: '右2', shiftFinger: null, label: '右2', baseKey: 'j', direction: '' });
+  assert.deepEqual(getFingerInfo(' '), { finger: '右1', shiftFinger: null, label: '右1', baseKey: ' ', direction: '' });
+  assert.deepEqual(getFingerInfo('S'), { finger: '左2', shiftFinger: '右5', label: '右5+左2', baseKey: 's', direction: '' });
+  assert.deepEqual(getFingerInfo('K'), { finger: '右3', shiftFinger: '左1', label: '左1+右3', baseKey: 'k', direction: '' });
+  assert.deepEqual(getFingerInfo('!'), { finger: '左1', shiftFinger: '右5', label: '右5+左1', baseKey: '1', direction: '↑2' });
+  assert.deepEqual(getFingerInfo('['), { finger: '右5', shiftFinger: null, label: '右5', baseKey: '[', direction: '↗' });
+  assert.deepEqual(getFingerInfo(']'), { finger: '右5', shiftFinger: null, label: '右5', baseKey: ']', direction: '↗2' });
+  assert.deepEqual(getFingerInfo('\\'), { finger: '右5', shiftFinger: null, label: '右5', baseKey: '\\', direction: '↗3' });
+  assert.deepEqual(getFingerInfo('/'), { finger: '右5', shiftFinger: null, label: '右5', baseKey: '/', direction: '↓' });
+  assert.deepEqual(getFingerInfo('"'), { finger: '右5', shiftFinger: '左1', label: '左1+右5', baseKey: "'", direction: '→' });
+  assert.deepEqual(getFingerInfo('4'), { finger: '左4', shiftFinger: null, label: '左4', baseKey: '4', direction: '↑2' });
 });
 
 test('getFingerInfo covers all printable ASCII 0x20..0x7E', () => {
