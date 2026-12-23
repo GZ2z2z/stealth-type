@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeAnchorLines,
+  applyLineDelta,
+  isCursorOnInputLine
+} from '../src/anchorTracker';
+
+test('computeAnchorLines rejects activeLine within last 2 lines of document', () => {
+  assert.equal(computeAnchorLines(8, 10), null);
+  assert.equal(computeAnchorLines(9, 10), null);
+  assert.equal(computeAnchorLines(0, 2), null);
+  assert.deepEqual(computeAnchorLines(7, 10), { promptLine: 8, inputLine: 9 });
+  assert.deepEqual(computeAnchorLines(0, 3), { promptLine: 1, inputLine: 2 });
+});
+
+test('applyLineDelta shifts anchor lines on edits above and ignores edits below', () => {
+  // Insert 3 lines above promptLine 10
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 2, endLine: 2, newLineCount: 4 }]),
+    { promptLine: 13, inputLine: 14, invalidated: false }
+  );
+  // Delete 2 lines above promptLine 10
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 4, endLine: 6, newLineCount: 1 }]),
+    { promptLine: 8, inputLine: 9, invalidated: false }
+  );
+  // Edit strictly below inputLine 11 does not shift
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 12, endLine: 12, newLineCount: 5 }]),
+    { promptLine: 10, inputLine: 11, invalidated: false }
+  );
+  // Delete spanning promptLine invalidates anchor
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 9, endLine: 12, newLineCount: 1 }]),
+    { promptLine: 10, inputLine: 11, invalidated: true }
+  );
+});
+
+test('isCursorOnInputLine requires exact editor, active state, single empty selection on inputLine', () => {
+  assert.equal(isCursorOnInputLine(true, true, 11, 11, 1, true), true);
+  assert.equal(isCursorOnInputLine(false, true, 11, 11, 1, true), false);
+  assert.equal(isCursorOnInputLine(true, false, 11, 11, 1, true), false);
+  assert.equal(isCursorOnInputLine(true, true, 10, 11, 1, true), false);
+  assert.equal(isCursorOnInputLine(true, true, 11, 11, 2, true), false);
+  assert.equal(isCursorOnInputLine(true, true, 11, 11, 1, false), false);
+});
