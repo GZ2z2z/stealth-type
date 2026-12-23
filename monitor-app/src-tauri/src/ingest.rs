@@ -15,17 +15,18 @@ pub fn write_reset_epoch(data_dir: &Path, epoch: u64) -> std::io::Result<()> {
     fs::create_dir_all(data_dir)?;
     let dest = data_dir.join("reset-epoch");
     let tmp = data_dir.join("reset-epoch.tmp");
-    fs::write(&tmp, epoch.to_string())?;
-    let _ = fs::rename(&tmp, &dest);
-    if !dest.exists() {
-        fs::write(&dest, epoch.to_string())?;
+    let content = epoch.to_string();
+    fs::write(&tmp, &content)?;
+    if fs::rename(&tmp, &dest).is_err() {
+        fs::write(&dest, &content)?;
+        let _ = fs::remove_file(&tmp);
     }
     Ok(())
 }
 
 pub fn clear_history_atomic(db: &AppDb, data_dir: &Path) -> Result<u64, String> {
+    let _io_guard = db.io_lock.lock().expect("io_lock poisoned");
     let next_epoch = db.clear_all().map_err(|e| e.to_string())?;
-    write_reset_epoch(data_dir, next_epoch).map_err(|e| e.to_string())?;
     let events_path = data_dir.join("events.jsonl");
     if events_path.exists() {
         OpenOptions::new()
@@ -34,6 +35,7 @@ pub fn clear_history_atomic(db: &AppDb, data_dir: &Path) -> Result<u64, String> 
             .open(&events_path)
             .map_err(|e| e.to_string())?;
     }
+    write_reset_epoch(data_dir, next_epoch).map_err(|e| e.to_string())?;
     Ok(next_epoch)
 }
 
@@ -86,8 +88,13 @@ pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, St
             "session_start" => {
                 let changed = tx
                     .execute(
-                        "INSERT OR IGNORE INTO sessions (id, started_at, bank_id, bank_name, language_id)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        "INSERT INTO sessions (id, started_at, bank_id, bank_name, language_id)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT(id) DO UPDATE SET
+                            started_at = MIN(started_at, excluded.started_at),
+                            bank_id = CASE WHEN bank_id = '' THEN excluded.bank_id ELSE bank_id END,
+                            bank_name = CASE WHEN bank_name = '' THEN excluded.bank_name ELSE bank_name END,
+                            language_id = CASE WHEN language_id = '' THEN excluded.language_id ELSE language_id END",
                         params![id_or_session(&session_id), ts, s(ev, "bankId"), s(ev, "bankName"), s(ev, "languageId")],
                     )
                     .map_err(|e| e.to_string())?;
@@ -203,6 +210,7 @@ fn id_or_session(session_id: &str) -> &str {
 }
 
 pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
+    let _io_guard = db.io_lock.lock().expect("io_lock poisoned");
     let events_path = data_dir.join("events.jsonl");
     if !events_path.exists() {
         return Ok(0);
@@ -266,8 +274,8 @@ pub struct DaemonGuard {
     stop: Arc<AtomicBool>,
 }
 
-impl Drop for DaemonGuard {
-    fn drop(&mut self) {
+impl DaemonGuard {
+    pub fn cleanup(&self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(raw) = fs::read_to_string(&self.daemon_path) {
             if let Ok(val) = serde_json::from_str::<Value>(&raw) {
@@ -276,6 +284,12 @@ impl Drop for DaemonGuard {
                 }
             }
         }
+    }
+}
+
+impl Drop for DaemonGuard {
+    fn drop(&mut self) {
+        self.cleanup();
     }
 }
 
@@ -470,6 +484,46 @@ mod tests {
         // Fresh event at epoch 1 accepted
         assert_eq!(ingest_events_batch(&db, &[sample_key("fresh", 1)]).unwrap(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_reset_epoch_overwrites_existing_epoch_file() {
+        let dir = temp_dir("epoch-ow");
+        write_reset_epoch(&dir, 1).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(), "1");
+        write_reset_epoch(&dir, 2).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(), "2");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_start_after_session_end_backfills_metadata() {
+        let db = AppDb::open_memory().unwrap();
+        let end_ev = serde_json::json!({
+            "id": "se-oo", "ts": 2000i64, "sessionId": "s-oo", "epoch": 0, "type": "session_end",
+            "durationMs": 1000, "totalChars": 5, "totalKeystrokes": 5,
+            "errorCount": 0, "correctedCount": 0, "avgCpm": 300.0, "avgWpm": 60.0,
+            "accuracy": 1.0, "keystrokeAccuracy": 1.0
+        });
+        let start_ev = serde_json::json!({
+            "id": "ss-oo", "ts": 1000i64, "sessionId": "s-oo", "epoch": 0, "type": "session_start",
+            "bankId": "zh-common", "bankName": "中文常用", "languageId": "c"
+        });
+        ingest_events_batch(&db, &[end_ev]).unwrap();
+        ingest_events_batch(&db, &[start_ev]).unwrap();
+
+        let conn = db.conn.lock().unwrap();
+        let (started, bank_id, bank_name, lang): (i64, String, String, String) = conn
+            .query_row(
+                "SELECT started_at, bank_id, bank_name, language_id FROM sessions WHERE id = 's-oo'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(started, 1000);
+        assert_eq!(bank_id, "zh-common");
+        assert_eq!(bank_name, "中文常用");
+        assert_eq!(lang, "c");
     }
 
     #[test]

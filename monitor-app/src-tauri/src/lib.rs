@@ -19,7 +19,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 pub struct AppState {
     pub db: Arc<AppDb>,
     pub data_dir: PathBuf,
-    pub _daemon_guard: Option<DaemonGuard>,
+    pub daemon_guard: Option<Arc<DaemonGuard>>,
 }
 
 #[tauri::command]
@@ -154,12 +154,12 @@ pub fn run() {
             let handle = app.handle().clone();
             let guard = start_http_server(db.clone(), data_dir.clone(), Some(handle.clone()))
                 .ok()
-                .map(|(_, _, g)| g);
+                .map(|(_, _, g)| Arc::new(g));
 
             app.manage(AppState {
                 db: db.clone(),
                 data_dir: data_dir.clone(),
-                _daemon_guard: guard,
+                daemon_guard: guard,
             });
 
             // Background JSONL catchup poller (handles offline VS Code writes or missed HTTP pushes)
@@ -244,6 +244,15 @@ pub fn run() {
             backup_db,
             clear_history,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running StealthType monitor");
+        .build(tauri::generate_context!())
+        .expect("error while building StealthType monitor")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    if let Some(ref guard) = state.daemon_guard {
+                        guard.cleanup();
+                    }
+                }
+            }
+        });
 }

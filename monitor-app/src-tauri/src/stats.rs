@@ -485,6 +485,7 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
     let active_session: Option<ActiveSessionInfo> = conn
         .query_row(
             "SELECT k.session_id, k.bank_id, COALESCE(NULLIF(s.bank_name, ''), k.bank_id), MAX(k.ts), COUNT(*),
+                    SUM(CASE WHEN k.correct = 1 THEN 1 ELSE 0 END),
                     SUM(CASE WHEN k.latency_ms > 0 AND k.latency_ms <= 5000 THEN k.latency_ms ELSE 0 END)
              FROM keystrokes k
              LEFT JOIN sessions s ON s.id = k.session_id
@@ -496,10 +497,11 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
             |r| {
                 let bank_id: String = r.get(1)?;
                 let raw_name: String = r.get(2)?;
-                let count: i64 = r.get(4)?;
-                let lat: i64 = r.get(5)?;
-                let cpm = if count > 0 && lat >= 200 {
-                    ((count as f64) * 60000.0 / (lat as f64) * 10.0).round() / 10.0
+                let total_ks: i64 = r.get(4)?;
+                let correct_ks: i64 = r.get(5)?;
+                let lat: i64 = r.get(6)?;
+                let cpm = if correct_ks > 0 && lat >= 200 {
+                    ((correct_ks as f64) * 60000.0 / (lat as f64) * 10.0).round() / 10.0
                 } else {
                     0.0
                 };
@@ -513,7 +515,7 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
                     bank_id,
                     last_ts: r.get(3)?,
                     recent_cpm: cpm,
-                    recent_keystrokes: count,
+                    recent_keystrokes: total_ks,
                 })
             },
         )
@@ -781,48 +783,66 @@ pub fn get_wordbank_stats(db: &AppDb) -> Result<WordbankOverview, String> {
     Ok(WordbankOverview { banks, top_missed })
 }
 
-pub fn get_sessions(db: &AppDb, limit: u32, offset: u32) -> Result<Vec<SessionSummaryRow>, String> {
+fn query_sessions(
+    db: &AppDb,
+    limit: Option<u32>,
+    offset: u32,
+) -> Result<Vec<SessionSummaryRow>, String> {
     let conn = db.conn.lock().expect("db mutex poisoned");
-    let mut stmt = conn
-        .prepare(
-            "SELECT s.id, s.started_at, s.ended_at, s.duration_ms, s.bank_id, s.bank_name, s.language_id,
+    let sql_base = "SELECT s.id, s.started_at, s.ended_at, s.duration_ms, s.bank_id, s.bank_name, s.language_id,
                     s.total_chars, s.total_keystrokes, s.error_count, s.corrected_count,
                     s.avg_cpm, s.avg_wpm, s.accuracy, s.keystroke_accuracy,
                     (SELECT COUNT(*) FROM lines l WHERE l.session_id = s.id)
              FROM sessions s
-             ORDER BY s.started_at DESC
-             LIMIT ?1 OFFSET ?2",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![limit.min(200), offset], |r| {
-            let bank_id: String = r.get(4)?;
-            let raw_name: String = r.get(5)?;
-            Ok(SessionSummaryRow {
-                id: r.get(0)?,
-                started_at: r.get(1)?,
-                ended_at: r.get(2)?,
-                duration_ms: r.get(3)?,
-                bank_name: if raw_name.is_empty() {
-                    bank_display_name(&bank_id).to_string()
-                } else {
-                    raw_name
-                },
-                bank_id,
-                language_id: r.get(6)?,
-                total_chars: r.get(7)?,
-                total_keystrokes: r.get(8)?,
-                error_count: r.get(9)?,
-                corrected_count: r.get(10)?,
-                avg_cpm: r.get(11)?,
-                avg_wpm: r.get(12)?,
-                accuracy: r.get(13)?,
-                keystroke_accuracy: r.get(14)?,
-                lines_count: r.get(15)?,
-            })
+             ORDER BY s.started_at DESC";
+    let sql = if limit.is_some() {
+        format!("{} LIMIT ?1 OFFSET ?2", sql_base)
+    } else {
+        sql_base.to_string()
+    };
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<SessionSummaryRow> {
+        let bank_id: String = r.get(4)?;
+        let raw_name: String = r.get(5)?;
+        Ok(SessionSummaryRow {
+            id: r.get(0)?,
+            started_at: r.get(1)?,
+            ended_at: r.get(2)?,
+            duration_ms: r.get(3)?,
+            bank_name: if raw_name.is_empty() {
+                bank_display_name(&bank_id).to_string()
+            } else {
+                raw_name
+            },
+            bank_id,
+            language_id: r.get(6)?,
+            total_chars: r.get(7)?,
+            total_keystrokes: r.get(8)?,
+            error_count: r.get(9)?,
+            corrected_count: r.get(10)?,
+            avg_cpm: r.get(11)?,
+            avg_wpm: r.get(12)?,
+            accuracy: r.get(13)?,
+            keystroke_accuracy: r.get(14)?,
+            lines_count: r.get(15)?,
         })
-        .map_err(|e| e.to_string())?;
-    Ok(rows.flatten().collect())
+    };
+    let collected: Vec<SessionSummaryRow> = if let Some(lim) = limit {
+        stmt.query_map(params![lim, offset], map_row)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect()
+    } else {
+        stmt.query_map([], map_row)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect()
+    };
+    Ok(collected)
+}
+
+pub fn get_sessions(db: &AppDb, limit: u32, offset: u32) -> Result<Vec<SessionSummaryRow>, String> {
+    query_sessions(db, Some(limit.min(200)), offset)
 }
 
 pub fn get_session_detail(db: &AppDb, session_id: &str) -> Result<Vec<LineDetailRow>, String> {
@@ -863,8 +883,12 @@ pub fn get_session_detail(db: &AppDb, session_id: &str) -> Result<Vec<LineDetail
     Ok(rows.flatten().collect())
 }
 
+fn csv_quote(val: &str) -> String {
+    format!("\"{}\"", val.replace('"', "\"\""))
+}
+
 pub fn export_data(db: &AppDb, format: &str) -> Result<String, String> {
-    let sessions = get_sessions(db, 10000, 0)?;
+    let sessions = query_sessions(db, None, 0)?;
     if format.eq_ignore_ascii_case("csv") {
         let mut out = String::from("id,started_at,bank_id,bank_name,duration_ms,total_chars,total_keystrokes,error_count,corrected_count,avg_cpm,avg_wpm,accuracy,keystroke_accuracy\n");
         for s in sessions {
@@ -872,8 +896,8 @@ pub fn export_data(db: &AppDb, format: &str) -> Result<String, String> {
                 "{},{},{},{},{},{},{},{},{},{:.1},{:.1},{:.4},{:.4}\n",
                 s.id,
                 s.started_at,
-                s.bank_id,
-                s.bank_name.replace(',', " "),
+                csv_quote(&s.bank_id),
+                csv_quote(&s.bank_name),
                 s.duration_ms,
                 s.total_chars,
                 s.total_keystrokes,
@@ -993,5 +1017,62 @@ mod tests {
         assert_eq!(detail.len(), 1);
         assert_eq!(detail[0].first_try_correct, 18);
         assert_eq!(detail[0].error_count, 2);
+    }
+
+    #[test]
+    fn active_session_cpm_excludes_wrong_retries() {
+        let db = AppDb::open_memory().unwrap();
+        let now = Local::now().timestamp_millis();
+        ingest_events_batch(
+            &db,
+            &[
+                serde_json::json!({
+                    "id": "ss-act", "ts": now - 4000, "sessionId": "s-act", "epoch": 0, "type": "session_start",
+                    "bankId": "en-common", "bankName": "英文常用", "languageId": "c"
+                }),
+                serde_json::json!({
+                    "id": "ka1", "ts": now - 3000, "sessionId": "s-act", "epoch": 0, "type": "keystroke",
+                    "bankId": "en-common", "lineId": "la", "idx": 0,
+                    "expected": "a", "actual": "x", "correct": false, "wasCorrected": false,
+                    "finger": "左1", "shiftFinger": null, "possibleShiftMiss": false, "latencyMs": 500
+                }),
+                serde_json::json!({
+                    "id": "ka2", "ts": now - 2500, "sessionId": "s-act", "epoch": 0, "type": "keystroke",
+                    "bankId": "en-common", "lineId": "la", "idx": 0,
+                    "expected": "a", "actual": "a", "correct": true, "wasCorrected": true,
+                    "finger": "左1", "shiftFinger": null, "possibleShiftMiss": false, "latencyMs": 500
+                }),
+            ],
+        )
+        .unwrap();
+
+        let ov = get_overview(&db, 7).unwrap();
+        let act = ov.active_session.expect("expected active session");
+        // 1 correct char in 1000ms => 60.0 CPM (NOT 2/1000 => 120.0 CPM)
+        assert!((act.recent_cpm - 60.0).abs() < 0.1, "got {}", act.recent_cpm);
+    }
+
+    #[test]
+    fn export_data_includes_more_than_200_sessions_and_quotes_csv() {
+        let db = AppDb::open_memory().unwrap();
+        let mut batch = Vec::new();
+        for n in 0..210 {
+            batch.push(serde_json::json!({
+                "id": format!("ss-exp-{}", n),
+                "ts": 1700000000000i64 + n * 1000,
+                "sessionId": format!("s-exp-{}", n),
+                "epoch": 0,
+                "type": "session_start",
+                "bankId": "custom",
+                "bankName": "Test, \"Bank\"",
+                "languageId": "c"
+            }));
+        }
+        ingest_events_batch(&db, &batch).unwrap();
+
+        let csv = export_data(&db, "csv").unwrap();
+        let data_rows = csv.lines().count() - 1;
+        assert_eq!(data_rows, 210);
+        assert!(csv.contains("\"Test, \"\"Bank\"\"\""));
     }
 }

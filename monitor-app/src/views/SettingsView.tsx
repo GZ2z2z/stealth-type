@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FolderOpen, Download, Database, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import type { AppSettings } from '../types';
@@ -13,6 +13,16 @@ interface SettingsViewProps {
 export function SettingsView({ settings, dataDir, onUpdate, onCleared }: SettingsViewProps) {
   const [notice, setNotice] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [charsDraft, setCharsDraft] = useState(String(settings.dailyGoalChars));
+  const [minsDraft, setMinsDraft] = useState(String(settings.dailyGoalMinutes));
+
+  useEffect(() => {
+    setCharsDraft(String(settings.dailyGoalChars));
+  }, [settings.dailyGoalChars]);
+
+  useEffect(() => {
+    setMinsDraft(String(settings.dailyGoalMinutes));
+  }, [settings.dailyGoalMinutes]);
 
   const flash = (msg: string) => {
     setNotice(msg);
@@ -82,11 +92,21 @@ export function SettingsView({ settings, dataDir, onUpdate, onCleared }: Setting
             type="number"
             min={100}
             step={100}
-            value={settings.dailyGoalChars}
+            value={charsDraft}
             onChange={(e) => {
-              const v = Number.parseInt(e.target.value, 10);
+              const raw = e.target.value;
+              setCharsDraft(raw);
+              const v = Number.parseInt(raw, 10);
               if (Number.isFinite(v) && v >= 100) {
                 void onUpdate({ ...settings, dailyGoalChars: v });
+              }
+            }}
+            onBlur={() => {
+              const v = Number.parseInt(charsDraft, 10);
+              if (Number.isFinite(v) && v >= 100) {
+                void onUpdate({ ...settings, dailyGoalChars: v });
+              } else {
+                setCharsDraft(String(settings.dailyGoalChars));
               }
             }}
           />
@@ -102,11 +122,21 @@ export function SettingsView({ settings, dataDir, onUpdate, onCleared }: Setting
             type="number"
             min={1}
             step={5}
-            value={settings.dailyGoalMinutes}
+            value={minsDraft}
             onChange={(e) => {
-              const v = Number.parseInt(e.target.value, 10);
+              const raw = e.target.value;
+              setMinsDraft(raw);
+              const v = Number.parseInt(raw, 10);
               if (Number.isFinite(v) && v >= 1) {
                 void onUpdate({ ...settings, dailyGoalMinutes: v });
+              }
+            }}
+            onBlur={() => {
+              const v = Number.parseInt(minsDraft, 10);
+              if (Number.isFinite(v) && v >= 1) {
+                void onUpdate({ ...settings, dailyGoalMinutes: v });
+              } else {
+                setMinsDraft(String(settings.dailyGoalMinutes));
               }
             }}
           />

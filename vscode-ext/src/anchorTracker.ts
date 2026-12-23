@@ -6,6 +6,8 @@ export interface AnchorLines {
 export interface LineChangeSpan {
   startLine: number;
   endLine: number;
+  startCharacter?: number;
+  endCharacter?: number;
   newLineCount: number; // number of lines replacing [startLine..endLine] inclusive (>= 1)
 }
 
@@ -26,34 +28,47 @@ export function computeAnchorLines(activeLine: number, lineCount: number): Ancho
 }
 
 export function applyLineDelta(promptLine: number, changes: LineChangeSpan[]): AnchorDeltaResult {
-  let currentPrompt = promptLine;
+  const inputLine = promptLine + 1;
+  let totalDelta = 0;
+
   for (const change of changes) {
-    const currentInput = currentPrompt + 1;
     const removedLines = change.endLine - change.startLine + 1;
     const delta = change.newLineCount - removedLines;
+    const endsAtPromptCol0 = change.endLine === promptLine && change.endCharacter === 0;
+    const insertsAtPromptCol0 =
+      change.startLine === promptLine &&
+      change.endLine === promptLine &&
+      change.startCharacter === 0 &&
+      delta > 0;
 
-    // A multi-line deletion spanning into or across the anchor block invalidates it
-    if (
-      removedLines > 1 &&
-      change.startLine <= currentInput &&
-      change.endLine >= currentPrompt
-    ) {
+    if (endsAtPromptCol0 && change.startLine < promptLine) {
+      totalDelta += delta;
+      continue;
+    }
+
+    if (insertsAtPromptCol0) {
+      totalDelta += delta;
+      continue;
+    }
+
+    // A multi-line deletion spanning strictly into or across the anchor block invalidates it
+    if (removedLines > 1 && change.startLine <= inputLine && change.endLine >= promptLine) {
       return {
-        promptLine: currentPrompt,
-        inputLine: currentPrompt + 1,
+        promptLine,
+        inputLine,
         invalidated: true
       };
     }
 
-    if (change.endLine < currentPrompt) {
-      currentPrompt = Math.max(0, currentPrompt + delta);
-    } else if (change.startLine === change.endLine && change.startLine < currentPrompt && delta !== 0) {
-      currentPrompt = Math.max(0, currentPrompt + delta);
+    if (change.endLine < promptLine) {
+      totalDelta += delta;
     }
   }
+
+  const nextPrompt = Math.max(0, promptLine + totalDelta);
   return {
-    promptLine: currentPrompt,
-    inputLine: currentPrompt + 1,
+    promptLine: nextPrompt,
+    inputLine: nextPrompt + 1,
     invalidated: false
   };
 }

@@ -85,6 +85,8 @@ class StealthTypeController implements vscode.Disposable {
           e.contentChanges.map((c) => ({
             startLine: c.range.start.line,
             endLine: c.range.end.line,
+            startCharacter: c.range.start.character,
+            endCharacter: c.range.end.character,
             newLineCount: c.text.split('\n').length
           }))
         );
@@ -407,6 +409,15 @@ class StealthTypeController implements vscode.Disposable {
       d.dispose();
     }
   }
+
+  public async disposeAsync(): Promise<void> {
+    this.finishCurrentSession();
+    await this.telemetry.dispose();
+    this.renderer.dispose();
+    for (const d of this.disposables) {
+      d.dispose();
+    }
+  }
 }
 
 let controller: StealthTypeController | undefined;
@@ -422,7 +433,10 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 }
 
-export function deactivate(): void {
-  controller?.dispose();
-  controller = undefined;
+export async function deactivate(): Promise<void> {
+  if (controller) {
+    const c = controller;
+    controller = undefined;
+    await c.disposeAsync();
+  }
 }

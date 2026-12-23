@@ -35,6 +35,24 @@ test('applyLineDelta shifts anchor lines on edits above and ignores edits below'
     applyLineDelta(10, [{ startLine: 9, endLine: 12, newLineCount: 1 }]),
     { promptLine: 10, inputLine: 11, invalidated: true }
   );
+  // Deleting line L above promptLine (Ctrl+Shift+K style range (9,0)->(10,0)) shifts UP without invalidating
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 9, endLine: 10, startCharacter: 0, endCharacter: 0, newLineCount: 1 }]),
+    { promptLine: 9, inputLine: 10, invalidated: false }
+  );
+  // Pressing Enter at col 0 of promptLine shifts anchor DOWN
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 10, endLine: 10, startCharacter: 0, endCharacter: 0, newLineCount: 2 }]),
+    { promptLine: 11, inputLine: 12, invalidated: false }
+  );
+  // Multiple simultaneous pre-edit changes accumulate against original promptLine
+  assert.deepEqual(
+    applyLineDelta(10, [
+      { startLine: 2, endLine: 2, newLineCount: 3 }, // +2
+      { startLine: 5, endLine: 6, newLineCount: 1 }  // -1
+    ]),
+    { promptLine: 11, inputLine: 12, invalidated: false }
+  );
 });
 
 test('isCursorOnInputLine requires exact editor, active state, single empty selection on inputLine', () => {

@@ -17,6 +17,7 @@ pub fn get_data_dir() -> PathBuf {
 
 pub struct AppDb {
     pub conn: Mutex<Connection>,
+    pub io_lock: Mutex<()>,
     pub db_path: PathBuf,
 }
 
@@ -28,6 +29,7 @@ impl AppDb {
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
         let db = Self {
             conn: Mutex::new(conn),
+            io_lock: Mutex::new(()),
             db_path,
         };
         db.init_schema()?;
@@ -39,6 +41,7 @@ impl AppDb {
         let conn = Connection::open_in_memory()?;
         let db = Self {
             conn: Mutex::new(conn),
+            io_lock: Mutex::new(()),
             db_path: PathBuf::from(":memory:"),
         };
         db.init_schema()?;
