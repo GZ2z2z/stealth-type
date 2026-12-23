@@ -90,17 +90,21 @@ export class StealthRenderer implements vscode.Disposable {
     if (!target) {
       return;
     }
-    target.setDecorations(this.line1PrefixType, []);
-    for (const t of this.line1SlotTypes) {
-      target.setDecorations(t, []);
+    try {
+      target.setDecorations(this.line1PrefixType, []);
+      for (const t of this.line1SlotTypes) {
+        target.setDecorations(t, []);
+      }
+      target.setDecorations(this.line1SuffixType, []);
+      target.setDecorations(this.line2PrefixType, []);
+      for (const t of this.line2KeyTypes) {
+        target.setDecorations(t, []);
+      }
+      target.setDecorations(this.line2FingerType, []);
+      target.setDecorations(this.line2SuffixType, []);
+    } catch {
+      // Target editor may already be disposed during tab close
     }
-    target.setDecorations(this.line1SuffixType, []);
-    target.setDecorations(this.line2PrefixType, []);
-    for (const t of this.line2KeyTypes) {
-      target.setDecorations(t, []);
-    }
-    target.setDecorations(this.line2FingerType, []);
-    target.setDecorations(this.line2SuffixType, []);
     if (!editor || editor === this.lastEditor) {
       this.lastEditor = null;
     }
@@ -139,11 +143,14 @@ export class StealthRenderer implements vscode.Disposable {
     const pRange = new vscode.Range(promptLine, pCol, promptLine, pCol);
     const iRange = new vscode.Range(inputLine, iCol, inputLine, iCol);
 
+    const expandedIndent = indentSpaces.replace(/\t/g, '    ');
+    const pExpandedLen = pText.replace(/\t/g, '    ').length;
+    const iExpandedLen = iText.replace(/\t/g, '    ').length;
     const pLeadIndent = pIsBlank
-      ? indentSpaces.slice(Math.min(indentSpaces.length, pText.length))
+      ? expandedIndent.slice(Math.min(expandedIndent.length, pExpandedLen))
       : '  ';
     const iLeadIndent = iIsBlank
-      ? indentSpaces.slice(Math.min(indentSpaces.length, iText.length))
+      ? expandedIndent.slice(Math.min(expandedIndent.length, iExpandedLen))
       : '  ';
 
     // Line 1: comment prefix + aligned prompt slots + optional suffix

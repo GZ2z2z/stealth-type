@@ -28,8 +28,9 @@
 | 快捷键 | 功能 |
 | --- | --- |
 | `Alt+R` | 开始 / 结束当前文件指法练习（光标下方需留有至少 2 行，空行效果最佳） |
+| `Alt+W` | 一键进入「强化弱项」词典（易错词、弱键、弱二连键与弱手指，每 5 行自动进化） |
 | `Alt+T` | 随机切换词库 |
-| 点击右下角 `ST` 状态栏 | 打开快捷菜单（开关练习 / 切换词库 / 启动监控 `.exe`） |
+| 点击右下角 `ST` 状态栏 | 开关练习 / 强化弱项 / 切换手指提示模式（常显、智能 0.8s 停顿或错后显示、隐藏）/ 启动监控 `.exe` |
 
 > 练习中文时请保持英文输入法，直接敲击无声调拼音字母（中文标点自动映射至标准美式键盘键位）。
 
@@ -38,7 +39,7 @@
 前往 [Releases](https://github.com/GZ2z2z/stealth-type/releases) 下载最新版本产物：
 1. 安装 VS Code 插件：
    ```bash
-   code --install-extension stealth-type-0.2.1.vsix --force
+   code --install-extension stealth-type-0.3.0.vsix --force
    ```
 2. 直接双击运行 `stealth-type-monitor.exe`；若想在 VS Code 状态栏一键启动，请在 VS Code 设置中将 `stealthType.monitorPath` 指向该 `.exe` 路径。
 

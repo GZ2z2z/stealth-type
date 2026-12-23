@@ -6,6 +6,7 @@ import { PromptToken, Wordbank, WordbankItem } from './wordbanks';
 export interface WeakWordStat {
   text: string;
   missCount: number;
+  cleanStreak: number;
 }
 
 export interface WeaknessProfile {
@@ -13,7 +14,9 @@ export interface WeaknessProfile {
   totalKeystrokes: number;
   weakFingers: FingerCode[];
   weakKeys: string[];
+  weakBigrams: string[];
   weakWords: WeakWordStat[];
+  graduatedCount: number;
   summaryText: string;
 }
 
@@ -24,14 +27,17 @@ interface RawEvent {
   idx?: number;
   expected?: string;
   correct?: boolean;
+  wasCorrected?: boolean;
   finger?: string;
   tokenText?: string;
-  promptText?: string;
-  targetText?: string;
+  bigram?: string;
+  sameFinger?: boolean;
+  latencyMs?: number;
 }
 
 const DEFAULT_WEAK_FINGERS: FingerCode[] = ['左1', '左2', '右5'];
-const MAX_EVENTS_TO_SCAN = 8000;
+const MAX_EVENTS_TO_SCAN = 10000;
+const SRS_GRADUATE_STREAK = 3;
 
 function readEpoch(dataDir: string): number {
   const epochPath = path.join(dataDir, 'reset-epoch');
@@ -49,10 +55,14 @@ function readEpoch(dataDir: string): number {
 export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile {
   const fingerMap = new Map<FingerCode, { total: number; errors: number }>();
   const keyMap = new Map<string, { total: number; errors: number }>();
-  const wordMissMap = new Map<string, number>();
+  const bigramMap = new Map<string, { total: number; errors: number; latSum: number; latCount: number; sameFinger: boolean }>();
+  const wordSrs = new Map<string, { missCount: number; cleanStreak: number; everMissed: boolean }>();
 
   let totalKeystrokes = 0;
   let totalErrors = 0;
+
+  let lastLineId = '';
+  let lastExpected = '';
 
   for (const ev of events) {
     if (ev.type !== 'keystroke' || typeof ev.expected !== 'string' || ev.expected.length === 0) {
@@ -60,6 +70,7 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
     }
     totalKeystrokes++;
     const isErr = ev.correct === false;
+    const isClean = ev.correct === true && ev.wasCorrected !== true;
     if (isErr) {
       totalErrors++;
     }
@@ -79,10 +90,46 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
     }
     keyMap.set(ev.expected, ksRec);
 
-    if (isErr && typeof ev.tokenText === 'string') {
+    // Bigram stats (use explicit bigram field, else infer from consecutive events on same lineId)
+    let pair = typeof ev.bigram === 'string' && ev.bigram.length === 2 ? ev.bigram : '';
+    if (!pair && ev.lineId && ev.lineId === lastLineId && lastExpected.length === 1) {
+      pair = `${lastExpected}${ev.expected}`;
+    }
+    if (pair.length === 2) {
+      const sameF =
+        typeof ev.sameFinger === 'boolean'
+          ? ev.sameFinger
+          : pair[0] !== ' ' && pair[1] !== ' ' && getFingerInfo(pair[0]).finger === getFingerInfo(pair[1]).finger;
+      const bg = bigramMap.get(pair) ?? { total: 0, errors: 0, latSum: 0, latCount: 0, sameFinger: sameF };
+      bg.total++;
+      if (isErr) {
+        bg.errors++;
+      }
+      const lat = typeof ev.latencyMs === 'number' ? ev.latencyMs : 0;
+      if (lat > 0 && lat <= 5000) {
+        bg.latSum += lat;
+        bg.latCount++;
+      }
+      bigramMap.set(pair, bg);
+    }
+    if (ev.lineId) {
+      lastLineId = ev.lineId;
+    }
+    lastExpected = ev.expected;
+
+    // SRS mastery tracking per missed token/word
+    if (typeof ev.tokenText === 'string') {
       const tok = ev.tokenText.trim();
       if (tok.length > 0) {
-        wordMissMap.set(tok, (wordMissMap.get(tok) ?? 0) + 1);
+        const rec = wordSrs.get(tok) ?? { missCount: 0, cleanStreak: 0, everMissed: false };
+        if (isErr) {
+          rec.everMissed = true;
+          rec.missCount++;
+          rec.cleanStreak = 0;
+        } else if (isClean && rec.everMissed) {
+          rec.cleanStreak++;
+        }
+        wordSrs.set(tok, rec);
       }
     }
   }
@@ -107,28 +154,62 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
     .slice(0, 10)
     .map((x) => x.key);
 
-  const weakWords = Array.from(wordMissMap.entries())
-    .map(([text, missCount]) => ({ text, missCount }))
-    .sort((a, b) => b.missCount - a.missCount)
-    .slice(0, 24);
+  const weakBigrams = Array.from(bigramMap.entries())
+    .filter(([pair, st]) => pair[0] !== ' ' && pair[1] !== ' ' && (st.errors > 0 || (st.total >= 3 && st.latCount > 0 && st.latSum / st.latCount > 280)))
+    .map(([pair, st]) => {
+      const errRate = (st.errors + 0.2) / (st.total + 2);
+      const avgLat = st.latCount > 0 ? st.latSum / st.latCount : 150;
+      const latFactor = Math.min(2.0, avgLat / 220);
+      const sameBonus = st.sameFinger ? 1.25 : 1.0;
+      return {
+        pair,
+        score: (errRate * 2 + latFactor * 0.4) * (1 + Math.log1p(st.errors)) * sameBonus
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 15)
+    .map((x) => x.pair);
+
+  let graduatedCount = 0;
+  const weakWords: WeakWordStat[] = [];
+  for (const [text, rec] of wordSrs.entries()) {
+    if (!rec.everMissed) {
+      continue;
+    }
+    if (rec.cleanStreak >= SRS_GRADUATE_STREAK) {
+      graduatedCount++;
+      continue;
+    }
+    weakWords.push({ text, missCount: rec.missCount, cleanStreak: rec.cleanStreak });
+  }
+  weakWords.sort((a, b) => (b.missCount - b.cleanStreak * 0.5) - (a.missCount - a.cleanStreak * 0.5));
+  const topWords = weakWords.slice(0, 24);
 
   const hasData = totalErrors > 0;
   const resolvedFingers = weakFingers.length > 0 ? weakFingers : DEFAULT_WEAK_FINGERS;
   const prettyKeys = weakKeys
-    .slice(0, 5)
+    .slice(0, 4)
     .map((k) => (k === ' ' ? '␣' : k))
     .join('/');
+  const prettyBg = weakBigrams.slice(0, 3).join('/');
 
-  const summaryText = hasData
-    ? `弱指: ${resolvedFingers.join('/')} · 弱键: ${prettyKeys}`
-    : '暂无错题记录，先强化小指与无名指';
+  let summaryText = '暂无错题记录，先强化小指与无名指';
+  if (hasData) {
+    const parts = [`弱指: ${resolvedFingers.join('/')}`];
+    if (prettyKeys) parts.push(`弱键: ${prettyKeys}`);
+    if (prettyBg) parts.push(`弱连击: ${prettyBg}`);
+    if (graduatedCount > 0) parts.push(`已毕业 ${graduatedCount} 词`);
+    summaryText = parts.join(' · ');
+  }
 
   return {
     hasData,
     totalKeystrokes,
     weakFingers: resolvedFingers,
     weakKeys,
-    weakWords,
+    weakBigrams,
+    weakWords: topWords,
+    graduatedCount,
     summaryText
   };
 }
@@ -228,19 +309,23 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
   const keyRank = new Map<string, number>();
   profile.weakKeys.forEach((k, idx) => keyRank.set(k, profile.weakKeys.length - idx));
 
+  const bigramRank = new Map<string, number>();
+  profile.weakBigrams.forEach((bg, idx) => bigramRank.set(bg, profile.weakBigrams.length - idx));
+
   const weakWordWeight = new Map<string, number>();
   for (const w of profile.weakWords) {
-    weakWordWeight.set(w.text, w.missCount);
+    weakWordWeight.set(w.text, Math.max(1, w.missCount - w.cleanStreak * 0.4));
   }
 
-  // Score full items from all banks
   const scoredItems: Array<{ item: WordbankItem; score: number }> = [];
   const tokenScores = new Map<string, { token: PromptToken; score: number }>();
 
   for (const bank of sourceBanks) {
     for (const item of bank.items) {
       let score = 0;
-      for (const ch of item.targetText) {
+      const target = item.targetText;
+      for (let i = 0; i < target.length; i++) {
+        const ch = target[i];
         const kw = keyRank.get(ch);
         if (kw) {
           score += 10 * kw;
@@ -248,6 +333,12 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
         const fw = fingerRank.get(getFingerInfo(ch).finger);
         if (fw) {
           score += 2.5 * fw;
+        }
+        if (i > 0) {
+          const bw = bigramRank.get(`${target[i - 1]}${ch}`);
+          if (bw) {
+            score += 6 * bw;
+          }
         }
       }
 
@@ -257,12 +348,12 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
         }
         const mw = weakWordWeight.get(tok.display);
         if (mw) {
-          score += 25 * mw;
+          score += 28 * mw;
         }
-        // Track individual high-value tokens for dense focused combo lines
         if (!tokenScores.has(tok.display)) {
-          let tScore = mw ? 40 * mw : 0;
-          for (const ch of tok.keys) {
+          let tScore = mw ? 42 * mw : 0;
+          for (let i = 0; i < tok.keys.length; i++) {
+            const ch = tok.keys[i];
             const kw = keyRank.get(ch);
             if (kw) {
               tScore += 8 * kw;
@@ -270,6 +361,12 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
             const fw = fingerRank.get(getFingerInfo(ch).finger);
             if (fw) {
               tScore += 2 * fw;
+            }
+            if (i > 0) {
+              const bw = bigramRank.get(`${tok.keys[i - 1]}${ch}`);
+              if (bw) {
+                tScore += 6 * bw;
+              }
             }
           }
           if (tScore > 0) {
@@ -281,7 +378,7 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
         }
       }
 
-      const normScore = score / Math.sqrt(Math.max(1, item.targetText.length));
+      const normScore = score / Math.sqrt(Math.max(1, target.length));
       if (normScore > 0) {
         scoredItems.push({ item, score: normScore });
       }
@@ -304,7 +401,6 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
     selected.push(item);
   };
 
-  // 1) Dense weak-token combo lines (separate zh and en so alignment stays crisp)
   const zhTokens = topTokens.filter((t) => t.kind === 'zh');
   const enTokens = topTokens.filter((t) => t.kind === 'en' || t.kind === 'num');
   for (const it of buildComboLinesFromTokens(zhTokens, 10, 5)) {
@@ -314,7 +410,6 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
     addUnique(it);
   }
 
-  // 2) Top high-scoring real items across all 10 banks
   for (const entry of scoredItems) {
     if (selected.length >= 60) {
       break;
@@ -322,7 +417,6 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
     addUnique(entry.item);
   }
 
-  // Fallback safety if somehow empty
   if (selected.length < 20) {
     for (const bank of sourceBanks) {
       for (const item of bank.items) {

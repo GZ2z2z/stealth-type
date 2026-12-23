@@ -17,6 +17,8 @@ export interface KeystrokeEventData {
   possibleShiftMiss: boolean;
   latencyMs: number;
   tokenText?: string;
+  bigram?: string;
+  sameFinger: boolean;
 }
 
 export interface LineCompleteEventData {
@@ -33,6 +35,7 @@ export interface LineCompleteEventData {
   wpm: number;
   accuracy: number;
   keystrokeAccuracy: number;
+  avgErrorLagChars: number;
 }
 
 export interface SessionSummaryData {
@@ -78,6 +81,8 @@ export class TypingSession {
   private lineErrors = 0;
   private lineActiveMs = 0;
   private lastKeyTs: number | null = null;
+  private inBackspaceStreak = false;
+  private lineErrorLags: number[] = [];
 
   private sessionDurationMs = 0;
   private sessionChars = 0;
@@ -102,6 +107,8 @@ export class TypingSession {
     this.lineErrors = 0;
     this.lineActiveMs = 0;
     this.lastKeyTs = null;
+    this.inBackspaceStreak = false;
+    this.lineErrorLags = [];
   }
 
   public getCurrentItem(): WordbankItem | null {
@@ -132,6 +139,13 @@ export class TypingSession {
   public handleBackspace(): boolean {
     if (!this.item || this.cursorIndex <= 0) {
       return false;
+    }
+    if (!this.inBackspaceStreak) {
+      const earliestErr = this.states.slice(0, this.cursorIndex).indexOf('error');
+      if (earliestErr !== -1) {
+        this.lineErrorLags.push(this.cursorIndex - earliestErr);
+      }
+      this.inBackspaceStreak = true;
     }
     this.cursorIndex--;
     this.typedChars.pop();
@@ -188,9 +202,17 @@ export class TypingSession {
       }
     }
     this.lastKeyTs = now;
+    this.inBackspaceStreak = false;
 
     const expected = this.item.targetText[this.cursorIndex];
+    const prevExpected = this.cursorIndex > 0 ? this.item.targetText[this.cursorIndex - 1] : null;
     const fingerInfo = getFingerInfo(expected);
+    const bigram = prevExpected !== null ? `${prevExpected}${expected}` : undefined;
+    const sameFinger =
+      prevExpected !== null &&
+      prevExpected !== ' ' &&
+      expected !== ' ' &&
+      getFingerInfo(prevExpected).finger === fingerInfo.finger;
     const idx = this.cursorIndex;
     const tokenText = this.findTokenText(idx);
     this.lineKeystrokes++;
@@ -215,7 +237,9 @@ export class TypingSession {
         shiftFinger: fingerInfo.shiftFinger,
         possibleShiftMiss: false,
         latencyMs,
-        tokenText
+        tokenText,
+        bigram,
+        sameFinger
       };
 
       const allMatch =
@@ -230,6 +254,9 @@ export class TypingSession {
         const wpm = Math.round((cpm / 5) * 10) / 10;
         const accuracy = charCount > 0 ? firstTryCorrect / charCount : 1;
         const keystrokeAccuracy = this.lineKeystrokes > 0 ? charCount / this.lineKeystrokes : 1;
+        const avgErrorLagChars = this.lineErrorLags.length > 0
+          ? Math.round((this.lineErrorLags.reduce((a, b) => a + b, 0) / this.lineErrorLags.length) * 100) / 100
+          : 0;
 
         const completedLine: LineCompleteEventData = {
           bankId: this.bankId,
@@ -244,7 +271,8 @@ export class TypingSession {
           cpm,
           wpm,
           accuracy,
-          keystrokeAccuracy
+          keystrokeAccuracy,
+          avgErrorLagChars
         };
 
         this.sessionDurationMs += this.lineActiveMs;
@@ -282,14 +310,15 @@ export class TypingSession {
       shiftFinger: fingerInfo.shiftFinger,
       possibleShiftMiss: isPossibleShiftMiss(expected, ch),
       latencyMs,
-      tokenText
+      tokenText,
+      bigram,
+      sameFinger
     };
 
     return { accepted: false, ignored: false, lineCompleted: false, event };
   }
 
   public finishSession(): SessionSummaryData {
-    // Include any in-progress typed chars if the line was partially completed
     if (this.item && (this.cursorIndex > 0 || this.lineKeystrokes > 0) && this.cursorIndex < this.item.targetText.length) {
       let partialCorrect = 0;
       let partialCorrected = 0;

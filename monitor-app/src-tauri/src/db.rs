@@ -121,6 +121,10 @@ impl AppDb {
             CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
             ",
         )?;
+        // Idempotent column migrations for existing stats.db files (v0.3.0)
+        let _ = conn.execute("ALTER TABLE keystrokes ADD COLUMN bigram TEXT", []);
+        let _ = conn.execute("ALTER TABLE keystrokes ADD COLUMN same_finger INTEGER NOT NULL DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE lines ADD COLUMN avg_error_lag REAL NOT NULL DEFAULT 0", []);
         Ok(())
     }
 

@@ -35,7 +35,11 @@ class StealthTypeController implements vscode.Disposable {
 
   private session: TypingSession | null = null;
   private sessionId = '';
+  private sessionStartEmitted = false;
   private lineId = '';
+  private recentAccuracies: number[] = [];
+  private smartHintRevealed = false;
+  private smartHintTimer: NodeJS.Timeout | null = null;
 
   constructor(context: vscode.ExtensionContext) {
     this.context = context;
@@ -112,7 +116,12 @@ class StealthTypeController implements vscode.Disposable {
         }
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('stealthType.showFingerHint') && this.active) {
+        if (
+          (e.affectsConfiguration('stealthType.showFingerHint') ||
+            e.affectsConfiguration('stealthType.fingerHintMode')) &&
+          this.active
+        ) {
+          this.scheduleSmartHintTimer();
           this.renderCurrent();
         }
       })
@@ -185,16 +194,77 @@ class StealthTypeController implements vscode.Disposable {
     void vscode.commands.executeCommand('setContext', 'stealthType.onInputLine', onInput);
   }
 
-  private getShowFingerHint(): boolean {
-    return vscode.workspace.getConfiguration('stealthType').get<boolean>('showFingerHint', true);
+  private getFingerHintMode(): 'always' | 'smart' | 'off' {
+    const cfg = vscode.workspace.getConfiguration('stealthType');
+    if (!cfg.get<boolean>('showFingerHint', true)) {
+      return 'off';
+    }
+    const mode = cfg.get<string>('fingerHintMode', 'always');
+    if (mode === 'smart' || mode === 'off') {
+      return mode;
+    }
+    return 'always';
   }
 
-  private startNewSessionForCurrentBank(): void {
-    if (!this.currentBank || !this.anchorEditor) {
+  private getShowFingerHint(): boolean {
+    const mode = this.getFingerHintMode();
+    if (mode === 'always') {
+      return true;
+    }
+    if (mode === 'off') {
+      return false;
+    }
+    return this.smartHintRevealed;
+  }
+
+  private clearSmartHintTimer(): void {
+    if (this.smartHintTimer) {
+      clearTimeout(this.smartHintTimer);
+      this.smartHintTimer = null;
+    }
+  }
+
+  private scheduleSmartHintTimer(revealNow = false): void {
+    this.clearSmartHintTimer();
+    const mode = this.getFingerHintMode();
+    if (mode !== 'smart' || !this.active) {
+      this.smartHintRevealed = mode === 'always';
       return;
     }
-    this.sessionId = crypto.randomUUID();
-    this.session = new TypingSession(this.currentBank.id, this.currentBank.name);
+    if (revealNow) {
+      this.smartHintRevealed = true;
+      return;
+    }
+    this.smartHintRevealed = false;
+    this.smartHintTimer = setTimeout(() => {
+      this.smartHintTimer = null;
+      if (this.active && this.isCurrentlyOnInputLine()) {
+        this.smartHintRevealed = true;
+        this.renderCurrent();
+      }
+    }, 800);
+  }
+
+  public async cycleHintMode(): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration('stealthType');
+    const cur = this.getFingerHintMode();
+    const next: 'always' | 'smart' | 'off' =
+      cur === 'always' ? 'smart' : cur === 'smart' ? 'off' : 'always';
+    await cfg.update('showFingerHint', next !== 'off', vscode.ConfigurationTarget.Global);
+    await cfg.update('fingerHintMode', next, vscode.ConfigurationTarget.Global);
+    const label = next === 'always' ? '常显' : next === 'smart' ? '智能（停顿 0.8s 或出错显示）' : '隐藏';
+    vscode.window.setStatusBarMessage(`StealthType: 手指提示已设为「${label}」`, 2500);
+    if (this.active) {
+      this.scheduleSmartHintTimer(false);
+      this.renderCurrent();
+    }
+  }
+
+  private ensureSessionStartEmitted(): void {
+    if (this.sessionStartEmitted || !this.session || !this.sessionId || !this.currentBank || !this.anchorEditor) {
+      return;
+    }
+    this.sessionStartEmitted = true;
     this.telemetry.enqueue({
       id: crypto.randomUUID(),
       ts: Date.now(),
@@ -205,15 +275,27 @@ class StealthTypeController implements vscode.Disposable {
       bankName: this.currentBank.name,
       languageId: this.anchorEditor.document.languageId
     });
+  }
+
+  private startNewSessionForCurrentBank(): void {
+    if (!this.currentBank || !this.anchorEditor) {
+      return;
+    }
+    this.sessionId = crypto.randomUUID();
+    this.sessionStartEmitted = false;
+    this.recentAccuracies = [];
+    this.session = new TypingSession(this.currentBank.id, this.currentBank.name);
     this.nextLine();
   }
 
   private finishCurrentSession(): void {
+    this.clearSmartHintTimer();
     if (!this.session || !this.sessionId) {
       return;
     }
     const summary = this.session.finishSession();
     if (summary.totalKeystrokes > 0) {
+      this.ensureSessionStartEmitted();
       this.telemetry.enqueue({
         id: crypto.randomUUID(),
         ts: Date.now(),
@@ -226,6 +308,7 @@ class StealthTypeController implements vscode.Disposable {
     void this.telemetry.flush();
     this.session = null;
     this.sessionId = '';
+    this.sessionStartEmitted = false;
   }
 
   private nextLine(): void {
@@ -236,6 +319,7 @@ class StealthTypeController implements vscode.Disposable {
     this.lastItemIndex = picked.index;
     this.lineId = crypto.randomUUID();
     this.session.startLine(picked.item, this.lineId);
+    this.scheduleSmartHintTimer(false);
     this.renderCurrent();
     this.updateStatusBar();
   }
@@ -267,9 +351,16 @@ class StealthTypeController implements vscode.Disposable {
       return;
     }
     const cpm = Math.round(this.session.getLiveCpm());
-    this.statusBar.text = cpm > 0
-      ? `$(keyboard) ST · ${bankName} · ${cpm} CPM`
-      : `$(keyboard) ST · ${bankName}`;
+    const paceLow =
+      this.recentAccuracies.length >= 2 &&
+      this.recentAccuracies.slice(-2).every((a) => a < 0.93);
+    if (paceLow) {
+      this.statusBar.text = `$(keyboard) ST · ${bankName} · 放慢节奏稳准度`;
+    } else {
+      this.statusBar.text = cpm > 0
+        ? `$(keyboard) ST · ${bankName} · ${cpm} CPM`
+        : `$(keyboard) ST · ${bankName}`;
+    }
   }
 
   public toggle(): void {
@@ -387,8 +478,13 @@ class StealthTypeController implements vscode.Disposable {
       },
       {
         label: '$(target) 强化弱项锻炼',
-        description: this.weakProfile.summaryText,
+        description: `${this.weakProfile.summaryText} · Alt+W`,
         action: 'weak'
+      },
+      {
+        label: '$(eye) 切换手指提示模式',
+        description: `当前：${this.getFingerHintMode() === 'always' ? '常显' : this.getFingerHintMode() === 'smart' ? '智能(停顿/出错)' : '隐藏'}`,
+        action: 'hint'
       },
       {
         label: '$(refresh) 随机切换词库',
@@ -409,6 +505,8 @@ class StealthTypeController implements vscode.Disposable {
       this.toggle();
     } else if (picked.action === 'weak') {
       this.startWeakDrill();
+    } else if (picked.action === 'hint') {
+      await this.cycleHintMode();
     } else if (picked.action === 'switch') {
       this.switchBank();
     } else if (picked.action === 'monitor') {
@@ -421,6 +519,7 @@ class StealthTypeController implements vscode.Disposable {
       return;
     }
     if (this.session.handleBackspace()) {
+      this.scheduleSmartHintTimer(true);
       this.renderCurrent();
       this.updateStatusBar();
     }
@@ -431,11 +530,14 @@ class StealthTypeController implements vscode.Disposable {
       return;
     }
     const outcomes = this.session.handleTextBurst(text);
+    let lastHadError = false;
     for (const outcome of outcomes) {
       if (outcome.ignored) {
         continue;
       }
       if (outcome.event) {
+        lastHadError = !outcome.event.correct;
+        this.ensureSessionStartEmitted();
         this.telemetry.enqueue({
           id: crypto.randomUUID(),
           ts: Date.now(),
@@ -446,6 +548,16 @@ class StealthTypeController implements vscode.Disposable {
         });
       }
       if (outcome.completedLine) {
+        this.recentAccuracies.push(outcome.completedLine.accuracy);
+        if (this.recentAccuracies.length > 5) {
+          this.recentAccuracies.shift();
+        }
+        if (
+          this.recentAccuracies.length >= 2 &&
+          this.recentAccuracies.slice(-2).every((a) => a < 0.93)
+        ) {
+          vscode.window.setStatusBarMessage('StealthType: 最近两行准度偏低，建议放慢 15% 稳住标准指法', 3000);
+        }
         this.telemetry.enqueue({
           id: crypto.randomUUID(),
           ts: Date.now(),
@@ -466,6 +578,7 @@ class StealthTypeController implements vscode.Disposable {
         return;
       }
     }
+    this.scheduleSmartHintTimer(lastHadError);
     this.renderCurrent();
     this.updateStatusBar();
   }
@@ -498,6 +611,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('stealthType.toggle', () => controller?.toggle()),
     vscode.commands.registerCommand('stealthType.switchBank', () => controller?.switchBank()),
     vscode.commands.registerCommand('stealthType.weakDrill', () => controller?.startWeakDrill()),
+    vscode.commands.registerCommand('stealthType.cycleHintMode', () => controller?.cycleHintMode()),
     vscode.commands.registerCommand('stealthType.openMonitor', () => controller?.openMonitor()),
     vscode.commands.registerCommand('stealthType.statusMenu', () => controller?.showStatusMenu())
   );

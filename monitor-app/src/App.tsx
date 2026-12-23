@@ -27,6 +27,7 @@ export function App() {
   const [tab, setTab] = useState<NavTab>('overview');
   const [overviewRange, setOverviewRange] = useState<number>(30);
   const [fingerRange, setFingerRange] = useState<number | null>(30);
+  const [statsVersion, setStatsVersion] = useState(0);
 
   const [overview, setOverview] = useState<OverviewStats | null>(null);
   const [fingerStats, setFingerStats] = useState<FingerKeyStats | null>(null);
@@ -35,7 +36,6 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [dataDir, setDataDir] = useState('');
 
-  // Apply system / light / dark theme cleanly
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
@@ -47,41 +47,64 @@ export function App() {
     return () => mq.removeEventListener('change', apply);
   }, [settings.theme]);
 
-  const loadAll = useCallback(async () => {
+  // Load settings and data directory once (avoid hitting Windows Registry on every keystroke flush)
+  useEffect(() => {
     if (!isTauriEnv()) {
       return;
     }
-    const [ov, fk, wb, sess, cfg, dir] = await Promise.all([
-      api.getOverview(overviewRange),
-      api.getFingerKeyStats(fingerRange),
-      api.getWordbankStats(),
-      api.getSessions(100, 0),
-      api.getSettings(),
-      api.getDataDirPath()
-    ]);
-    setOverview(ov);
-    setFingerStats(fk);
-    setWordbanks(wb);
-    setSessions(sess);
-    setSettings(cfg);
-    setDataDir(dir);
+    void Promise.all([api.getSettings(), api.getDataDirPath()])
+      .then(([cfg, dir]) => {
+        setSettings(cfg);
+        setDataDir(dir);
+      })
+      .catch(() => {});
+  }, []);
+
+  const loadStats = useCallback(async () => {
+    if (!isTauriEnv()) {
+      return;
+    }
+    try {
+      const [ov, fk, wb, sess] = await Promise.all([
+        api.getOverview(overviewRange),
+        api.getFingerKeyStats(fingerRange),
+        api.getWordbankStats(),
+        api.getSessions(100, 0)
+      ]);
+      setOverview(ov);
+      setFingerStats(fk);
+      setWordbanks(wb);
+      setSessions(sess);
+      setStatsVersion((v) => v + 1);
+    } catch {
+      // Keep previous snapshot visible if a transient read error occurs
+    }
   }, [overviewRange, fingerRange]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadStats();
+  }, [loadStats]);
 
+  // Guard async unlisten so StrictMode remounts never leak duplicate listeners
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     void api.onStatsUpdated(() => {
-      void loadAll();
+      void loadStats();
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
-      if (unlisten) unlisten();
+      cancelled = true;
+      if (unlisten) {
+        unlisten();
+      }
     };
-  }, [loadAll]);
+  }, [loadStats]);
 
   const handleUpdateSettings = async (next: AppSettings) => {
     setSettings(next);
@@ -118,13 +141,13 @@ export function App() {
           />
         )}
         {tab === 'wordbanks' && <WordbanksView data={wordbanks} />}
-        {tab === 'history' && <HistoryView sessions={sessions} />}
+        {tab === 'history' && <HistoryView sessions={sessions} statsVersion={statsVersion} />}
         {tab === 'settings' && (
           <SettingsView
             settings={settings}
             dataDir={dataDir}
             onUpdate={handleUpdateSettings}
-            onCleared={loadAll}
+            onCleared={loadStats}
           />
         )}
       </main>

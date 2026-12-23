@@ -2,7 +2,7 @@
   "name": "stealth-type",
   "displayName": "StealthType 隐蔽指法练习",
   "description": "Zero-edit comment-disguised standard touch typing trainer inside VS Code with real-time finger hints and desktop telemetry.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "publisher": "b4dman",
   "license": "MIT",
   "repository": {
@@ -31,7 +31,11 @@
       },
       {
         "command": "stealthType.weakDrill",
-        "title": "StealthType: 强化弱项锻炼（高错率词与弱指）"
+        "title": "StealthType: 强化弱项锻炼（高错率词、连击与弱指）"
+      },
+      {
+        "command": "stealthType.cycleHintMode",
+        "title": "StealthType: 切换手指提示模式（常显 / 智能 / 隐藏）"
       },
       {
         "command": "stealthType.openMonitor",
@@ -56,6 +60,11 @@
         "command": "stealthType.switchBank",
         "key": "alt+t",
         "when": "editorTextFocus"
+      },
+      {
+        "command": "stealthType.weakDrill",
+        "key": "alt+w",
+        "when": "editorTextFocus && !findInputFocussed"
       },
       {
         "command": "stealthType.backspace",
@@ -90,6 +99,12 @@
           "type": "boolean",
           "default": true,
           "description": "是否在第二行末尾显示手指提示（如 左2、右2）"
+        },
+        "stealthType.fingerHintMode": {
+          "type": "string",
+          "enum": ["always", "smart", "off"],
+          "default": "always",
+          "description": "手指提示显示模式：always 常显 / smart 停顿 0.8s 或出错时显示 / off 隐藏"
         }
       }
     }

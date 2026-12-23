@@ -221,3 +221,35 @@ test('finishSession aggregates completed lines and partial line errors accuratel
   assert.ok(summary.avgCpm > 0);
   assert.ok(Math.abs(summary.avgWpm - summary.avgCpm / 5) < 1e-6);
 });
+
+test('tracks bigram transitions, sameFinger flag, and error detection lag on backspace', () => {
+  let now = 1000;
+  const session = new TypingSession('b1', '测试', () => now);
+  session.startLine(normalizeItem({ text: 'frf' }, 'en'), 'l1');
+
+  const k0 = session.handleInput('f');
+  assert.equal(k0.event?.bigram, undefined);
+  assert.equal(k0.event?.sameFinger, false);
+
+  // 'f' -> 'r' is same finger (左4 -> 左4); type wrong 'e' then wrong 't' (keep going 1 extra char before noticing!)
+  now += 150;
+  const err1 = session.handleInput('e');
+  assert.equal(err1.event?.bigram, 'fr');
+  assert.equal(err1.event?.sameFinger, true);
+
+  now += 150;
+  session.handleInput('t'); // now cursor=3, error at idx 1 still unfixed
+
+  // Backspace idx 2 ('t'), then backspace idx 1 ('e') -> lagChars for idx 1 = 2 (noticed 2 chars later!)
+  now += 200;
+  session.handleBackspace();
+  now += 100;
+  session.handleBackspace();
+
+  now += 150;
+  session.handleInput('r');
+  now += 150;
+  const done = session.handleInput('f');
+  assert.equal(done.lineCompleted, true);
+  assert.equal(done.completedLine?.avgErrorLagChars, 2);
+});

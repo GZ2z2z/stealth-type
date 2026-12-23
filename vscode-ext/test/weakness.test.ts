@@ -76,3 +76,23 @@ test('buildWeakDrillBank builds valid targeted wordbank on both cold-start and p
   const combinedText = hotBank.items.map((i) => i.targetText).join(' ');
   assert.ok(combinedText.includes('z') || combinedText.includes('q') || combinedText.includes('u'));
 });
+
+test('weakness analyzer extracts weak bigrams and applies SRS graduation after 3 clean hits', () => {
+  const events: any[] = [
+    // Bigram 'fr' missed twice (same finger 左4)
+    { type: 'keystroke', expected: 'r', correct: false, wasCorrected: false, finger: '左4', tokenText: 'from', bigram: 'fr', sameFinger: true, latencyMs: 320 },
+    { type: 'keystroke', expected: 'r', correct: false, wasCorrected: false, finger: '左4', tokenText: 'from', bigram: 'fr', sameFinger: true, latencyMs: 280 },
+    { type: 'keystroke', expected: 'r', correct: true, wasCorrected: true, finger: '左4', tokenText: 'from', bigram: 'fr', sameFinger: true, latencyMs: 200 },
+    // Word 'cat' missed once, then 3 clean non-corrected hits -> graduates!
+    { type: 'keystroke', expected: 'c', correct: false, wasCorrected: false, finger: '左3', tokenText: 'cat', bigram: 'ac', sameFinger: false, latencyMs: 200 },
+    { type: 'keystroke', expected: 'c', correct: true, wasCorrected: false, finger: '左3', tokenText: 'cat', bigram: 'ac', sameFinger: false, latencyMs: 120 },
+    { type: 'keystroke', expected: 'c', correct: true, wasCorrected: false, finger: '左3', tokenText: 'cat', bigram: 'ac', sameFinger: false, latencyMs: 110 },
+    { type: 'keystroke', expected: 'c', correct: true, wasCorrected: false, finger: '左3', tokenText: 'cat', bigram: 'ac', sameFinger: false, latencyMs: 100 }
+  ];
+
+  const profile = analyzeWeaknessesFromEvents(events);
+  assert.ok(profile.weakBigrams.includes('fr'));
+  assert.equal(profile.graduatedCount, 1);
+  assert.equal(profile.weakWords.some((w) => w.text === 'cat'), false);
+  assert.ok(profile.weakWords.some((w) => w.text === 'from'));
+});

@@ -188,6 +188,7 @@ pub fn run() {
                     "show" => show_main_window(app),
                     "open_dir" => {
                         let dir = app.state::<AppState>().data_dir.clone();
+                        let _ = fs::create_dir_all(&dir);
                         let _ = Command::new("explorer").arg(dir).spawn();
                     }
                     "quit" => {

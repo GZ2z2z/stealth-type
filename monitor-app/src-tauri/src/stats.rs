@@ -65,6 +65,15 @@ pub struct ActiveSessionInfo {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PrescriptionStep {
+    pub title: String,
+    pub detail: String,
+    pub minutes: i64,
+    pub shortcut: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OverviewStats {
     pub today_keystrokes: i64,
     pub today_duration_ms: i64,
@@ -72,10 +81,12 @@ pub struct OverviewStats {
     pub avg_cpm: f64,
     pub avg_wpm: f64,
     pub accuracy: f64,
+    pub avg_error_lag: f64,
     pub streak_days: i64,
     pub daily_goal_chars: i64,
     pub daily_goal_minutes: i64,
     pub active_session: Option<ActiveSessionInfo>,
+    pub prescription: Vec<PrescriptionStep>,
     pub trend_series: Vec<DailyPoint>,
     pub heatmap365: Vec<DailyPoint>,
 }
@@ -114,10 +125,22 @@ pub struct ShiftComboStat {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BigramStat {
+    pub pair: String,
+    pub count: i64,
+    pub error_count: i64,
+    pub error_rate: f64,
+    pub avg_latency_ms: f64,
+    pub same_finger: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FingerKeyStats {
     pub keys: Vec<KeyStat>,
     pub fingers: Vec<FingerStat>,
     pub shift_combos: Vec<ShiftComboStat>,
+    pub bigrams: Vec<BigramStat>,
 }
 
 #[derive(Debug, Serialize)]
@@ -306,6 +329,7 @@ fn day_start_ms(days_ago: i64) -> i64 {
     Local
         .from_local_datetime(&naive)
         .single()
+        .or_else(|| Local.from_local_datetime(&naive).earliest())
         .map(|dt| dt.timestamp_millis())
         .unwrap_or(0)
 }
@@ -384,10 +408,10 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
         .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
         .unwrap_or(0);
 
-    // Distinct active dates across entire history for streak
+    // Distinct active dates across entire history for streak (exclude empty 0-keystroke sessions)
     let mut all_dates: HashSet<String> = HashSet::new();
     let mut s_stmt = conn
-        .prepare("SELECT started_at FROM sessions")
+        .prepare("SELECT started_at FROM sessions WHERE total_keystrokes > 0")
         .map_err(|e| e.to_string())?;
     let s_rows = s_stmt
         .query_map([], |r| r.get::<_, i64>(0))
@@ -401,6 +425,109 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
         }
     }
     let streak_days = compute_streak(&all_dates, today);
+
+    let avg_error_lag: f64 = conn
+        .query_row(
+            "SELECT AVG(avg_error_lag) FROM lines WHERE ts >= ?1 AND avg_error_lag > 0",
+            params![day_start_ms((range_days.max(1) as i64) - 1)],
+            |r| r.get::<_, Option<f64>>(0),
+        )
+        .ok()
+        .flatten()
+        .unwrap_or(0.0);
+
+    // Build personalized 3-step daily training prescription from real stats
+    let weak_finger_opt: Option<(String, i64, i64)> = conn
+        .query_row(
+            "SELECT finger, COUNT(*), SUM(CASE WHEN correct = 0 THEN 1 ELSE 0 END) AS errs
+             FROM keystrokes
+             GROUP BY finger
+             HAVING COUNT(*) >= 5 AND errs > 0
+             ORDER BY (CAST(errs AS REAL) + 0.5) / (COUNT(*) + 3.0) DESC
+             LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .unwrap_or(None);
+
+    let weak_keys_list: Vec<String> = {
+        let mut wk_stmt = conn
+            .prepare(
+                "SELECT expected FROM keystrokes
+                 GROUP BY expected
+                 HAVING SUM(CASE WHEN correct = 0 THEN 1 ELSE 0 END) > 0
+                 ORDER BY (CAST(SUM(CASE WHEN correct = 0 THEN 1 ELSE 0 END) AS REAL) + 0.5) / (COUNT(*) + 2.0) DESC
+                 LIMIT 3",
+            )
+            .map_err(|e| e.to_string())?;
+        let keys: Vec<String> = wk_stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|k| if k == " " { "Space".to_string() } else { k })
+            .collect();
+        keys
+    };
+
+    let weak_bank_opt: Option<(String, f64)> = conn
+        .query_row(
+            "SELECT bank_id, CAST(SUM(char_count - corrected_count) AS REAL) / SUM(char_count) AS acc
+             FROM lines
+             WHERE char_count > 0
+             GROUP BY bank_id
+             HAVING COUNT(*) >= 1
+             ORDER BY acc ASC
+             LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .unwrap_or(None);
+
+    let mut prescription = Vec::new();
+    if let Some((wf, cnt, errs)) = weak_finger_opt {
+        let pct = (errs as f64 / cnt.max(1) as f64) * 100.0;
+        let keys_hint = if weak_keys_list.is_empty() {
+            String::new()
+        } else {
+            format!("，重点关照 {}", weak_keys_list.join(" / "))
+        };
+        prescription.push(PrescriptionStep {
+            title: format!("热身归位 · 专攻 {}（{}）", wf, finger_name(&wf)),
+            detail: format!("当前错率 {:.1}%{}，放慢速度盯紧 F/J 基准位", pct, keys_hint),
+            minutes: 3,
+            shortcut: "Alt+R".to_string(),
+        });
+    } else {
+        prescription.push(PrescriptionStep {
+            title: "热身归位 · 标准十指基准位".to_string(),
+            detail: "保持手腕平直不低头，稳住 97% 一次准确率建立肌肉记忆".to_string(),
+            minutes: 3,
+            shortcut: "Alt+R".to_string(),
+        });
+    }
+    prescription.push(PrescriptionStep {
+        title: "强化弱项 · 易错词与连击集训".to_string(),
+        detail: "自动聚集你错率最高的词组、单键和最慢二连键，连续 3 次全对自动毕业".to_string(),
+        minutes: 10,
+        shortcut: "Alt+W".to_string(),
+    });
+    if let Some((wb_id, acc)) = weak_bank_opt {
+        prescription.push(PrescriptionStep {
+            title: format!("实战巩固 · {}", bank_display_name(&wb_id)),
+            detail: format!("该词库当前一次准确率 {:.1}%，保持均匀节奏收尾训练", acc * 100.0),
+            minutes: 5,
+            shortcut: "Alt+T".to_string(),
+        });
+    } else {
+        prescription.push(PrescriptionStep {
+            title: "实战巩固 · 综合混打与标点".to_string(),
+            detail: "随机切换词库训练中英数符号自然切换，巩固真实编码手感".to_string(),
+            minutes: 5,
+            shortcut: "Alt+T".to_string(),
+        });
+    }
 
     let today_acc = day_map.get(&today_str);
     let today_duration_ms = today_acc.map(|d| d.duration_ms).unwrap_or(0);
@@ -546,10 +673,12 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
         avg_cpm,
         avg_wpm,
         accuracy,
+        avg_error_lag: (avg_error_lag * 100.0).round() / 100.0,
         streak_days,
         daily_goal_chars: settings.daily_goal_chars,
         daily_goal_minutes: settings.daily_goal_minutes,
         active_session,
+        prescription,
         trend_series,
         heatmap365,
     })
@@ -656,10 +785,109 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
         .map_err(|e| e.to_string())?;
     let shift_combos: Vec<ShiftComboStat> = sc_rows.flatten().collect();
 
+    // Bigram stats (uses stored bigram column, falling back to adjacent keystrokes on same line_id)
+    #[derive(Default)]
+    struct BgAcc {
+        count: i64,
+        errors: i64,
+        lat_sum: i64,
+        lat_count: i64,
+        same_finger: bool,
+    }
+    let mut bg_map: HashMap<String, BgAcc> = HashMap::new();
+    let mut bg_stmt = conn
+        .prepare(
+            "SELECT session_id, line_id, idx, expected, finger, correct, latency_ms, bigram, same_finger
+             FROM keystrokes
+             WHERE ts >= ?1
+             ORDER BY session_id ASC, line_id ASC, idx ASC, ts ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let bg_rows = bg_stmt
+        .query_map(params![since], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, i64>(8)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut pos_map: HashMap<(String, String, i64), (String, String)> = HashMap::new();
+
+    for (sess, line, idx, exp, finger, correct, lat, stored_bg, stored_same) in bg_rows.flatten() {
+        let pair_and_same = if let Some(b) = stored_bg.filter(|x| x.len() == 2) {
+            Some((b, stored_same != 0))
+        } else if idx > 0 && exp.len() == 1 {
+            pos_map.get(&(sess.clone(), line.clone(), idx - 1)).and_then(|(pe, pf)| {
+                if pe.len() == 1 {
+                    let same = pe != " " && exp != " " && *pf == finger;
+                    Some((format!("{}{}", pe, exp), same))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+
+        if let Some((pair, same)) = pair_and_same {
+            if !pair.contains(' ') {
+                let acc = bg_map.entry(pair).or_default();
+                acc.count += 1;
+                if correct == 0 {
+                    acc.errors += 1;
+                }
+                if lat > 0 && lat <= 5000 {
+                    acc.lat_sum += lat;
+                    acc.lat_count += 1;
+                }
+                acc.same_finger = acc.same_finger || same;
+            }
+        }
+
+        if exp.len() == 1 {
+            pos_map.insert((sess, line, idx), (exp, finger));
+        }
+    }
+
+    let mut bigrams: Vec<BigramStat> = bg_map
+        .into_iter()
+        .filter(|(_, a)| a.count >= 2 && (a.errors > 0 || a.lat_count > 0))
+        .map(|(pair, a)| {
+            let avg_lat = if a.lat_count > 0 {
+                (a.lat_sum as f64 / a.lat_count as f64).round()
+            } else {
+                0.0
+            };
+            BigramStat {
+                pair,
+                count: a.count,
+                error_count: a.errors,
+                error_rate: a.errors as f64 / a.count as f64,
+                avg_latency_ms: avg_lat,
+                same_finger: a.same_finger,
+            }
+        })
+        .collect();
+    bigrams.sort_by(|a, b| {
+        let sa = (a.error_rate * 2.0 + (a.avg_latency_ms / 400.0).min(1.5)) * (1.0 + (a.error_count as f64).ln_1p()) * if a.same_finger { 1.2 } else { 1.0 };
+        let sb = (b.error_rate * 2.0 + (b.avg_latency_ms / 400.0).min(1.5)) * (1.0 + (b.error_count as f64).ln_1p()) * if b.same_finger { 1.2 } else { 1.0 };
+        sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    bigrams.truncate(15);
+
     Ok(FingerKeyStats {
         keys,
         fingers,
         shift_combos,
+        bigrams,
     })
 }
 
@@ -726,7 +954,20 @@ pub fn get_wordbank_stats(db: &AppDb) -> Result<WordbankOverview, String> {
         } else {
             0.0
         };
-        let name = bank_display_name(&bid).to_string();
+        let mapped_name = bank_display_name(&bid);
+        let name = if mapped_name == "自定义词库" {
+            conn.query_row(
+                "SELECT bank_name FROM sessions WHERE bank_id = ?1 AND bank_name != '' ORDER BY started_at DESC LIMIT 1",
+                params![bid],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| bid.clone())
+        } else {
+            mapped_name.to_string()
+        };
         bank_map.insert(
             bid.clone(),
             WordbankStat {
@@ -1080,5 +1321,59 @@ mod tests {
         let data_rows = csv.lines().count() - 1;
         assert_eq!(data_rows, 210);
         assert!(csv.contains("\"Test, \"\"Bank\"\"\""));
+    }
+
+    #[test]
+    fn bigrams_fallback_prescription_and_avg_error_lag_work() {
+        let db = AppDb::open_memory().unwrap();
+        let now = Local::now().timestamp_millis();
+        ingest_events_batch(
+            &db,
+            &[
+                serde_json::json!({
+                    "id": "ss-bg", "ts": now - 4000, "sessionId": "s-bg", "epoch": 0, "type": "session_start",
+                    "bankId": "my-custom", "bankName": "我的自定义", "languageId": "c"
+                }),
+                serde_json::json!({
+                    "id": "kb1", "ts": now - 3000, "sessionId": "s-bg", "epoch": 0, "type": "keystroke",
+                    "bankId": "my-custom", "lineId": "l-bg", "idx": 0,
+                    "expected": "f", "actual": "f", "correct": true, "wasCorrected": false,
+                    "finger": "左4", "shiftFinger": null, "possibleShiftMiss": false, "latencyMs": 120
+                }),
+                serde_json::json!({
+                    "id": "kb2", "ts": now - 2800, "sessionId": "s-bg", "epoch": 0, "type": "keystroke",
+                    "bankId": "my-custom", "lineId": "l-bg", "idx": 1,
+                    "expected": "r", "actual": "e", "correct": false, "wasCorrected": false,
+                    "finger": "左4", "shiftFinger": null, "possibleShiftMiss": false, "latencyMs": 260
+                }),
+                serde_json::json!({
+                    "id": "kb3", "ts": now - 2600, "sessionId": "s-bg", "epoch": 0, "type": "keystroke",
+                    "bankId": "my-custom", "lineId": "l-bg", "idx": 1,
+                    "expected": "r", "actual": "r", "correct": true, "wasCorrected": true,
+                    "finger": "左4", "shiftFinger": null, "possibleShiftMiss": false, "latencyMs": 210
+                }),
+                serde_json::json!({
+                    "id": "lb1", "ts": now - 2000, "sessionId": "s-bg", "epoch": 0, "type": "line_complete",
+                    "bankId": "my-custom", "promptText": "fr", "targetText": "fr",
+                    "charCount": 2, "hanziCount": 0, "totalKeystrokes": 3, "errorCount": 1,
+                    "correctedCount": 1, "durationMs": 600, "cpm": 200.0, "wpm": 40.0,
+                    "accuracy": 0.5, "keystrokeAccuracy": 2.0 / 3.0, "avgErrorLagChars": 1.5
+                }),
+            ],
+        )
+        .unwrap();
+
+        let fk = get_finger_key_stats(&db, None).unwrap();
+        let fr = fk.bigrams.iter().find(|b| b.pair == "fr").expect("expected fallback bigram fr");
+        assert!(fr.same_finger);
+        assert_eq!(fr.error_count, 1);
+
+        let ov = get_overview(&db, 7).unwrap();
+        assert_eq!(ov.prescription.len(), 3);
+        assert!((ov.avg_error_lag - 1.5).abs() < 0.01);
+
+        let wb = get_wordbank_stats(&db).unwrap();
+        let custom = wb.banks.iter().find(|b| b.bank_id == "my-custom").unwrap();
+        assert_eq!(custom.bank_name, "我的自定义");
     }
 }

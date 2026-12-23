@@ -16,6 +16,13 @@ export interface ActiveSessionInfo {
   recentKeystrokes: number;
 }
 
+export interface PrescriptionStep {
+  title: string;
+  detail: string;
+  minutes: number;
+  shortcut: string;
+}
+
 export interface OverviewStats {
   todayKeystrokes: number;
   todayDurationMs: number;
@@ -23,10 +30,12 @@ export interface OverviewStats {
   avgCpm: number;
   avgWpm: number;
   accuracy: number;
+  avgErrorLag: number;
   streakDays: number;
   dailyGoalChars: number;
   dailyGoalMinutes: number;
   activeSession: ActiveSessionInfo | null;
+  prescription: PrescriptionStep[];
   trendSeries: DailyPoint[];
   heatmap365: DailyPoint[];
 }
@@ -57,10 +66,20 @@ export interface ShiftComboStat {
   possibleShiftMissCount: number;
 }
 
+export interface BigramStat {
+  pair: string;
+  count: number;
+  errorCount: number;
+  errorRate: number;
+  avgLatencyMs: number;
+  sameFinger: boolean;
+}
+
 export interface FingerKeyStats {
   keys: KeyStat[];
   fingers: FingerStat[];
   shiftCombos: ShiftComboStat[];
+  bigrams: BigramStat[];
 }
 
 export interface WordbankStat {

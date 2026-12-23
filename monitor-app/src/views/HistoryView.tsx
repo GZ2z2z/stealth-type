@@ -1,9 +1,10 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { api } from '../api';
 import type { LineDetailRow, SessionSummaryRow } from '../types';
 
 interface HistoryViewProps {
   sessions: SessionSummaryRow[];
+  statsVersion: number;
 }
 
 function formatDateTime(ts: number): string {
@@ -23,9 +24,19 @@ function formatDuration(ms: number): string {
   return m > 0 ? `${m}分${s}秒` : `${s}秒`;
 }
 
-export function HistoryView({ sessions }: HistoryViewProps) {
+export function HistoryView({ sessions, statsVersion }: HistoryViewProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, LineDetailRow[]>>({});
+
+  // Refresh currently expanded session whenever stats update
+  useEffect(() => {
+    if (!expandedId) {
+      return;
+    }
+    void api.getSessionDetail(expandedId)
+      .then((rows) => setDetails((prev) => ({ ...prev, [expandedId]: rows })))
+      .catch(() => {});
+  }, [expandedId, statsVersion]);
 
   const toggleRow = async (id: string) => {
     if (expandedId === id) {
@@ -33,9 +44,11 @@ export function HistoryView({ sessions }: HistoryViewProps) {
       return;
     }
     setExpandedId(id);
-    if (!details[id]) {
+    try {
       const rows = await api.getSessionDetail(id);
       setDetails((prev) => ({ ...prev, [id]: rows }));
+    } catch {
+      // Ignore transient read error
     }
   };
 

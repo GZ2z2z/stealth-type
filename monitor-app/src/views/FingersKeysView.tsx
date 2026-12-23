@@ -113,6 +113,42 @@ export function FingersKeysView({ data, rangeDays, onRangeChange }: FingersKeysV
         </div>
       </div>
 
+      <div className="card" style={{ marginBottom: 16 }}>
+        <h2 className="card-title">易错与最慢二连键（Bigram 转移）</h2>
+        {(data?.bigrams.length ?? 0) === 0 ? (
+          <div className="empty-state" style={{ padding: '20px 12px' }}>
+            暂无二连键统计数据
+          </div>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>二连键</th>
+                <th>特征</th>
+                <th>敲击数</th>
+                <th>错敲次数</th>
+                <th>错误率</th>
+                <th>平均延迟</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data!.bigrams.map((bg) => (
+                <tr key={bg.pair}>
+                  <td style={{ fontWeight: 650, letterSpacing: '0.06em' }}>{bg.pair}</td>
+                  <td style={{ color: bg.sameFinger ? 'var(--amber)' : 'var(--text-muted)' }}>
+                    {bg.sameFinger ? '同指跳转' : '异指衔接'}
+                  </td>
+                  <td>{bg.count}</td>
+                  <td style={{ color: bg.errorCount > 0 ? 'var(--red)' : 'var(--text-muted)' }}>{bg.errorCount}</td>
+                  <td>{(bg.errorRate * 100).toFixed(1)}%</td>
+                  <td>{bg.avgLatencyMs > 0 ? `${Math.round(bg.avgLatencyMs)} ms` : '--'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
       <div className="card">
         <h2 className="card-title">Shift 组合键专项统计</h2>
         {(data?.shiftCombos.length ?? 0) === 0 ? (

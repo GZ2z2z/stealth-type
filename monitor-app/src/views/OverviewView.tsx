@@ -16,6 +16,8 @@ export function OverviewView({ data, rangeDays, onRangeChange }: OverviewViewPro
   const todayMin = data ? data.todayDurationMs / 60000 : 0;
   const speedVal = data ? (unit === 'cpm' ? data.avgCpm : data.avgWpm) : 0;
   const altSpeedVal = data ? (unit === 'cpm' ? data.avgWpm : data.avgCpm) : 0;
+  const hasRangeActivity = !!data && data.trendSeries.some((p) => p.avgCpm > 0);
+  const prescription = data?.prescription ?? [];
 
   return (
     <div>
@@ -75,9 +77,13 @@ export function OverviewView({ data, rangeDays, onRangeChange }: OverviewViewPro
         <div className="card">
           <div className="kpi-label">一次准确率</div>
           <div className="kpi-value">
-            {data && data.totalKeystrokes > 0 ? `${(data.accuracy * 100).toFixed(1)}%` : '--'}
+            {hasRangeActivity ? `${(data!.accuracy * 100).toFixed(1)}%` : '--'}
           </div>
-          <div className="kpi-detail">近 {rangeDays} 天完成字符</div>
+          <div className="kpi-detail">
+            {data && data.avgErrorLag > 0
+              ? `平均滞后 ${data.avgErrorLag.toFixed(1)} 键退格`
+              : `近 ${rangeDays} 天完成字符`}
+          </div>
         </div>
 
         <div className="card">
@@ -104,10 +110,40 @@ export function OverviewView({ data, rangeDays, onRangeChange }: OverviewViewPro
         </div>
       </div>
 
-      <div className="card">
+      <div className="card" style={{ marginBottom: 16 }}>
         <h2 className="card-title">年度练习热力图</h2>
         <Heatmap365 data={data?.heatmap365 ?? []} />
       </div>
+
+      {prescription.length > 0 && (
+        <div className="card">
+          <h2 className="card-title">今日 18 分钟训练处方</h2>
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {prescription.map((step, idx) => (
+              <div
+                key={idx}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 16,
+                  padding: '12px 0',
+                  borderBottom: idx < prescription.length - 1 ? '1px solid var(--border-hairline)' : 'none'
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>{step.title}</div>
+                  <div style={{ marginTop: 3, fontSize: 13, color: 'var(--text-muted)' }}>{step.detail}</div>
+                </div>
+                <div style={{ textAlign: 'right', flexShrink: 0 }} className="tabular">
+                  <div style={{ fontSize: 15, fontWeight: 650, color: 'var(--accent)' }}>{step.minutes} 分钟</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{step.shortcut}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

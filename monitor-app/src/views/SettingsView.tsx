@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FolderOpen, Download, Database, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import type { AppSettings } from '../types';
@@ -15,6 +15,15 @@ export function SettingsView({ settings, dataDir, onUpdate, onCleared }: Setting
   const [confirmClear, setConfirmClear] = useState(false);
   const [charsDraft, setCharsDraft] = useState(String(settings.dailyGoalChars));
   const [minsDraft, setMinsDraft] = useState(String(settings.dailyGoalMinutes));
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setCharsDraft(String(settings.dailyGoalChars));
@@ -26,24 +35,42 @@ export function SettingsView({ settings, dataDir, onUpdate, onCleared }: Setting
 
   const flash = (msg: string) => {
     setNotice(msg);
-    setTimeout(() => setNotice(''), 3500);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      setNotice('');
+      timerRef.current = null;
+    }, 3500);
   };
 
   const handleExport = async (format: 'csv' | 'json') => {
-    const dest = await api.exportData(format);
-    flash(`已导出到 ${dest}`);
+    try {
+      const dest = await api.exportData(format);
+      flash(`已导出到 ${dest}`);
+    } catch (err) {
+      flash(`导出失败：${String(err)}`);
+    }
   };
 
   const handleBackup = async () => {
-    const dest = await api.backupDb();
-    flash(`已备份到 ${dest}`);
+    try {
+      const dest = await api.backupDb();
+      flash(`已备份到 ${dest}`);
+    } catch (err) {
+      flash(`备份失败：${String(err)}`);
+    }
   };
 
   const handleClear = async () => {
-    await api.clearHistory();
-    setConfirmClear(false);
-    await onCleared();
-    flash('已清空全部历史数据并同步重置计数代际');
+    try {
+      await api.clearHistory();
+      setConfirmClear(false);
+      await onCleared();
+      flash('已清空全部历史数据并同步重置计数代际');
+    } catch (err) {
+      flash(`清空失败：${String(err)}`);
+    }
   };
 
   return (

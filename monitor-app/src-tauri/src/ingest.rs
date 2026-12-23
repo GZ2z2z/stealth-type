@@ -105,12 +105,18 @@ pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, St
                     .get("shiftFinger")
                     .and_then(|x| x.as_str())
                     .map(|x| x.to_string());
+                let bigram = ev
+                    .get("bigram")
+                    .and_then(|x| x.as_str())
+                    .filter(|x| x.len() == 2)
+                    .map(|x| x.to_string());
                 let changed = tx
                     .execute(
                         "INSERT OR IGNORE INTO keystrokes (
                             id, session_id, ts, bank_id, line_id, idx, expected, actual,
-                            correct, was_corrected, finger, shift_finger, possible_shift_miss, latency_ms
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                            correct, was_corrected, finger, shift_finger, possible_shift_miss,
+                            latency_ms, bigram, same_finger
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                         params![
                             id,
                             session_id,
@@ -126,6 +132,8 @@ pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, St
                             shift_finger,
                             b(ev, "possibleShiftMiss"),
                             i(ev, "latencyMs"),
+                            bigram,
+                            b(ev, "sameFinger"),
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -137,8 +145,9 @@ pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, St
                         "INSERT OR IGNORE INTO lines (
                             id, session_id, ts, bank_id, prompt_text, target_text,
                             char_count, hanzi_count, total_keystrokes, error_count,
-                            corrected_count, duration_ms, cpm, wpm, accuracy, keystroke_accuracy
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                            corrected_count, duration_ms, cpm, wpm, accuracy, keystroke_accuracy,
+                            avg_error_lag
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                         params![
                             id,
                             session_id,
@@ -156,6 +165,7 @@ pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, St
                             f(ev, "wpm"),
                             f(ev, "accuracy"),
                             f(ev, "keystrokeAccuracy"),
+                            f(ev, "avgErrorLagChars"),
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -320,8 +330,13 @@ pub fn start_http_server(
     let token = Uuid::new_v4().simple().to_string();
 
     let daemon_path = data_dir.join("daemon.json");
-    let daemon_json = serde_json::json!({ "port": port, "token": token });
-    fs::write(&daemon_path, daemon_json.to_string()).map_err(|e| e.to_string())?;
+    let daemon_tmp = data_dir.join("daemon.json.tmp");
+    let daemon_json = serde_json::json!({ "port": port, "token": token }).to_string();
+    fs::write(&daemon_tmp, &daemon_json).map_err(|e| e.to_string())?;
+    if fs::rename(&daemon_tmp, &daemon_path).is_err() {
+        fs::write(&daemon_path, &daemon_json).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&daemon_tmp);
+    }
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = stop.clone();
