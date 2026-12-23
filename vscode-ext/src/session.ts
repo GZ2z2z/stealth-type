@@ -1,0 +1,284 @@
+import { FingerCode, getFingerInfo, isPossibleShiftMiss } from './fingerMap';
+import { buildLineView, CharState, LineView } from './layout';
+import { WordbankItem } from './wordbanks';
+
+const IDLE_PAUSE_THRESHOLD_MS = 5000;
+
+export interface KeystrokeEventData {
+  bankId: string;
+  lineId: string;
+  idx: number;
+  expected: string;
+  actual: string;
+  correct: boolean;
+  wasCorrected: boolean;
+  finger: FingerCode;
+  shiftFinger: FingerCode | null;
+  possibleShiftMiss: boolean;
+  latencyMs: number;
+}
+
+export interface LineCompleteEventData {
+  bankId: string;
+  promptText: string;
+  targetText: string;
+  charCount: number;
+  hanziCount: number;
+  totalKeystrokes: number;
+  errorCount: number;
+  correctedCount: number;
+  durationMs: number;
+  cpm: number;
+  wpm: number;
+  accuracy: number;
+  keystrokeAccuracy: number;
+}
+
+export interface SessionSummaryData {
+  durationMs: number;
+  totalChars: number;
+  totalKeystrokes: number;
+  errorCount: number;
+  correctedCount: number;
+  avgCpm: number;
+  avgWpm: number;
+  accuracy: number;
+  keystrokeAccuracy: number;
+}
+
+export interface KeystrokeOutcome {
+  accepted: boolean;
+  ignored: boolean;
+  lineCompleted: boolean;
+  event?: KeystrokeEventData;
+  completedLine?: LineCompleteEventData;
+}
+
+function calcCpm(chars: number, durationMs: number): number {
+  if (chars <= 0 || durationMs < 200) {
+    return 0;
+  }
+  return Math.round(((chars * 60000) / durationMs) * 10) / 10;
+}
+
+export class TypingSession {
+  public readonly bankId: string;
+  public readonly bankName: string;
+  private readonly nowFn: () => number;
+
+  private item: WordbankItem | null = null;
+  private lineId = '';
+  private cursorIndex = 0;
+  private states: CharState[] = [];
+  private currentHasError = false;
+  private missedIndices = new Set<number>();
+
+  private lineKeystrokes = 0;
+  private lineErrors = 0;
+  private lineActiveMs = 0;
+  private lastKeyTs: number | null = null;
+
+  private sessionDurationMs = 0;
+  private sessionChars = 0;
+  private sessionKeystrokes = 0;
+  private sessionErrors = 0;
+  private sessionCorrected = 0;
+
+  constructor(bankId: string, bankName: string, nowFn: () => number = () => Date.now()) {
+    this.bankId = bankId;
+    this.bankName = bankName;
+    this.nowFn = nowFn;
+  }
+
+  public startLine(item: WordbankItem, lineId: string): void {
+    this.item = item;
+    this.lineId = lineId;
+    this.cursorIndex = 0;
+    this.states = new Array(item.targetText.length).fill('pending');
+    this.currentHasError = false;
+    this.missedIndices.clear();
+    this.lineKeystrokes = 0;
+    this.lineErrors = 0;
+    this.lineActiveMs = 0;
+    this.lastKeyTs = null;
+  }
+
+  public getCurrentItem(): WordbankItem | null {
+    return this.item;
+  }
+
+  public getView(): LineView | null {
+    if (!this.item) {
+      return null;
+    }
+    return buildLineView(this.item, this.cursorIndex, this.states, this.currentHasError);
+  }
+
+  public getLiveCpm(): number {
+    const totalChars = this.sessionChars + this.cursorIndex;
+    const totalMs = this.sessionDurationMs + this.lineActiveMs;
+    return calcCpm(totalChars, totalMs);
+  }
+
+  public handleTextBurst(text: string): KeystrokeOutcome[] {
+    const outcomes: KeystrokeOutcome[] = [];
+    for (const ch of text) {
+      const outcome = this.handleInput(ch);
+      outcomes.push(outcome);
+      if (outcome.lineCompleted) {
+        break;
+      }
+    }
+    return outcomes;
+  }
+
+  public handleInput(ch: string): KeystrokeOutcome {
+    if (!this.item || this.cursorIndex >= this.item.targetText.length) {
+      return { accepted: false, ignored: true, lineCompleted: false };
+    }
+    if (ch.length !== 1) {
+      return { accepted: false, ignored: true, lineCompleted: false };
+    }
+    const code = ch.charCodeAt(0);
+    if (code < 0x20 || code > 0x7e) {
+      return { accepted: false, ignored: true, lineCompleted: false };
+    }
+
+    const now = this.nowFn();
+    let latencyMs = 0;
+    if (this.lastKeyTs !== null) {
+      const delta = Math.max(0, now - this.lastKeyTs);
+      if (delta <= IDLE_PAUSE_THRESHOLD_MS) {
+        latencyMs = delta;
+        this.lineActiveMs += delta;
+      }
+    }
+    this.lastKeyTs = now;
+
+    const expected = this.item.targetText[this.cursorIndex];
+    const fingerInfo = getFingerInfo(expected);
+    const idx = this.cursorIndex;
+    this.lineKeystrokes++;
+
+    if (ch === expected) {
+      const wasCorrected = this.missedIndices.has(idx);
+      this.states[idx] = wasCorrected ? 'corrected' : 'correct';
+      this.currentHasError = false;
+      this.cursorIndex++;
+
+      const event: KeystrokeEventData = {
+        bankId: this.bankId,
+        lineId: this.lineId,
+        idx,
+        expected,
+        actual: ch,
+        correct: true,
+        wasCorrected,
+        finger: fingerInfo.finger,
+        shiftFinger: fingerInfo.shiftFinger,
+        possibleShiftMiss: false,
+        latencyMs
+      };
+
+      if (this.cursorIndex >= this.item.targetText.length) {
+        const charCount = this.item.targetText.length;
+        const correctedCount = this.missedIndices.size;
+        const firstTryCorrect = charCount - correctedCount;
+        const cpm = calcCpm(charCount, this.lineActiveMs);
+        const wpm = Math.round((cpm / 5) * 10) / 10;
+        const accuracy = charCount > 0 ? firstTryCorrect / charCount : 1;
+        const keystrokeAccuracy = this.lineKeystrokes > 0 ? charCount / this.lineKeystrokes : 1;
+
+        const completedLine: LineCompleteEventData = {
+          bankId: this.bankId,
+          promptText: this.item.promptText,
+          targetText: this.item.targetText,
+          charCount,
+          hanziCount: this.item.hanziCount,
+          totalKeystrokes: this.lineKeystrokes,
+          errorCount: this.lineErrors,
+          correctedCount,
+          durationMs: this.lineActiveMs,
+          cpm,
+          wpm,
+          accuracy,
+          keystrokeAccuracy
+        };
+
+        this.sessionDurationMs += this.lineActiveMs;
+        this.sessionChars += charCount;
+        this.sessionKeystrokes += this.lineKeystrokes;
+        this.sessionErrors += this.lineErrors;
+        this.sessionCorrected += correctedCount;
+
+        return {
+          accepted: true,
+          ignored: false,
+          lineCompleted: true,
+          event,
+          completedLine
+        };
+      }
+
+      return { accepted: true, ignored: false, lineCompleted: false, event };
+    }
+
+    // Wrong key:原地重敲 — stay at current index, mark error (red)
+    this.missedIndices.add(idx);
+    this.currentHasError = true;
+    this.lineErrors++;
+
+    const event: KeystrokeEventData = {
+      bankId: this.bankId,
+      lineId: this.lineId,
+      idx,
+      expected,
+      actual: ch,
+      correct: false,
+      wasCorrected: false,
+      finger: fingerInfo.finger,
+      shiftFinger: fingerInfo.shiftFinger,
+      possibleShiftMiss: isPossibleShiftMiss(expected, ch),
+      latencyMs
+    };
+
+    return { accepted: false, ignored: false, lineCompleted: false, event };
+  }
+
+  public finishSession(): SessionSummaryData {
+    // Include any in-progress typed chars if the line was partially completed
+    if (this.item && this.cursorIndex > 0 && this.cursorIndex < this.item.targetText.length) {
+      let partialCorrected = 0;
+      for (const idx of this.missedIndices) {
+        if (idx < this.cursorIndex) {
+          partialCorrected++;
+        }
+      }
+      this.sessionDurationMs += this.lineActiveMs;
+      this.sessionChars += this.cursorIndex;
+      this.sessionKeystrokes += this.lineKeystrokes;
+      this.sessionErrors += this.lineErrors;
+      this.sessionCorrected += partialCorrected;
+    }
+
+    const avgCpm = calcCpm(this.sessionChars, this.sessionDurationMs);
+    const avgWpm = Math.round((avgCpm / 5) * 10) / 10;
+    const firstTry = Math.max(0, this.sessionChars - this.sessionCorrected);
+    const accuracy = this.sessionChars > 0 ? firstTry / this.sessionChars : 1;
+    const keystrokeAccuracy = this.sessionKeystrokes > 0
+      ? this.sessionChars / this.sessionKeystrokes
+      : 1;
+
+    return {
+      durationMs: this.sessionDurationMs,
+      totalChars: this.sessionChars,
+      totalKeystrokes: this.sessionKeystrokes,
+      errorCount: this.sessionErrors,
+      correctedCount: this.sessionCorrected,
+      avgCpm,
+      avgWpm,
+      accuracy,
+      keystrokeAccuracy
+    };
+  }
+}
