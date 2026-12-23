@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+target/
+*.vsix
+.superpowers/
+.stealth-type-test/
+monitor-app/dist/
+monitor-app/src-tauri/gen/
