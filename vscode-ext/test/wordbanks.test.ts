@@ -14,17 +14,19 @@ import {
 const BUILTIN_DIR = path.resolve(__dirname, '..', '..', 'wordbanks');
 
 const EXPECTED_MINS: Record<string, number> = {
-  'zh-common': 100,
-  'zh-literature': 70,
-  'zh-tech': 60,
-  'en-common': 100,
-  'en-tech': 70,
-  'punct-zh-en': 50,
-  'numbers-symbols': 50,
-  'mixed-all': 60
+  'zh-common': 200,
+  'zh-words': 400,
+  'zh-literature': 350,
+  'zh-tech': 100,
+  'en-common': 150,
+  'en-words': 450,
+  'en-tech': 100,
+  'punct-zh-en': 200,
+  'numbers-symbols': 200,
+  'mixed-all': 150
 };
 
-test('loads all 8 built-in wordbanks with required counts and valid ASCII keys', () => {
+test('loads all 10 built-in wordbanks with required counts and valid ASCII keys', () => {
   const banks = loadWordbanks(BUILTIN_DIR);
   const byId = new Map(banks.map((b) => [b.id, b]));
   for (const [id, minCount] of Object.entries(EXPECTED_MINS)) {

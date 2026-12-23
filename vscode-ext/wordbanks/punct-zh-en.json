@@ -3,59 +3,662 @@
   "name": "标点符号",
   "mode": "en",
   "items": [
-    { "text": ", . ; : ' \" ! ? , . ; :" },
-    { "text": "( ) [ ] { } < > ( ) [ ] { }" },
-    { "text": "/ \\ | - _ + = * & ^ % $ # @ !" },
-    { "text": "a, b; c: d. e! f? g' h\"" },
-    { "text": "fn(x, y) -> [x + y, x - y];" },
-    { "text": "if (a != b && c >= d) { return; }" },
-    { "text": "map[\"key\"] = value ?? \"default\";" },
-    { "text": "path/to/file.ts:42:18" },
-    { "text": "C:\\Users\\demo\\notes.txt" },
-    { "text": "a <= b && b < c || c == d;" },
-    { "text": "arr[0], arr[1], arr[n - 1];" },
-    { "text": "{ \"ok\": true, \"msg\": \"done!\" }" },
-    { "text": "user_name = 'alex'; // check?" },
-    { "text": "<!-- comment --> /* block */" },
-    { "text": "a += 1; b -= 2; c *= 3; d /= 4;" },
-    { "text": "flag = (x & 0x0f) | (y << 4);" },
-    { "text": "echo \"$HOME\" | grep -E \"^/\"" },
-    { "text": "email: dev+ops@example.com;" },
-    { "text": "url: https://host:8080/api?v=2&k=1" },
-    { "text": "diff: -old_val +new_val ~approx" },
-    { "text": "regex: ^[a-z0-9_]+\\.[a-z]{2,4}$" },
-    { "text": "quote: \"wait, really?\" 'yes!'" },
-    { "text": "pair: ((a + b) * (c - d)) / e" },
-    { "text": "slice: items[start:end:step]" },
-    { "text": "arrow: (x) => { return x * x; }" },
-    { "text": "type: Record<string, number[]>" },
-    { "text": "fmt: \"%04d-%02d-%02d %s\\n\"" },
-    { "text": "shell: a && b || c; d > out.log" },
-    { "text": "math: f(x) = a*x^2 + b*x + c;" },
-    { "text": "note: (1) first; (2) second." },
-    { "text": "env: FOO=\"bar\"; BAR='baz';" },
-    { "text": "css: .card > h2:hover { top: 0; }" },
-    { "text": "sql: WHERE a = 'x' AND b <> 'y';" },
-    { "text": "cli: --flag=true -o ./out.bin" },
-    { "text": "ptr: ->next, (*node).value;" },
-    { "text": "bits: ~mask, a ^ b, x >> 2;" },
-    { "text": "json: [{\"id\":1},{\"id\":2}]" },
-    { "text": "html: <div class=\"box\">&amp;</div>" },
-    { "text": "md: [link](https://a.io) `code`" },
-    { "text": "bang: !true, !!val, a !== b;" },
-    { "text": "semi: x = 1; y = 2; z = x + y;" },
-    { "text": "colon: { host: 'localhost', port: 80 }" },
-    { "text": "brace: { a: { b: { c: [1, 2] } } }" },
-    { "text": "angle: std::vector<std::string>" },
-    { "text": "dash: well-known, read-only, utf-8" },
-    { "text": "under: max_retry_count, api_key_id" },
-    { "text": "tick: `id`, `name`, `created_at`" },
-    { "text": "tilde: ~/src/app, a ~= b, ~0u" },
-    { "text": "pipe: a | b | c | sort -u" },
-    { "text": "mix: (a, b)? [c: d]! {e = f};" },
-    { "text": "zh: , . ! ? ; : ( ) [ ] < > - \\" },
-    { "text": "wait... yes, no; maybe: sure!" },
-    { "text": "100% ready? $50.00 + $12.50 = $62.50" },
-    { "text": "key='ctrl+shift+p', cmd=\"reload\"" }
+    {
+      "text": ", . ; : ' \" ! ? , . ; :"
+    },
+    {
+      "text": "( ) [ ] { } < > ( ) [ ] { }"
+    },
+    {
+      "text": "/ \\ | - _ + = * & ^ % $ # @ !"
+    },
+    {
+      "text": "a, b; c: d. e! f? g' h\""
+    },
+    {
+      "text": "fn(x, y) -> [x + y, x - y];"
+    },
+    {
+      "text": "if (a != b && c >= d) { return; }"
+    },
+    {
+      "text": "map[\"key\"] = value ?? \"default\";"
+    },
+    {
+      "text": "path/to/file.ts:42:18"
+    },
+    {
+      "text": "C:\\Users\\demo\\notes.txt"
+    },
+    {
+      "text": "a <= b && b < c || c == d;"
+    },
+    {
+      "text": "arr[0], arr[1], arr[n - 1];"
+    },
+    {
+      "text": "{ \"ok\": true, \"msg\": \"done!\" }"
+    },
+    {
+      "text": "user_name = 'alex'; // check?"
+    },
+    {
+      "text": "<!-- comment --> /* block */"
+    },
+    {
+      "text": "a += 1; b -= 2; c *= 3; d /= 4;"
+    },
+    {
+      "text": "flag = (x & 0x0f) | (y << 4);"
+    },
+    {
+      "text": "echo \"$HOME\" | grep -E \"^/\""
+    },
+    {
+      "text": "email: dev+ops@example.com;"
+    },
+    {
+      "text": "url: https://host:8080/api?v=2&k=1"
+    },
+    {
+      "text": "diff: -old_val +new_val ~approx"
+    },
+    {
+      "text": "regex: ^[a-z0-9_]+\\.[a-z]{2,4}$"
+    },
+    {
+      "text": "quote: \"wait, really?\" 'yes!'"
+    },
+    {
+      "text": "pair: ((a + b) * (c - d)) / e"
+    },
+    {
+      "text": "slice: items[start:end:step]"
+    },
+    {
+      "text": "arrow: (x) => { return x * x; }"
+    },
+    {
+      "text": "type: Record<string, number[]>"
+    },
+    {
+      "text": "fmt: \"%04d-%02d-%02d %s\\n\""
+    },
+    {
+      "text": "shell: a && b || c; d > out.log"
+    },
+    {
+      "text": "math: f(x) = a*x^2 + b*x + c;"
+    },
+    {
+      "text": "note: (1) first; (2) second."
+    },
+    {
+      "text": "env: FOO=\"bar\"; BAR='baz';"
+    },
+    {
+      "text": "css: .card > h2:hover { top: 0; }"
+    },
+    {
+      "text": "sql: WHERE a = 'x' AND b <> 'y';"
+    },
+    {
+      "text": "cli: --flag=true -o ./out.bin"
+    },
+    {
+      "text": "ptr: ->next, (*node).value;"
+    },
+    {
+      "text": "bits: ~mask, a ^ b, x >> 2;"
+    },
+    {
+      "text": "json: [{\"id\":1},{\"id\":2}]"
+    },
+    {
+      "text": "html: <div class=\"box\">&amp;</div>"
+    },
+    {
+      "text": "md: [link](https://a.io) `code`"
+    },
+    {
+      "text": "bang: !true, !!val, a !== b;"
+    },
+    {
+      "text": "semi: x = 1; y = 2; z = x + y;"
+    },
+    {
+      "text": "colon: { host: 'localhost', port: 80 }"
+    },
+    {
+      "text": "brace: { a: { b: { c: [1, 2] } } }"
+    },
+    {
+      "text": "angle: std::vector<std::string>"
+    },
+    {
+      "text": "dash: well-known, read-only, utf-8"
+    },
+    {
+      "text": "under: max_retry_count, api_key_id"
+    },
+    {
+      "text": "tick: `id`, `name`, `created_at`"
+    },
+    {
+      "text": "tilde: ~/src/app, a ~= b, ~0u"
+    },
+    {
+      "text": "pipe: a | b | c | sort -u"
+    },
+    {
+      "text": "mix: (a, b)? [c: d]! {e = f};"
+    },
+    {
+      "text": "zh: , . ! ? ; : ( ) [ ] < > - \\"
+    },
+    {
+      "text": "wait... yes, no; maybe: sure!"
+    },
+    {
+      "text": "100% ready? $50.00 + $12.50 = $62.50"
+    },
+    {
+      "text": "key='ctrl+shift+p', cmd=\"reload\""
+    },
+    {
+      "text": "() [] {} <> () [] {} <>"
+    },
+    {
+      "text": "`` ~~ !! @@ ## $$ %% ^^ && **"
+    },
+    {
+      "text": "-- __ ++ == || \\\\ // ?? :: ;;"
+    },
+    {
+      "text": "\"hello\", 'world', `template`, <tag/>"
+    },
+    {
+      "text": "a[i][j] = map.get(k)?.val ?? 0;"
+    },
+    {
+      "text": "fn(a, b, c) => ({ sum: a + b + c });"
+    },
+    {
+      "text": "re = /^(?:https?):\\/\\/[\\w.-]+:\\d{2,5}\\/?$/;"
+    },
+    {
+      "text": "cmd | jq -r '.items[] | select(.ok == true)'"
+    },
+    {
+      "text": "chmod 755 ./scripts/*.sh && ./run.sh --dry-run"
+    },
+    {
+      "text": "if ((x & 0x80) != 0) { y |= (1u << 3); }"
+    },
+    {
+      "text": "obj = { 'a': [1, 2], \"b\": { \"c\": (3 + 4) * 5 } };"
+    },
+    {
+      "text": "C:\\Program Files\\App\\config\\settings.json"
+    },
+    {
+      "text": "/usr/local/bin/tool --in=a.csv --out=b.json"
+    },
+    {
+      "text": "user+tag@sub.domain.org, ops@company.io"
+    },
+    {
+      "text": "a === b ? 'yes' : (c !== d ? 'maybe' : 'no');"
+    },
+    {
+      "text": "std::map<std::string, std::vector<int>> cache;"
+    },
+    {
+      "text": "Vec::<(String, usize)>::with_capacity(64);"
+    },
+    {
+      "text": "SELECT * FROM t WHERE name LIKE '%foo_bar%' AND id != 0;"
+    },
+    {
+      "text": "h1 > span::after { content: '->'; padding: 0 4px; }"
+    },
+    {
+      "text": "<!-- header --> /* note: check [0..n) */ // done!"
+    },
+    {
+      "text": "discount = (price >= 100) ? price * 0.85 : price;"
+    },
+    {
+      "text": "echo $PATH | tr ':' '\\n' | sort -u | head -n 20"
+    },
+    {
+      "text": "let [head, ...tail] = items.filter((x) => !!x);"
+    },
+    {
+      "text": "printf(\"val=%04d, err=%s\\n\", code, msg ? msg : \"ok\");"
+    },
+    {
+      "text": "dict.setdefault(k, []).append((x, y, z))"
+    },
+    {
+      "text": "fmt: {0:04d}-{1:02d}-{2:02d}T{3:02d}:{4:02d}:{5:02d}Z"
+    },
+    {
+      "text": "cron: */15 9-18 * * 1-5 /opt/job.sh >> /tmp/j.log 2>&1"
+    },
+    {
+      "text": "diff -u old.txt new.txt | grep -E '^[+-][^+-]'"
+    },
+    {
+      "text": "markdown: **bold**, *italic*, `code`, [site](https://a.io)"
+    },
+    {
+      "text": "brackets: {[(a + b) * (c - d)] / [(e + f) % g]};"
+    },
+    {
+      "text": "quotes: \"it's fine\", 'he said \"hi!\"', `sum=${a+b}`"
+    },
+    {
+      "text": "operators: + - * / % ** == != === !== <= >= <=> && || ??"
+    },
+    {
+      "text": "pointers: (*ctx)->buf[idx++] = (char)(val & 0xff);"
+    },
+    {
+      "text": "env: NODE_ENV=production; PORT=3000; HOST=127.0.0.1"
+    },
+    {
+      "text": "sql_json: data->'user'->>'email' IS NOT NULL;"
+    },
+    {
+      "text": ":\"sc ::uv :\"dl :;y \":mw :!jd !?jf"
+    },
+    {
+      "text": "mr}{ r]< jo<( e)} pg}( l(< cb)["
+    },
+    {
+      "text": "*iq# #d! !fc^ *m# $d* #rd%"
+    },
+    {
+      "text": "``+ /\\= /~_ `\\/ =-|"
+    },
+    {
+      "text": "~;km -`o /\\g =|rr :<j )?w ?@y"
+    },
+    {
+      "text": "g:\" cq?\" jy': s'. cs\"? n': t?."
+    },
+    {
+      "text": "{bm[ (zx( )wi) )vt[ )k{ }k]"
+    },
+    {
+      "text": "$#$ *#$ @!* #@* @%! @%% %$&"
+    },
+    {
+      "text": "`|m \\-q |+kj |=u ~~l -+ns +/sn"
+    },
+    {
+      "text": "nm(+ y~+ c*\" sr,@ k;| u.#"
+    },
+    {
+      "text": ",vc; ?bj' 'n! ;kt? .v. .yx?"
+    },
+    {
+      "text": "{[[ >)> )(< [)< <[) ([["
+    },
+    {
+      "text": "%$j #!u @#uq ##h *&ms #^p %#a"
+    },
+    {
+      "text": "kx-= x=| n+\\ wk\\\\ it// r=="
+    },
+    {
+      "text": "^jy] _f} \"na% *i] $zd:"
+    },
+    {
+      "text": ";:; .!: ?;\" ;.: '?? \"., \"\","
+    },
+    {
+      "text": "<{l ][g {{v [}h <}ep }[ci"
+    },
+    {
+      "text": "a$& k%^ c^# ol%@ b#^ i$$ dy!%"
+    },
+    {
+      "text": "_rv| \\p| _ou/ _g| -hf+ _i`"
+    },
+    {
+      "text": "={[ =\\{ -;: $;; }(\" #)\\ \"!)"
+    },
+    {
+      "text": "?;ip ?,f ?;v :.g ':ku ,,x ::oy"
+    },
+    {
+      "text": "w}) z{[ zd>[ v(( x))"
+    },
+    {
+      "text": "&x% !u# &n% *v^ ^w* #tb# %j!"
+    },
+    {
+      "text": "=~` /_/ /|\\ +\\= \\+`"
+    },
+    {
+      "text": "_]lk ;,jt !+y .-c $=o !=p .]dk"
+    },
+    {
+      "text": "mv\"' u?, j?! vh'! k!?"
+    },
+    {
+      "text": "<a> {we< >gv[ )z{ <qi> )sk("
+    },
+    {
+      "text": "^$^ *^^ &## &*& @@@ $*$"
+    },
+    {
+      "text": "-+k /~pl ~_sg `-gx _|rv"
+    },
+    {
+      "text": "f;} m[* h=% z'% ye_)"
+    },
+    {
+      "text": "'el; ?n' ?st: ,a? \"rk? 'ka."
+    },
+    {
+      "text": "}]> ])> ][( }() )[[ ][) >(<"
+    },
+    {
+      "text": "&*y *@p #*sh ^@rl @!b @#cn &@d"
+    },
+    {
+      "text": "t_\\ ov__ d\\| i+- o=| eb+/ z_+"
+    },
+    {
+      "text": "#lk. (o{ &co. ?x+ #we\" &vb+"
+    },
+    {
+      "text": "'\", !;\" '': !,. \"!\" .'; ,\"'"
+    },
+    {
+      "text": "{[au ))a (}ke ([i )<y ])l }]k"
+    },
+    {
+      "text": "vv%% q@! y^& vx#& v%*"
+    },
+    {
+      "text": "=k- ~bn/ `be| /p~ \\us+ ~w+"
+    },
+    {
+      "text": "^?^ [,$ :\"{ `>_ '\\& _\\' _-]"
+    },
+    {
+      "text": ",!s ?;o .:py '.o !\"y ,\"t \"\"h"
+    },
+    {
+      "text": "uc<{ v}( zn}( l{[ sn>) hq>< ns))"
+    },
+    {
+      "text": "@x! &ao@ %k* %u* %bj! $o&"
+    },
+    {
+      "text": "-`_ `+` -=~ |/+ +_+ /+~ |\\`"
+    },
+    {
+      "text": "$?wf ~/l %-h \".ww ?$tm"
+    },
+    {
+      "text": "vg,: wh,? kq!\" i.' v\","
+    },
+    {
+      "text": "{cx{ (d< ]u[ {d] <cf[ ]a<"
+    },
+    {
+      "text": "%^* !^$ **^ &^^ #&@ *$@ ^!$"
+    },
+    {
+      "text": "=+rx -=jr ~+hl ~~fr |~ax"
+    },
+    {
+      "text": "g^& d]] tb!? l$( bp(~ r>%"
+    },
+    {
+      "text": "\"qh: ?rq; ,m. ?os: \"qd; :u\" .p:"
+    },
+    {
+      "text": "}>< }]] >({ )}< >[< )<{"
+    },
+    {
+      "text": "!#r ##py %!dr ^!uv %&t"
+    },
+    {
+      "text": "j`= o-- fg_~ f/~ ry=+ wo\\= re+|"
+    },
+    {
+      "text": "^j' ]gt< |a\" :ep& )f? ^va^ ~g+"
+    },
+    {
+      "text": "!'\" '!? !!? !!; .';"
+    },
+    {
+      "text": "]}eo ]{v )}r <]w ()gz"
+    },
+    {
+      "text": "zx$$ d@! fg$@ oh$& y*$"
+    },
+    {
+      "text": "=sy_ +ov\\ =t_ \\kl= /j- `p+"
+    },
+    {
+      "text": "}_# #>> :/! /_: @,) ^;% \\=:"
+    },
+    {
+      "text": ".!wa .'j ':r :\"c \"?c :'qc '?ag"
+    },
+    {
+      "text": "im)[ pn>} r({ im>< o][ zq}( gl{["
+    },
+    {
+      "text": "%rw* $lv* !oa* $wa$ $d% #h! &mo&"
+    },
+    {
+      "text": "`/_ |-~ -~+ -+| |~_ +\\\\"
+    },
+    {
+      "text": "|[qk _^to /\"d ??fc %~w $%k"
+    },
+    {
+      "text": "v.: ot,! i.' ov.: te!. gn\"!"
+    },
+    {
+      "text": ")un> <hz[ {j{ [v( }v] {w("
+    },
+    {
+      "text": "!$$ !$@ &!^ &@% %%* %$@"
+    },
+    {
+      "text": "~|qm |=o ++f _/m _-z"
+    },
+    {
+      "text": "pr)! sl>/ vt*, tk&: e@\" q.^"
+    },
+    {
+      "text": ",n! ,u: ,f? ,sm\" ,b. 'i,"
+    },
+    {
+      "text": "()< ([( [{{ }]{ >(< ]}}"
+    },
+    {
+      "text": "$&s ##t #@cz !*as @@z"
+    },
+    {
+      "text": "x-` za+| q_/ gc|_ wx|` b~/"
+    },
+    {
+      "text": "]j` &kf` .al+ [vu} !x; ^n\\"
+    },
+    {
+      "text": "',. '!: '\"\" !\": :'!"
+    },
+    {
+      "text": "[(e >(g {{q <[m (]es [(e"
+    },
+    {
+      "text": "if%# q*^ yb^* w!$ co$# iq^*"
+    },
+    {
+      "text": "-v` -l/ `or_ ~q- \\on+"
+    },
+    {
+      "text": ":#. :@] (>& @\"= =>` =_%"
+    },
+    {
+      "text": "\":w '\"f .?w ''c .!cm ;.xm '!fx"
+    },
+    {
+      "text": "nr]{ z>[ o<} zp)] s)> nl}}"
+    },
+    {
+      "text": "&m@ #rb% &c# !bp^ *s% !wv% &u^"
+    },
+    {
+      "text": "`+~ ==+ _\\\\ -`= -~/ _=_"
+    },
+    {
+      "text": "?-bu `?kx \\]x *#k _=jq"
+    },
+    {
+      "text": "rb\", pv.; h!' q\"; m:? da;: lq!\""
+    },
+    {
+      "text": "(ya> ]iq> ]zo{ )cw} >j} [vt( >y<"
+    },
+    {
+      "text": "^#* #^& $$^ &^@ %%% ##* #!&"
+    },
+    {
+      "text": "`=o -/d |+fb +~jc `=v ~\\w `|gt"
+    },
+    {
+      "text": "d(` nh|. cr(@ k^# a-% j?^ g'\\"
+    },
+    {
+      "text": "'hy? ,u: ;i: \"k! \"nn' ,ez. ;ie,"
+    },
+    {
+      "text": "[}} [[{ )][ [<} <[} {<{ (])"
+    },
+    {
+      "text": "#%m %%d &!wr *$k !$ti @^ix"
+    },
+    {
+      "text": "k~- wz|= np-/ yk+` nd-/ cb=~ jb`/"
+    },
+    {
+      "text": "?u> [kx_ ]y[ _ge= _jn_"
+    },
+    {
+      "text": ".!, !,! .?, ?,, :;."
+    },
+    {
+      "text": ">>at (}ne (}cb ))jm (>b"
+    },
+    {
+      "text": "ev$! l&* v!$ br^# eg$@"
+    },
+    {
+      "text": "/sd_ -aj- `h~ _j_ ~fw~ =b|"
+    },
+    {
+      "text": "-%~ ^&] \"!' (`~ ^#]"
+    },
+    {
+      "text": "?,ms ,'l :!h ?;tf :!y"
+    },
+    {
+      "text": "nx{> zv<{ su}] z[{ p}] fd<} n{}"
+    },
+    {
+      "text": "!kb^ &il# ^h& %be& @b! *oa%"
+    },
+    {
+      "text": "``+ ___ +\\- _=| -`\\"
+    },
+    {
+      "text": "){ha ,,q $=h %-te @}t"
+    },
+    {
+      "text": "y:; fb\"! xk;. fv:\" gc'? h;\" zk;,"
+    },
+    {
+      "text": "]t} <mf[ >x) ]q( }vx]"
+    },
+    {
+      "text": "!@& #^# !@& $*$ ^$* &&^ ***"
+    },
+    {
+      "text": "=\\r +~le `_wf |=yw -|qj |/v `/yt"
+    },
+    {
+      "text": "m'\" td\\_ m|> du,# jx?~ q]! wv),"
+    },
+    {
+      "text": "!cn; .e\" ?jr: 'v? ?s; ?cc,"
+    },
+    {
+      "text": ">>{ ]{( ([} [{{ ([}"
+    },
+    {
+      "text": "$^hm ^%l &^f @!r #$n ^$lr ^%mj"
+    },
+    {
+      "text": "ki~+ ag\\+ y+\\ bi=~ g-= ku|` jl`|"
+    },
+    {
+      "text": "%a, `gp< -pa? [as* \"b_"
+    },
+    {
+      "text": ";!! '\", ''\" !,\" !:? .':"
+    },
+    {
+      "text": "<]af }<v [}x <>q >}cb }{i ])kz"
+    },
+    {
+      "text": "q^& e&^ l#* gp^& z&! j*%"
+    },
+    {
+      "text": "~n\\ ~ed~ ~r` =zp| ~o_ /m\\ ~il+"
+    },
+    {
+      "text": "}** +@} -:- #,) ,^= |\"."
+    },
+    {
+      "text": "!!ci \":ql :?ae ':q ?!a ;,e"
+    },
+    {
+      "text": "p[} c{} g{) sy)( br>[ m>>"
+    },
+    {
+      "text": "!v! %a! $x& @e$ ^rt^ #ut@"
+    },
+    {
+      "text": "|~/ /+_ `-| ~\\/ /~\\ |=_"
+    },
+    {
+      "text": "@$n /]zq <+y (.t '$sg"
+    },
+    {
+      "text": "k.\" e\". p?: n.' lj.:"
+    },
+    {
+      "text": "(pd[ )h) <pd) {g( <uz["
+    },
+    {
+      "text": "^&# *$$ $#& $#@ @%$ %&#"
+    },
+    {
+      "text": "|`mu -|i -\\s `\\gi -+eh \\~ed `_j"
+    },
+    {
+      "text": "yr\"\\ ay`# r+! tc<. bj.< sv?& sl*-"
+    }
   ]
 }

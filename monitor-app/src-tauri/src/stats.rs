@@ -27,9 +27,11 @@ fn finger_name(code: &str) -> &'static str {
 fn bank_display_name(bank_id: &str) -> &'static str {
     match bank_id {
         "zh-common" => "中文常用",
-        "zh-literature" => "诗词名句",
+        "zh-words" => "中文高频词",
+        "zh-literature" => "诗词成语",
         "zh-tech" => "中文技术",
         "en-common" => "英文常用",
+        "en-words" => "英文高频词",
         "en-tech" => "英文编程",
         "punct-zh-en" => "标点符号",
         "numbers-symbols" => "数字与符号",
@@ -664,9 +666,11 @@ pub fn get_wordbank_stats(db: &AppDb) -> Result<WordbankOverview, String> {
     let conn = db.conn.lock().expect("db mutex poisoned");
     let builtin_order = [
         "zh-common",
+        "zh-words",
         "zh-literature",
         "zh-tech",
         "en-common",
+        "en-words",
         "en-tech",
         "punct-zh-en",
         "numbers-symbols",
@@ -1008,7 +1012,7 @@ mod tests {
         assert!((ov.avg_cpm - 190.0).abs() < 0.1);
 
         let wb = get_wordbank_stats(&db).unwrap();
-        assert_eq!(wb.banks.len(), 8);
+        assert_eq!(wb.banks.len(), 10);
         let zh = wb.banks.iter().find(|b| b.bank_id == "zh-common").unwrap();
         assert_eq!(zh.total_chars, 19);
         assert_eq!(zh.total_hanzi, 7);

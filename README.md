@@ -12,14 +12,14 @@
   - 第 2 行：已敲字母保留绿（一次敲对）/ 黄（错后修正）/ 红（实际敲错的字符，需自行按 `Backspace` 删除后重敲）底色；下一个待敲位置留空并以淡蓝底色高光提示（不提前露出字母），后续内容隐藏。
   - 行尾附十指指法提示：`左1`小指、`左2`无名指、`左3`中指、`左4`食指、`左5`拇指、`右1`拇指、`右2`食指、`右3`中指、`右4`无名指、`右5`小指，大写及 Shift 符号显示对侧小指组合（如 `右5+左2`）。
 - **光标作用域隔离**：仅光标位于第 2 行输入行时接管键盘，点击其他代码行完全正常编码。
-- **8 大内置词库（589 条，`Alt+T` 随机切换且不连续重复）**：中文常用、诗词名句、中文技术、英文常用、英文编程、标点符号、数字与符号、综合混打；支持在 `%USERPROFILE%\.stealth-type\wordbanks\` 放置自定义 JSON 词库。
+- **10 大内置词库（2,555 条，`Alt+T` 随机切换且不连续重复）**：中文常用（216）、中文高频词（450 组 / 1,800 词）、诗词成语（372 组 / 900 成语 + 72 诗句）、中文技术（112）、英文常用（158）、英文高频词（500 组 / 3,000 词）、英文编程（109）、标点符号（219）、数字与符号（237）、综合混打（182）；支持在 `%USERPROFILE%\.stealth-type\wordbanks\` 放置自定义 JSON 词库。
 
 ### 2. Windows 桌面监控软件（`monitor-app/`）
 - **Rust + Tauri 2 + WebView2**：单文件独立 `.exe`（约 11 MB），纯离线本地 SQLite（`rusqlite` bundled）持久化存储。
 - **Apple 质感浅/深色自适应 UI**：
   - **总览**：实时练习状态、今日击键、CPM/WPM 切换、一次准确率、连续打卡、目标环、趋势曲线、365 天热力图。
   - **指法与按键**：ANSI 键盘错误率/平均延迟热力图、十指统计条、Shift 组合键专项（含“可能漏按 Shift”）。
-  - **词库统计**：8 大词库进度与高频易错按键榜。
+  - **词库统计**：10 大词库进度与高频易错按键榜。
   - **历史记录**：会话列表及点击展开逐行明细。
   - **设置**：跟随系统/浅色/深色、每日目标、最小化到托盘、开机自启、导出 CSV/JSON、SQLite 备份与清空历史（含 `reset-epoch` 防复活同步）。
 
@@ -35,10 +35,10 @@
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/GZ2z2z/stealth-type/releases) 下载 `v0.1.0` 产物：
+前往 [Releases](https://github.com/GZ2z2z/stealth-type/releases) 下载最新版本产物：
 1. 安装 VS Code 插件：
    ```bash
-   code --install-extension stealth-type-0.1.0.vsix --force
+   code --install-extension stealth-type-0.2.0.vsix --force
    ```
 2. 直接双击运行 `stealth-type-monitor.exe`；若想在 VS Code 状态栏一键启动，请在 VS Code 设置中将 `stealthType.monitorPath` 指向该 `.exe` 路径。
 
@@ -70,6 +70,15 @@ cd .. && npx tauri build --no-bundle
 - `monitor-app/`：Tauri 2 + React 监控软件源码
 - 默认本地数据目录：`%USERPROFILE%\.stealth-type\`（可通过环境变量 `STEALTH_TYPE_HOME` 覆盖），包含 `events.jsonl`、`stats.db`、`daemon.json` 与 `reset-epoch`。
 - 实时推送接口仅绑定 `127.0.0.1` 并使用每次启动随机生成的 Bearer token 鉴权。
+
+## 词库数据致谢
+
+内置词库整合自以下开源数据集（均已过滤脏词与噪音并完成键盘拼音校验）：
+- [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords)（MIT）：中英文高频日常词汇
+- [fxsjy/jieba](https://github.com/fxsjy/jieba)（MIT）：中文词频参考
+- [pwxcoo/chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua)（MIT）：常用成语与拼音标注
+- [lzw10168/sentence-structure](https://github.com/lzw10168/sentence-structure)（CC BY 4.0）：日常中英双语例句
+- [mozillazg/pypinyin](https://github.com/mozillazg/python-pinyin)（MIT）：中文短句拼音生成
 
 ## License
 
