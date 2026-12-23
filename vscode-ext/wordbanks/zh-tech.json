@@ -1,0 +1,5800 @@
+{
+  "id": "zh-tech",
+  "name": "中文技术",
+  "mode": "zh",
+  "items": [
+    {
+      "tokens": [
+        {
+          "display": "初",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "始",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "化",
+          "keys": "hua",
+          "kind": "zh"
+        },
+        {
+          "display": "外",
+          "keys": "wai",
+          "kind": "zh"
+        },
+        {
+          "display": "设",
+          "keys": "she",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "钟",
+          "keys": "zhong",
+          "kind": "zh"
+        },
+        {
+          "display": "并",
+          "keys": "bing",
+          "kind": "zh"
+        },
+        {
+          "display": "检",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "返",
+          "keys": "fan",
+          "kind": "zh"
+        },
+        {
+          "display": "回",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "状",
+          "keys": "zhuang",
+          "kind": "zh"
+        },
+        {
+          "display": "态",
+          "keys": "tai",
+          "kind": "zh"
+        },
+        {
+          "display": "码",
+          "keys": "ma",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "校",
+          "keys": "jiao",
+          "kind": "zh"
+        },
+        {
+          "display": "验",
+          "keys": "yan",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "据",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "帧",
+          "keys": "zhen",
+          "kind": "zh"
+        },
+        {
+          "display": "长",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "度",
+          "keys": "du",
+          "kind": "zh"
+        },
+        {
+          "display": "和",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "循",
+          "keys": "xun",
+          "kind": "zh"
+        },
+        {
+          "display": "环",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "冗",
+          "keys": "rong",
+          "kind": "zh"
+        },
+        {
+          "display": "余",
+          "keys": "yu",
+          "kind": "zh"
+        },
+        {
+          "display": "校",
+          "keys": "jiao",
+          "kind": "zh"
+        },
+        {
+          "display": "验",
+          "keys": "yan",
+          "kind": "zh"
+        },
+        {
+          "display": "位",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "中",
+          "keys": "zhong",
+          "kind": "zh"
+        },
+        {
+          "display": "断",
+          "keys": "duan",
+          "kind": "zh"
+        },
+        {
+          "display": "服",
+          "keys": "fu",
+          "kind": "zh"
+        },
+        {
+          "display": "务",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "函",
+          "keys": "han",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "必",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "须",
+          "keys": "xu",
+          "kind": "zh"
+        },
+        {
+          "display": "简",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "短",
+          "keys": "duan",
+          "kind": "zh"
+        },
+        {
+          "display": "且",
+          "keys": "qie",
+          "kind": "zh"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "免",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "阻",
+          "keys": "zu",
+          "kind": "zh"
+        },
+        {
+          "display": "塞",
+          "keys": "se",
+          "kind": "zh"
+        },
+        {
+          "display": "操",
+          "keys": "cao",
+          "kind": "zh"
+        },
+        {
+          "display": "作",
+          "keys": "zuo",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "使",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "环",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "形",
+          "keys": "xing",
+          "kind": "zh"
+        },
+        {
+          "display": "缓",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "冲",
+          "keys": "chong",
+          "kind": "zh"
+        },
+        {
+          "display": "区",
+          "keys": "qu",
+          "kind": "zh"
+        },
+        {
+          "display": "减",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "少",
+          "keys": "shao",
+          "kind": "zh"
+        },
+        {
+          "display": "串",
+          "keys": "chuan",
+          "kind": "zh"
+        },
+        {
+          "display": "口",
+          "keys": "kou",
+          "kind": "zh"
+        },
+        {
+          "display": "接",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "收",
+          "keys": "shou",
+          "kind": "zh"
+        },
+        {
+          "display": "丢",
+          "keys": "diu",
+          "kind": "zh"
+        },
+        {
+          "display": "包",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "超",
+          "keys": "chao",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "重",
+          "keys": "chong",
+          "kind": "zh"
+        },
+        {
+          "display": "试",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "应",
+          "keys": "ying",
+          "kind": "zh"
+        },
+        {
+          "display": "配",
+          "keys": "pei",
+          "kind": "zh"
+        },
+        {
+          "display": "合",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "指",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "退",
+          "keys": "tui",
+          "kind": "zh"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "免",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "雪",
+          "keys": "xue",
+          "kind": "zh"
+        },
+        {
+          "display": "崩",
+          "keys": "beng",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "访",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "问",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "共",
+          "keys": "gong",
+          "kind": "zh"
+        },
+        {
+          "display": "享",
+          "keys": "xiang",
+          "kind": "zh"
+        },
+        {
+          "display": "资",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "源",
+          "keys": "yuan",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "先",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "获",
+          "keys": "huo",
+          "kind": "zh"
+        },
+        {
+          "display": "取",
+          "keys": "qu",
+          "kind": "zh"
+        },
+        {
+          "display": "互",
+          "keys": "hu",
+          "kind": "zh"
+        },
+        {
+          "display": "斥",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "锁",
+          "keys": "suo",
+          "kind": "zh"
+        },
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "护",
+          "keys": "hu",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "写",
+          "keys": "xie",
+          "kind": "zh"
+        },
+        {
+          "display": "入",
+          "keys": "ru",
+          "kind": "zh"
+        },
+        {
+          "display": "日",
+          "keys": "ri",
+          "kind": "zh"
+        },
+        {
+          "display": "志",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "采",
+          "keys": "cai",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "异",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "步",
+          "keys": "bu",
+          "kind": "zh"
+        },
+        {
+          "display": "批",
+          "keys": "pi",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "追",
+          "keys": "zhui",
+          "kind": "zh"
+        },
+        {
+          "display": "加",
+          "keys": "jia",
+          "kind": "zh"
+        },
+        {
+          "display": "方",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "式",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "监",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "控",
+          "keys": "kong",
+          "kind": "zh"
+        },
+        {
+          "display": "接",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "口",
+          "keys": "kou",
+          "kind": "zh"
+        },
+        {
+          "display": "仅",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "监",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "听",
+          "keys": "ting",
+          "kind": "zh"
+        },
+        {
+          "display": "本",
+          "keys": "ben",
+          "kind": "zh"
+        },
+        {
+          "display": "地",
+          "keys": "di",
+          "kind": "zh"
+        },
+        {
+          "display": "回",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "环",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "地",
+          "keys": "di",
+          "kind": "zh"
+        },
+        {
+          "display": "址",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "并",
+          "keys": "bing",
+          "kind": "zh"
+        },
+        {
+          "display": "校",
+          "keys": "jiao",
+          "kind": "zh"
+        },
+        {
+          "display": "验",
+          "keys": "yan",
+          "kind": "zh"
+        },
+        {
+          "display": "令",
+          "keys": "ling",
+          "kind": "zh"
+        },
+        {
+          "display": "牌",
+          "keys": "pai",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "解",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "析",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "输",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "入",
+          "keys": "ru",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "先",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "做",
+          "keys": "zuo",
+          "kind": "zh"
+        },
+        {
+          "display": "好",
+          "keys": "hao",
+          "kind": "zh"
+        },
+        {
+          "display": "空",
+          "keys": "kong",
+          "kind": "zh"
+        },
+        {
+          "display": "指",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "针",
+          "keys": "zhen",
+          "kind": "zh"
+        },
+        {
+          "display": "与",
+          "keys": "yu",
+          "kind": "zh"
+        },
+        {
+          "display": "越",
+          "keys": "yue",
+          "kind": "zh"
+        },
+        {
+          "display": "界",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "判",
+          "keys": "pan",
+          "kind": "zh"
+        },
+        {
+          "display": "断",
+          "keys": "duan",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "据",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "库",
+          "keys": "ku",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "询",
+          "keys": "xun",
+          "kind": "zh"
+        },
+        {
+          "display": "为",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "常",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "筛",
+          "keys": "shai",
+          "kind": "zh"
+        },
+        {
+          "display": "选",
+          "keys": "xuan",
+          "kind": "zh"
+        },
+        {
+          "display": "字",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "段",
+          "keys": "duan",
+          "kind": "zh"
+        },
+        {
+          "display": "建",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "立",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "索",
+          "keys": "suo",
+          "kind": "zh"
+        },
+        {
+          "display": "引",
+          "keys": "yin",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "提",
+          "keys": "ti",
+          "kind": "zh"
+        },
+        {
+          "display": "交",
+          "keys": "jiao",
+          "kind": "zh"
+        },
+        {
+          "display": "代",
+          "keys": "dai",
+          "kind": "zh"
+        },
+        {
+          "display": "码",
+          "keys": "ma",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "先",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "跑",
+          "keys": "pao",
+          "kind": "zh"
+        },
+        {
+          "display": "一",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "遍",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "完",
+          "keys": "wan",
+          "kind": "zh"
+        },
+        {
+          "display": "整",
+          "keys": "zheng",
+          "kind": "zh"
+        },
+        {
+          "display": "单",
+          "keys": "dan",
+          "kind": "zh"
+        },
+        {
+          "display": "元",
+          "keys": "yuan",
+          "kind": "zh"
+        },
+        {
+          "display": "测",
+          "keys": "ce",
+          "kind": "zh"
+        },
+        {
+          "display": "试",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "尽",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "模",
+          "keys": "mo",
+          "kind": "zh"
+        },
+        {
+          "display": "块",
+          "keys": "kuai",
+          "kind": "zh"
+        },
+        {
+          "display": "职",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "责",
+          "keys": "ze",
+          "kind": "zh"
+        },
+        {
+          "display": "单",
+          "keys": "dan",
+          "kind": "zh"
+        },
+        {
+          "display": "一",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "接",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "口",
+          "keys": "kou",
+          "kind": "zh"
+        },
+        {
+          "display": "清",
+          "keys": "qing",
+          "kind": "zh"
+        },
+        {
+          "display": "晰",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "简",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "洁",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "错",
+          "keys": "cuo",
+          "kind": "zh"
+        },
+        {
+          "display": "误",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "处",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "理",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "要",
+          "keys": "yao",
+          "kind": "zh"
+        },
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "留",
+          "keys": "liu",
+          "kind": "zh"
+        },
+        {
+          "display": "上",
+          "keys": "shang",
+          "kind": "zh"
+        },
+        {
+          "display": "下",
+          "keys": "xia",
+          "kind": "zh"
+        },
+        {
+          "display": "文",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "方",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "便",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "快",
+          "keys": "kuai",
+          "kind": "zh"
+        },
+        {
+          "display": "速",
+          "keys": "su",
+          "kind": "zh"
+        },
+        {
+          "display": "排",
+          "keys": "pai",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "端",
+          "keys": "duan",
+          "kind": "zh"
+        },
+        {
+          "display": "渲",
+          "keys": "xuan",
+          "kind": "zh"
+        },
+        {
+          "display": "染",
+          "keys": "ran",
+          "kind": "zh"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "免",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "在",
+          "keys": "zai",
+          "kind": "zh"
+        },
+        {
+          "display": "高",
+          "keys": "gao",
+          "kind": "zh"
+        },
+        {
+          "display": "频",
+          "keys": "pin",
+          "kind": "zh"
+        },
+        {
+          "display": "回",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "调",
+          "keys": "diao",
+          "kind": "zh"
+        },
+        {
+          "display": "中",
+          "keys": "zhong",
+          "kind": "zh"
+        },
+        {
+          "display": "重",
+          "keys": "chong",
+          "kind": "zh"
+        },
+        {
+          "display": "复",
+          "keys": "fu",
+          "kind": "zh"
+        },
+        {
+          "display": "创",
+          "keys": "chuang",
+          "kind": "zh"
+        },
+        {
+          "display": "建",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "对",
+          "keys": "dui",
+          "kind": "zh"
+        },
+        {
+          "display": "象",
+          "keys": "xiang",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "缓",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "存",
+          "keys": "cun",
+          "kind": "zh"
+        },
+        {
+          "display": "配",
+          "keys": "pei",
+          "kind": "zh"
+        },
+        {
+          "display": "置",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "信",
+          "keys": "xin",
+          "kind": "zh"
+        },
+        {
+          "display": "息",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "并",
+          "keys": "bing",
+          "kind": "zh"
+        },
+        {
+          "display": "监",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "听",
+          "keys": "ting",
+          "kind": "zh"
+        },
+        {
+          "display": "文",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "件",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "变",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "更",
+          "keys": "geng",
+          "kind": "zh"
+        },
+        {
+          "display": "热",
+          "keys": "re",
+          "kind": "zh"
+        },
+        {
+          "display": "加",
+          "keys": "jia",
+          "kind": "zh"
+        },
+        {
+          "display": "载",
+          "keys": "zai",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "跨",
+          "keys": "kua",
+          "kind": "zh"
+        },
+        {
+          "display": "进",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "程",
+          "keys": "cheng",
+          "kind": "zh"
+        },
+        {
+          "display": "通",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "信",
+          "keys": "xin",
+          "kind": "zh"
+        },
+        {
+          "display": "采",
+          "keys": "cai",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "轻",
+          "keys": "qing",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "级",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "增",
+          "keys": "zeng",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "偏",
+          "keys": "pian",
+          "kind": "zh"
+        },
+        {
+          "display": "移",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "读",
+          "keys": "du",
+          "kind": "zh"
+        },
+        {
+          "display": "取",
+          "keys": "qu",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "参",
+          "keys": "can",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "调",
+          "keys": "tiao",
+          "kind": "zh"
+        },
+        {
+          "display": "优",
+          "keys": "you",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "先",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "采",
+          "keys": "cai",
+          "kind": "zh"
+        },
+        {
+          "display": "集",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "基",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "线",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "性",
+          "keys": "xing",
+          "kind": "zh"
+        },
+        {
+          "display": "能",
+          "keys": "neng",
+          "kind": "zh"
+        },
+        {
+          "display": "指",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "标",
+          "keys": "biao",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "据",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "固",
+          "keys": "gu",
+          "kind": "zh"
+        },
+        {
+          "display": "件",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "升",
+          "keys": "sheng",
+          "kind": "zh"
+        },
+        {
+          "display": "级",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "务",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "必",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "验",
+          "keys": "yan",
+          "kind": "zh"
+        },
+        {
+          "display": "证",
+          "keys": "zheng",
+          "kind": "zh"
+        },
+        {
+          "display": "镜",
+          "keys": "jing",
+          "kind": "zh"
+        },
+        {
+          "display": "像",
+          "keys": "xiang",
+          "kind": "zh"
+        },
+        {
+          "display": "签",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "名",
+          "keys": "ming",
+          "kind": "zh"
+        },
+        {
+          "display": "和",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "版",
+          "keys": "ban",
+          "kind": "zh"
+        },
+        {
+          "display": "本",
+          "keys": "ben",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "定",
+          "keys": "ding",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "器",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "回",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "调",
+          "keys": "diao",
+          "kind": "zh"
+        },
+        {
+          "display": "里",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "仅",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "置",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "位",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "标",
+          "keys": "biao",
+          "kind": "zh"
+        },
+        {
+          "display": "志",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "主",
+          "keys": "zhu",
+          "kind": "zh"
+        },
+        {
+          "display": "循",
+          "keys": "xun",
+          "kind": "zh"
+        },
+        {
+          "display": "环",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "处",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "理",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "逻",
+          "keys": "luo",
+          "kind": "zh"
+        },
+        {
+          "display": "辑",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "串",
+          "keys": "chuan",
+          "kind": "zh"
+        },
+        {
+          "display": "口",
+          "keys": "kou",
+          "kind": "zh"
+        },
+        {
+          "display": "通",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "信",
+          "keys": "xin",
+          "kind": "zh"
+        },
+        {
+          "display": "需",
+          "keys": "xu",
+          "kind": "zh"
+        },
+        {
+          "display": "核",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "对",
+          "keys": "dui",
+          "kind": "zh"
+        },
+        {
+          "display": "波",
+          "keys": "bo",
+          "kind": "zh"
+        },
+        {
+          "display": "特",
+          "keys": "te",
+          "kind": "zh"
+        },
+        {
+          "display": "率",
+          "keys": "lv",
+          "kind": "zh"
+        },
+        {
+          "display": "、",
+          "keys": "\\",
+          "kind": "punct"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "据",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "位",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "与",
+          "keys": "yu",
+          "kind": "zh"
+        },
+        {
+          "display": "停",
+          "keys": "ting",
+          "kind": "zh"
+        },
+        {
+          "display": "止",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "位",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "模",
+          "keys": "mo",
+          "kind": "zh"
+        },
+        {
+          "display": "拟",
+          "keys": "ni",
+          "kind": "zh"
+        },
+        {
+          "display": "采",
+          "keys": "cai",
+          "kind": "zh"
+        },
+        {
+          "display": "样",
+          "keys": "yang",
+          "kind": "zh"
+        },
+        {
+          "display": "结",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "果",
+          "keys": "guo",
+          "kind": "zh"
+        },
+        {
+          "display": "先",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "做",
+          "keys": "zuo",
+          "kind": "zh"
+        },
+        {
+          "display": "滑",
+          "keys": "hua",
+          "kind": "zh"
+        },
+        {
+          "display": "动",
+          "keys": "dong",
+          "kind": "zh"
+        },
+        {
+          "display": "平",
+          "keys": "ping",
+          "kind": "zh"
+        },
+        {
+          "display": "均",
+          "keys": "jun",
+          "kind": "zh"
+        },
+        {
+          "display": "滤",
+          "keys": "lv",
+          "kind": "zh"
+        },
+        {
+          "display": "波",
+          "keys": "bo",
+          "kind": "zh"
+        },
+        {
+          "display": "再",
+          "keys": "zai",
+          "kind": "zh"
+        },
+        {
+          "display": "输",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "出",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "使",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "看",
+          "keys": "kan",
+          "kind": "zh"
+        },
+        {
+          "display": "门",
+          "keys": "men",
+          "kind": "zh"
+        },
+        {
+          "display": "狗",
+          "keys": "gou",
+          "kind": "zh"
+        },
+        {
+          "display": "定",
+          "keys": "ding",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "器",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "防",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "止",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "系",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "统",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "异",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "常",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "死",
+          "keys": "si",
+          "kind": "zh"
+        },
+        {
+          "display": "机",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "电",
+          "keys": "dian",
+          "kind": "zh"
+        },
+        {
+          "display": "源",
+          "keys": "yuan",
+          "kind": "zh"
+        },
+        {
+          "display": "引",
+          "keys": "yin",
+          "kind": "zh"
+        },
+        {
+          "display": "脚",
+          "keys": "jiao",
+          "kind": "zh"
+        },
+        {
+          "display": "附",
+          "keys": "fu",
+          "kind": "zh"
+        },
+        {
+          "display": "近",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "摆",
+          "keys": "bai",
+          "kind": "zh"
+        },
+        {
+          "display": "放",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "去",
+          "keys": "qu",
+          "kind": "zh"
+        },
+        {
+          "display": "耦",
+          "keys": "ou",
+          "kind": "zh"
+        },
+        {
+          "display": "电",
+          "keys": "dian",
+          "kind": "zh"
+        },
+        {
+          "display": "容",
+          "keys": "rong",
+          "kind": "zh"
+        },
+        {
+          "display": "降",
+          "keys": "jiang",
+          "kind": "zh"
+        },
+        {
+          "display": "低",
+          "keys": "di",
+          "kind": "zh"
+        },
+        {
+          "display": "纹",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "波",
+          "keys": "bo",
+          "kind": "zh"
+        },
+        {
+          "display": "干",
+          "keys": "gan",
+          "kind": "zh"
+        },
+        {
+          "display": "扰",
+          "keys": "rao",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "差",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "分",
+          "keys": "fen",
+          "kind": "zh"
+        },
+        {
+          "display": "信",
+          "keys": "xin",
+          "kind": "zh"
+        },
+        {
+          "display": "号",
+          "keys": "hao",
+          "kind": "zh"
+        },
+        {
+          "display": "走",
+          "keys": "zou",
+          "kind": "zh"
+        },
+        {
+          "display": "线",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "尽",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "等",
+          "keys": "deng",
+          "kind": "zh"
+        },
+        {
+          "display": "长",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "并",
+          "keys": "bing",
+          "kind": "zh"
+        },
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "完",
+          "keys": "wan",
+          "kind": "zh"
+        },
+        {
+          "display": "整",
+          "keys": "zheng",
+          "kind": "zh"
+        },
+        {
+          "display": "参",
+          "keys": "can",
+          "kind": "zh"
+        },
+        {
+          "display": "考",
+          "keys": "kao",
+          "kind": "zh"
+        },
+        {
+          "display": "面",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "批",
+          "keys": "pi",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "插",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "入",
+          "keys": "ru",
+          "kind": "zh"
+        },
+        {
+          "display": "记",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "录",
+          "keys": "lu",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "开",
+          "keys": "kai",
+          "kind": "zh"
+        },
+        {
+          "display": "启",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "事",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "务",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "提",
+          "keys": "ti",
+          "kind": "zh"
+        },
+        {
+          "display": "升",
+          "keys": "sheng",
+          "kind": "zh"
+        },
+        {
+          "display": "写",
+          "keys": "xie",
+          "kind": "zh"
+        },
+        {
+          "display": "入",
+          "keys": "ru",
+          "kind": "zh"
+        },
+        {
+          "display": "速",
+          "keys": "su",
+          "kind": "zh"
+        },
+        {
+          "display": "度",
+          "keys": "du",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "异",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "常",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "退",
+          "keys": "tui",
+          "kind": "zh"
+        },
+        {
+          "display": "出",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "后",
+          "keys": "hou",
+          "kind": "zh"
+        },
+        {
+          "display": "可",
+          "keys": "ke",
+          "kind": "zh"
+        },
+        {
+          "display": "通",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "过",
+          "keys": "guo",
+          "kind": "zh"
+        },
+        {
+          "display": "恢",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "复",
+          "keys": "fu",
+          "kind": "zh"
+        },
+        {
+          "display": "日",
+          "keys": "ri",
+          "kind": "zh"
+        },
+        {
+          "display": "志",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "检",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "残",
+          "keys": "can",
+          "kind": "zh"
+        },
+        {
+          "display": "留",
+          "keys": "liu",
+          "kind": "zh"
+        },
+        {
+          "display": "状",
+          "keys": "zhuang",
+          "kind": "zh"
+        },
+        {
+          "display": "态",
+          "keys": "tai",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "状",
+          "keys": "zhuang",
+          "kind": "zh"
+        },
+        {
+          "display": "态",
+          "keys": "tai",
+          "kind": "zh"
+        },
+        {
+          "display": "机",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "设",
+          "keys": "she",
+          "kind": "zh"
+        },
+        {
+          "display": "计",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "可",
+          "keys": "ke",
+          "kind": "zh"
+        },
+        {
+          "display": "以",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "有",
+          "keys": "you",
+          "kind": "zh"
+        },
+        {
+          "display": "效",
+          "keys": "xiao",
+          "kind": "zh"
+        },
+        {
+          "display": "消",
+          "keys": "xiao",
+          "kind": "zh"
+        },
+        {
+          "display": "除",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "非",
+          "keys": "fei",
+          "kind": "zh"
+        },
+        {
+          "display": "法",
+          "keys": "fa",
+          "kind": "zh"
+        },
+        {
+          "display": "状",
+          "keys": "zhuang",
+          "kind": "zh"
+        },
+        {
+          "display": "态",
+          "keys": "tai",
+          "kind": "zh"
+        },
+        {
+          "display": "跳",
+          "keys": "tiao",
+          "kind": "zh"
+        },
+        {
+          "display": "转",
+          "keys": "zhuan",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "边",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "界",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "条",
+          "keys": "tiao",
+          "kind": "zh"
+        },
+        {
+          "display": "件",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "包",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "括",
+          "keys": "kuo",
+          "kind": "zh"
+        },
+        {
+          "display": "空",
+          "keys": "kong",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "组",
+          "keys": "zu",
+          "kind": "zh"
+        },
+        {
+          "display": "、",
+          "keys": "\\",
+          "kind": "punct"
+        },
+        {
+          "display": "最",
+          "keys": "zui",
+          "kind": "zh"
+        },
+        {
+          "display": "小",
+          "keys": "xiao",
+          "kind": "zh"
+        },
+        {
+          "display": "值",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "和",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "最",
+          "keys": "zui",
+          "kind": "zh"
+        },
+        {
+          "display": "大",
+          "keys": "da",
+          "kind": "zh"
+        },
+        {
+          "display": "值",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "内",
+          "keys": "nei",
+          "kind": "zh"
+        },
+        {
+          "display": "存",
+          "keys": "cun",
+          "kind": "zh"
+        },
+        {
+          "display": "分",
+          "keys": "fen",
+          "kind": "zh"
+        },
+        {
+          "display": "配",
+          "keys": "pei",
+          "kind": "zh"
+        },
+        {
+          "display": "失",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "败",
+          "keys": "bai",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "应",
+          "keys": "ying",
+          "kind": "zh"
+        },
+        {
+          "display": "优",
+          "keys": "you",
+          "kind": "zh"
+        },
+        {
+          "display": "雅",
+          "keys": "ya",
+          "kind": "zh"
+        },
+        {
+          "display": "降",
+          "keys": "jiang",
+          "kind": "zh"
+        },
+        {
+          "display": "级",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "并",
+          "keys": "bing",
+          "kind": "zh"
+        },
+        {
+          "display": "记",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "录",
+          "keys": "lu",
+          "kind": "zh"
+        },
+        {
+          "display": "告",
+          "keys": "gao",
+          "kind": "zh"
+        },
+        {
+          "display": "警",
+          "keys": "jing",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "函",
+          "keys": "han",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "返",
+          "keys": "fan",
+          "kind": "zh"
+        },
+        {
+          "display": "回",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "值",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "语",
+          "keys": "yu",
+          "kind": "zh"
+        },
+        {
+          "display": "义",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "清",
+          "keys": "qing",
+          "kind": "zh"
+        },
+        {
+          "display": "晰",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "尽",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "免",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "魔",
+          "keys": "mo",
+          "kind": "zh"
+        },
+        {
+          "display": "法",
+          "keys": "fa",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "字",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "接",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "口",
+          "keys": "kou",
+          "kind": "zh"
+        },
+        {
+          "display": "变",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "更",
+          "keys": "geng",
+          "kind": "zh"
+        },
+        {
+          "display": "需",
+          "keys": "xu",
+          "kind": "zh"
+        },
+        {
+          "display": "要",
+          "keys": "yao",
+          "kind": "zh"
+        },
+        {
+          "display": "同",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "步",
+          "keys": "bu",
+          "kind": "zh"
+        },
+        {
+          "display": "更",
+          "keys": "geng",
+          "kind": "zh"
+        },
+        {
+          "display": "新",
+          "keys": "xin",
+          "kind": "zh"
+        },
+        {
+          "display": "文",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "档",
+          "keys": "dang",
+          "kind": "zh"
+        },
+        {
+          "display": "和",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "回",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "归",
+          "keys": "gui",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "例",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "排",
+          "keys": "pai",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "问",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "题",
+          "keys": "ti",
+          "kind": "zh"
+        },
+        {
+          "display": "先",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "复",
+          "keys": "fu",
+          "kind": "zh"
+        },
+        {
+          "display": "现",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "现",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "象",
+          "keys": "xiang",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "再",
+          "keys": "zai",
+          "kind": "zh"
+        },
+        {
+          "display": "逐",
+          "keys": "zhu",
+          "kind": "zh"
+        },
+        {
+          "display": "层",
+          "keys": "ceng",
+          "kind": "zh"
+        },
+        {
+          "display": "缩",
+          "keys": "suo",
+          "kind": "zh"
+        },
+        {
+          "display": "小",
+          "keys": "xiao",
+          "kind": "zh"
+        },
+        {
+          "display": "范",
+          "keys": "fan",
+          "kind": "zh"
+        },
+        {
+          "display": "围",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "网",
+          "keys": "wang",
+          "kind": "zh"
+        },
+        {
+          "display": "络",
+          "keys": "luo",
+          "kind": "zh"
+        },
+        {
+          "display": "请",
+          "keys": "qing",
+          "kind": "zh"
+        },
+        {
+          "display": "求",
+          "keys": "qiu",
+          "kind": "zh"
+        },
+        {
+          "display": "设",
+          "keys": "she",
+          "kind": "zh"
+        },
+        {
+          "display": "置",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "合",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "理",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "超",
+          "keys": "chao",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "免",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "界",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "面",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "卡",
+          "keys": "ka",
+          "kind": "zh"
+        },
+        {
+          "display": "死",
+          "keys": "si",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "导",
+          "keys": "dao",
+          "kind": "zh"
+        },
+        {
+          "display": "出",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "报",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "表",
+          "keys": "biao",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "支",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "通",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "格",
+          "keys": "ge",
+          "kind": "zh"
+        },
+        {
+          "display": "式",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "方",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "便",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "二",
+          "keys": "er",
+          "kind": "zh"
+        },
+        {
+          "display": "次",
+          "keys": "ci",
+          "kind": "zh"
+        },
+        {
+          "display": "分",
+          "keys": "fen",
+          "kind": "zh"
+        },
+        {
+          "display": "析",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "主",
+          "keys": "zhu",
+          "kind": "zh"
+        },
+        {
+          "display": "题",
+          "keys": "ti",
+          "kind": "zh"
+        },
+        {
+          "display": "配",
+          "keys": "pei",
+          "kind": "zh"
+        },
+        {
+          "display": "色",
+          "keys": "se",
+          "kind": "zh"
+        },
+        {
+          "display": "同",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "兼",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "顾",
+          "keys": "gu",
+          "kind": "zh"
+        },
+        {
+          "display": "浅",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "色",
+          "keys": "se",
+          "kind": "zh"
+        },
+        {
+          "display": "护",
+          "keys": "hu",
+          "kind": "zh"
+        },
+        {
+          "display": "眼",
+          "keys": "yan",
+          "kind": "zh"
+        },
+        {
+          "display": "与",
+          "keys": "yu",
+          "kind": "zh"
+        },
+        {
+          "display": "深",
+          "keys": "shen",
+          "kind": "zh"
+        },
+        {
+          "display": "色",
+          "keys": "se",
+          "kind": "zh"
+        },
+        {
+          "display": "对",
+          "keys": "dui",
+          "kind": "zh"
+        },
+        {
+          "display": "比",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "据",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "久",
+          "keys": "jiu",
+          "kind": "zh"
+        },
+        {
+          "display": "化",
+          "keys": "hua",
+          "kind": "zh"
+        },
+        {
+          "display": "必",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "须",
+          "keys": "xu",
+          "kind": "zh"
+        },
+        {
+          "display": "做",
+          "keys": "zuo",
+          "kind": "zh"
+        },
+        {
+          "display": "到",
+          "keys": "dao",
+          "kind": "zh"
+        },
+        {
+          "display": "幂",
+          "keys": "mi",
+          "kind": "zh"
+        },
+        {
+          "display": "等",
+          "keys": "deng",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "防",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "止",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "重",
+          "keys": "chong",
+          "kind": "zh"
+        },
+        {
+          "display": "复",
+          "keys": "fu",
+          "kind": "zh"
+        },
+        {
+          "display": "入",
+          "keys": "ru",
+          "kind": "zh"
+        },
+        {
+          "display": "库",
+          "keys": "ku",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "将",
+          "keys": "jiang",
+          "kind": "zh"
+        },
+        {
+          "display": "耗",
+          "keys": "hao",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "计",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "算",
+          "keys": "suan",
+          "kind": "zh"
+        },
+        {
+          "display": "放",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "到",
+          "keys": "dao",
+          "kind": "zh"
+        },
+        {
+          "display": "后",
+          "keys": "hou",
+          "kind": "zh"
+        },
+        {
+          "display": "台",
+          "keys": "tai",
+          "kind": "zh"
+        },
+        {
+          "display": "线",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "程",
+          "keys": "cheng",
+          "kind": "zh"
+        },
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "证",
+          "keys": "zheng",
+          "kind": "zh"
+        },
+        {
+          "display": "交",
+          "keys": "jiao",
+          "kind": "zh"
+        },
+        {
+          "display": "互",
+          "keys": "hu",
+          "kind": "zh"
+        },
+        {
+          "display": "流",
+          "keys": "liu",
+          "kind": "zh"
+        },
+        {
+          "display": "畅",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "定",
+          "keys": "ding",
+          "kind": "zh"
+        },
+        {
+          "display": "期",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "备",
+          "keys": "bei",
+          "kind": "zh"
+        },
+        {
+          "display": "份",
+          "keys": "fen",
+          "kind": "zh"
+        },
+        {
+          "display": "本",
+          "keys": "ben",
+          "kind": "zh"
+        },
+        {
+          "display": "地",
+          "keys": "di",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "据",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "库",
+          "keys": "ku",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "防",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "止",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "误",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "操",
+          "keys": "cao",
+          "kind": "zh"
+        },
+        {
+          "display": "作",
+          "keys": "zuo",
+          "kind": "zh"
+        },
+        {
+          "display": "丢",
+          "keys": "diu",
+          "kind": "zh"
+        },
+        {
+          "display": "失",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "编",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "译",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "阶",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "段",
+          "keys": "duan",
+          "kind": "zh"
+        },
+        {
+          "display": "开",
+          "keys": "kai",
+          "kind": "zh"
+        },
+        {
+          "display": "启",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "严",
+          "keys": "yan",
+          "kind": "zh"
+        },
+        {
+          "display": "格",
+          "keys": "ge",
+          "kind": "zh"
+        },
+        {
+          "display": "告",
+          "keys": "gao",
+          "kind": "zh"
+        },
+        {
+          "display": "警",
+          "keys": "jing",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "提",
+          "keys": "ti",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "发",
+          "keys": "fa",
+          "kind": "zh"
+        },
+        {
+          "display": "现",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "隐",
+          "keys": "yin",
+          "kind": "zh"
+        },
+        {
+          "display": "患",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "异",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "步",
+          "keys": "bu",
+          "kind": "zh"
+        },
+        {
+          "display": "事",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "件",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "处",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "理",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "完",
+          "keys": "wan",
+          "kind": "zh"
+        },
+        {
+          "display": "成",
+          "keys": "cheng",
+          "kind": "zh"
+        },
+        {
+          "display": "后",
+          "keys": "hou",
+          "kind": "zh"
+        },
+        {
+          "display": "及",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "释",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "放",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "监",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "听",
+          "keys": "ting",
+          "kind": "zh"
+        },
+        {
+          "display": "资",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "源",
+          "keys": "yuan",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "调",
+          "keys": "tiao",
+          "kind": "zh"
+        },
+        {
+          "display": "试",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "日",
+          "keys": "ri",
+          "kind": "zh"
+        },
+        {
+          "display": "志",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "区",
+          "keys": "qu",
+          "kind": "zh"
+        },
+        {
+          "display": "分",
+          "keys": "fen",
+          "kind": "zh"
+        },
+        {
+          "display": "级",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "别",
+          "keys": "bie",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "生",
+          "keys": "sheng",
+          "kind": "zh"
+        },
+        {
+          "display": "产",
+          "keys": "chan",
+          "kind": "zh"
+        },
+        {
+          "display": "环",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "境",
+          "keys": "jing",
+          "kind": "zh"
+        },
+        {
+          "display": "默",
+          "keys": "mo",
+          "kind": "zh"
+        },
+        {
+          "display": "认",
+          "keys": "ren",
+          "kind": "zh"
+        },
+        {
+          "display": "精",
+          "keys": "jing",
+          "kind": "zh"
+        },
+        {
+          "display": "简",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "构",
+          "keys": "gou",
+          "kind": "zh"
+        },
+        {
+          "display": "建",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "产",
+          "keys": "chan",
+          "kind": "zh"
+        },
+        {
+          "display": "物",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "尽",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "体",
+          "keys": "ti",
+          "kind": "zh"
+        },
+        {
+          "display": "积",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "小",
+          "keys": "xiao",
+          "kind": "zh"
+        },
+        {
+          "display": "巧",
+          "keys": "qiao",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "减",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "少",
+          "keys": "shao",
+          "kind": "zh"
+        },
+        {
+          "display": "冷",
+          "keys": "leng",
+          "kind": "zh"
+        },
+        {
+          "display": "启",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "动",
+          "keys": "dong",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "间",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "热",
+          "keys": "re",
+          "kind": "zh"
+        },
+        {
+          "display": "键",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "绑",
+          "keys": "bang",
+          "kind": "zh"
+        },
+        {
+          "display": "定",
+          "keys": "ding",
+          "kind": "zh"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "免",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "覆",
+          "keys": "fu",
+          "kind": "zh"
+        },
+        {
+          "display": "盖",
+          "keys": "gai",
+          "kind": "zh"
+        },
+        {
+          "display": "编",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "辑",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "器",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "常",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "默",
+          "keys": "mo",
+          "kind": "zh"
+        },
+        {
+          "display": "认",
+          "keys": "ren",
+          "kind": "zh"
+        },
+        {
+          "display": "快",
+          "keys": "kuai",
+          "kind": "zh"
+        },
+        {
+          "display": "捷",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "键",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "滚",
+          "keys": "gun",
+          "kind": "zh"
+        },
+        {
+          "display": "动",
+          "keys": "dong",
+          "kind": "zh"
+        },
+        {
+          "display": "列",
+          "keys": "lie",
+          "kind": "zh"
+        },
+        {
+          "display": "表",
+          "keys": "biao",
+          "kind": "zh"
+        },
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "帧",
+          "keys": "zhen",
+          "kind": "zh"
+        },
+        {
+          "display": "率",
+          "keys": "lv",
+          "kind": "zh"
+        },
+        {
+          "display": "稳",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "定",
+          "keys": "ding",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "减",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "少",
+          "keys": "shao",
+          "kind": "zh"
+        },
+        {
+          "display": "无",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "效",
+          "keys": "xiao",
+          "kind": "zh"
+        },
+        {
+          "display": "重",
+          "keys": "chong",
+          "kind": "zh"
+        },
+        {
+          "display": "绘",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "协",
+          "keys": "xie",
+          "kind": "zh"
+        },
+        {
+          "display": "议",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "解",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "码",
+          "keys": "ma",
+          "kind": "zh"
+        },
+        {
+          "display": "严",
+          "keys": "yan",
+          "kind": "zh"
+        },
+        {
+          "display": "格",
+          "keys": "ge",
+          "kind": "zh"
+        },
+        {
+          "display": "校",
+          "keys": "jiao",
+          "kind": "zh"
+        },
+        {
+          "display": "验",
+          "keys": "yan",
+          "kind": "zh"
+        },
+        {
+          "display": "字",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "节",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "序",
+          "keys": "xu",
+          "kind": "zh"
+        },
+        {
+          "display": "和",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "字",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "段",
+          "keys": "duan",
+          "kind": "zh"
+        },
+        {
+          "display": "边",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "界",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "控",
+          "keys": "kong",
+          "kind": "zh"
+        },
+        {
+          "display": "制",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "回",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "路",
+          "keys": "lu",
+          "kind": "zh"
+        },
+        {
+          "display": "根",
+          "keys": "gen",
+          "kind": "zh"
+        },
+        {
+          "display": "据",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "反",
+          "keys": "fan",
+          "kind": "zh"
+        },
+        {
+          "display": "馈",
+          "keys": "kui",
+          "kind": "zh"
+        },
+        {
+          "display": "误",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "差",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "实",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "计",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "算",
+          "keys": "suan",
+          "kind": "zh"
+        },
+        {
+          "display": "输",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "出",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "系",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "统",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "上",
+          "keys": "shang",
+          "kind": "zh"
+        },
+        {
+          "display": "线",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "进",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "行",
+          "keys": "xing",
+          "kind": "zh"
+        },
+        {
+          "display": "压",
+          "keys": "ya",
+          "kind": "zh"
+        },
+        {
+          "display": "力",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "测",
+          "keys": "ce",
+          "kind": "zh"
+        },
+        {
+          "display": "试",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "和",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "异",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "常",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "断",
+          "keys": "duan",
+          "kind": "zh"
+        },
+        {
+          "display": "电",
+          "keys": "dian",
+          "kind": "zh"
+        },
+        {
+          "display": "测",
+          "keys": "ce",
+          "kind": "zh"
+        },
+        {
+          "display": "试",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "每",
+          "keys": "mei",
+          "kind": "zh"
+        },
+        {
+          "display": "次",
+          "keys": "ci",
+          "kind": "zh"
+        },
+        {
+          "display": "修",
+          "keys": "xiu",
+          "kind": "zh"
+        },
+        {
+          "display": "改",
+          "keys": "gai",
+          "kind": "zh"
+        },
+        {
+          "display": "尽",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "量",
+          "keys": "liang",
+          "kind": "zh"
+        },
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "最",
+          "keys": "zui",
+          "kind": "zh"
+        },
+        {
+          "display": "小",
+          "keys": "xiao",
+          "kind": "zh"
+        },
+        {
+          "display": "范",
+          "keys": "fan",
+          "kind": "zh"
+        },
+        {
+          "display": "围",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "方",
+          "keys": "fang",
+          "kind": "zh"
+        },
+        {
+          "display": "便",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "回",
+          "keys": "hui",
+          "kind": "zh"
+        },
+        {
+          "display": "滚",
+          "keys": "gun",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "使",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "纯",
+          "keys": "chun",
+          "kind": "zh"
+        },
+        {
+          "display": "装",
+          "keys": "zhuang",
+          "kind": "zh"
+        },
+        {
+          "display": "饰",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "渲",
+          "keys": "xuan",
+          "kind": "zh"
+        },
+        {
+          "display": "染",
+          "keys": "ran",
+          "kind": "zh"
+        },
+        {
+          "display": "可",
+          "keys": "ke",
+          "kind": "zh"
+        },
+        {
+          "display": "以",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "做",
+          "keys": "zuo",
+          "kind": "zh"
+        },
+        {
+          "display": "到",
+          "keys": "dao",
+          "kind": "zh"
+        },
+        {
+          "display": "完",
+          "keys": "wan",
+          "kind": "zh"
+        },
+        {
+          "display": "全",
+          "keys": "quan",
+          "kind": "zh"
+        },
+        {
+          "display": "不",
+          "keys": "bu",
+          "kind": "zh"
+        },
+        {
+          "display": "改",
+          "keys": "gai",
+          "kind": "zh"
+        },
+        {
+          "display": "源",
+          "keys": "yuan",
+          "kind": "zh"
+        },
+        {
+          "display": "文",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "件",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "键",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "盘",
+          "keys": "pan",
+          "kind": "zh"
+        },
+        {
+          "display": "钩",
+          "keys": "gou",
+          "kind": "zh"
+        },
+        {
+          "display": "子",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "仅",
+          "keys": "jin",
+          "kind": "zh"
+        },
+        {
+          "display": "在",
+          "keys": "zai",
+          "kind": "zh"
+        },
+        {
+          "display": "目",
+          "keys": "mu",
+          "kind": "zh"
+        },
+        {
+          "display": "标",
+          "keys": "biao",
+          "kind": "zh"
+        },
+        {
+          "display": "行",
+          "keys": "hang",
+          "kind": "zh"
+        },
+        {
+          "display": "生",
+          "keys": "sheng",
+          "kind": "zh"
+        },
+        {
+          "display": "效",
+          "keys": "xiao",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "其",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "余",
+          "keys": "yu",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "间",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "透",
+          "keys": "tou",
+          "kind": "zh"
+        },
+        {
+          "display": "传",
+          "keys": "chuan",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "版",
+          "keys": "ban",
+          "kind": "zh"
+        },
+        {
+          "display": "本",
+          "keys": "ben",
+          "kind": "zh"
+        },
+        {
+          "display": "发",
+          "keys": "fa",
+          "kind": "zh"
+        },
+        {
+          "display": "布",
+          "keys": "bu",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "清",
+          "keys": "qing",
+          "kind": "zh"
+        },
+        {
+          "display": "理",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "临",
+          "keys": "lin",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "文",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "件",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "并",
+          "keys": "bing",
+          "kind": "zh"
+        },
+        {
+          "display": "检",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "提",
+          "keys": "ti",
+          "kind": "zh"
+        },
+        {
+          "display": "交",
+          "keys": "jiao",
+          "kind": "zh"
+        },
+        {
+          "display": "记",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "录",
+          "keys": "lu",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "设",
+          "keys": "she",
+          "kind": "zh"
+        },
+        {
+          "display": "计",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "据",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "结",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "构",
+          "keys": "gou",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "优",
+          "keys": "you",
+          "kind": "zh"
+        },
+        {
+          "display": "先",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "考",
+          "keys": "kao",
+          "kind": "zh"
+        },
+        {
+          "display": "虑",
+          "keys": "lv",
+          "kind": "zh"
+        },
+        {
+          "display": "常",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "见",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "询",
+          "keys": "xun",
+          "kind": "zh"
+        },
+        {
+          "display": "路",
+          "keys": "lu",
+          "kind": "zh"
+        },
+        {
+          "display": "径",
+          "keys": "jing",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "高",
+          "keys": "gao",
+          "kind": "zh"
+        },
+        {
+          "display": "并",
+          "keys": "bing",
+          "kind": "zh"
+        },
+        {
+          "display": "发",
+          "keys": "fa",
+          "kind": "zh"
+        },
+        {
+          "display": "写",
+          "keys": "xie",
+          "kind": "zh"
+        },
+        {
+          "display": "入",
+          "keys": "ru",
+          "kind": "zh"
+        },
+        {
+          "display": "可",
+          "keys": "ke",
+          "kind": "zh"
+        },
+        {
+          "display": "先",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "合",
+          "keys": "he",
+          "kind": "zh"
+        },
+        {
+          "display": "并",
+          "keys": "bing",
+          "kind": "zh"
+        },
+        {
+          "display": "缓",
+          "keys": "huan",
+          "kind": "zh"
+        },
+        {
+          "display": "冲",
+          "keys": "chong",
+          "kind": "zh"
+        },
+        {
+          "display": "再",
+          "keys": "zai",
+          "kind": "zh"
+        },
+        {
+          "display": "一",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "次",
+          "keys": "ci",
+          "kind": "zh"
+        },
+        {
+          "display": "刷",
+          "keys": "shua",
+          "kind": "zh"
+        },
+        {
+          "display": "盘",
+          "keys": "pan",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "多",
+          "keys": "duo",
+          "kind": "zh"
+        },
+        {
+          "display": "窗",
+          "keys": "chuang",
+          "kind": "zh"
+        },
+        {
+          "display": "口",
+          "keys": "kou",
+          "kind": "zh"
+        },
+        {
+          "display": "共",
+          "keys": "gong",
+          "kind": "zh"
+        },
+        {
+          "display": "享",
+          "keys": "xiang",
+          "kind": "zh"
+        },
+        {
+          "display": "文",
+          "keys": "wen",
+          "kind": "zh"
+        },
+        {
+          "display": "件",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "状",
+          "keys": "zhuang",
+          "kind": "zh"
+        },
+        {
+          "display": "态",
+          "keys": "tai",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "要",
+          "keys": "yao",
+          "kind": "zh"
+        },
+        {
+          "display": "注",
+          "keys": "zhu",
+          "kind": "zh"
+        },
+        {
+          "display": "意",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "写",
+          "keys": "xie",
+          "kind": "zh"
+        },
+        {
+          "display": "入",
+          "keys": "ru",
+          "kind": "zh"
+        },
+        {
+          "display": "竞",
+          "keys": "jing",
+          "kind": "zh"
+        },
+        {
+          "display": "争",
+          "keys": "zheng",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "图",
+          "keys": "tu",
+          "kind": "zh"
+        },
+        {
+          "display": "形",
+          "keys": "xing",
+          "kind": "zh"
+        },
+        {
+          "display": "界",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "面",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "留",
+          "keys": "liu",
+          "kind": "zh"
+        },
+        {
+          "display": "白",
+          "keys": "bai",
+          "kind": "zh"
+        },
+        {
+          "display": "充",
+          "keys": "chong",
+          "kind": "zh"
+        },
+        {
+          "display": "足",
+          "keys": "zu",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "信",
+          "keys": "xin",
+          "kind": "zh"
+        },
+        {
+          "display": "息",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "层",
+          "keys": "ceng",
+          "kind": "zh"
+        },
+        {
+          "display": "级",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "一",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "目",
+          "keys": "mu",
+          "kind": "zh"
+        },
+        {
+          "display": "了",
+          "keys": "liao",
+          "kind": "zh"
+        },
+        {
+          "display": "然",
+          "keys": "ran",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "统",
+          "keys": "tong",
+          "kind": "zh"
+        },
+        {
+          "display": "计",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "图",
+          "keys": "tu",
+          "kind": "zh"
+        },
+        {
+          "display": "表",
+          "keys": "biao",
+          "kind": "zh"
+        },
+        {
+          "display": "支",
+          "keys": "zhi",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "按",
+          "keys": "an",
+          "kind": "zh"
+        },
+        {
+          "display": "时",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "间",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "范",
+          "keys": "fan",
+          "kind": "zh"
+        },
+        {
+          "display": "围",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "灵",
+          "keys": "ling",
+          "kind": "zh"
+        },
+        {
+          "display": "活",
+          "keys": "huo",
+          "kind": "zh"
+        },
+        {
+          "display": "筛",
+          "keys": "shai",
+          "kind": "zh"
+        },
+        {
+          "display": "选",
+          "keys": "xuan",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "看",
+          "keys": "kan",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "字",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "对",
+          "keys": "dui",
+          "kind": "zh"
+        },
+        {
+          "display": "齐",
+          "keys": "qi",
+          "kind": "zh"
+        },
+        {
+          "display": "采",
+          "keys": "cai",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "等",
+          "keys": "deng",
+          "kind": "zh"
+        },
+        {
+          "display": "宽",
+          "keys": "kuan",
+          "kind": "zh"
+        },
+        {
+          "display": "数",
+          "keys": "shu",
+          "kind": "zh"
+        },
+        {
+          "display": "字",
+          "keys": "zi",
+          "kind": "zh"
+        },
+        {
+          "display": "特",
+          "keys": "te",
+          "kind": "zh"
+        },
+        {
+          "display": "性",
+          "keys": "xing",
+          "kind": "zh"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "免",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "跳",
+          "keys": "tiao",
+          "kind": "zh"
+        },
+        {
+          "display": "动",
+          "keys": "dong",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "清",
+          "keys": "qing",
+          "kind": "zh"
+        },
+        {
+          "display": "零",
+          "keys": "ling",
+          "kind": "zh"
+        },
+        {
+          "display": "历",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "史",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "操",
+          "keys": "cao",
+          "kind": "zh"
+        },
+        {
+          "display": "作",
+          "keys": "zuo",
+          "kind": "zh"
+        },
+        {
+          "display": "前",
+          "keys": "qian",
+          "kind": "zh"
+        },
+        {
+          "display": "需",
+          "keys": "xu",
+          "kind": "zh"
+        },
+        {
+          "display": "要",
+          "keys": "yao",
+          "kind": "zh"
+        },
+        {
+          "display": "二",
+          "keys": "er",
+          "kind": "zh"
+        },
+        {
+          "display": "次",
+          "keys": "ci",
+          "kind": "zh"
+        },
+        {
+          "display": "确",
+          "keys": "que",
+          "kind": "zh"
+        },
+        {
+          "display": "认",
+          "keys": "ren",
+          "kind": "zh"
+        },
+        {
+          "display": "避",
+          "keys": "bi",
+          "kind": "zh"
+        },
+        {
+          "display": "免",
+          "keys": "mian",
+          "kind": "zh"
+        },
+        {
+          "display": "误",
+          "keys": "wu",
+          "kind": "zh"
+        },
+        {
+          "display": "触",
+          "keys": "chu",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "代",
+          "keys": "dai",
+          "kind": "zh"
+        },
+        {
+          "display": "码",
+          "keys": "ma",
+          "kind": "zh"
+        },
+        {
+          "display": "审",
+          "keys": "shen",
+          "kind": "zh"
+        },
+        {
+          "display": "查",
+          "keys": "cha",
+          "kind": "zh"
+        },
+        {
+          "display": "重",
+          "keys": "zhong",
+          "kind": "zh"
+        },
+        {
+          "display": "点",
+          "keys": "dian",
+          "kind": "zh"
+        },
+        {
+          "display": "关",
+          "keys": "guan",
+          "kind": "zh"
+        },
+        {
+          "display": "注",
+          "keys": "zhu",
+          "kind": "zh"
+        },
+        {
+          "display": "正",
+          "keys": "zheng",
+          "kind": "zh"
+        },
+        {
+          "display": "确",
+          "keys": "que",
+          "kind": "zh"
+        },
+        {
+          "display": "性",
+          "keys": "xing",
+          "kind": "zh"
+        },
+        {
+          "display": "、",
+          "keys": "\\",
+          "kind": "punct"
+        },
+        {
+          "display": "可",
+          "keys": "ke",
+          "kind": "zh"
+        },
+        {
+          "display": "读",
+          "keys": "du",
+          "kind": "zh"
+        },
+        {
+          "display": "性",
+          "keys": "xing",
+          "kind": "zh"
+        },
+        {
+          "display": "与",
+          "keys": "yu",
+          "kind": "zh"
+        },
+        {
+          "display": "边",
+          "keys": "bian",
+          "kind": "zh"
+        },
+        {
+          "display": "界",
+          "keys": "jie",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "依",
+          "keys": "yi",
+          "kind": "zh"
+        },
+        {
+          "display": "赖",
+          "keys": "lai",
+          "kind": "zh"
+        },
+        {
+          "display": "精",
+          "keys": "jing",
+          "kind": "zh"
+        },
+        {
+          "display": "简",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "降",
+          "keys": "jiang",
+          "kind": "zh"
+        },
+        {
+          "display": "低",
+          "keys": "di",
+          "kind": "zh"
+        },
+        {
+          "display": "后",
+          "keys": "hou",
+          "kind": "zh"
+        },
+        {
+          "display": "续",
+          "keys": "xu",
+          "kind": "zh"
+        },
+        {
+          "display": "升",
+          "keys": "sheng",
+          "kind": "zh"
+        },
+        {
+          "display": "级",
+          "keys": "ji",
+          "kind": "zh"
+        },
+        {
+          "display": "维",
+          "keys": "wei",
+          "kind": "zh"
+        },
+        {
+          "display": "护",
+          "keys": "hu",
+          "kind": "zh"
+        },
+        {
+          "display": "成",
+          "keys": "cheng",
+          "kind": "zh"
+        },
+        {
+          "display": "本",
+          "keys": "ben",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "本",
+          "keys": "ben",
+          "kind": "zh"
+        },
+        {
+          "display": "地",
+          "keys": "di",
+          "kind": "zh"
+        },
+        {
+          "display": "工",
+          "keys": "gong",
+          "kind": "zh"
+        },
+        {
+          "display": "具",
+          "keys": "ju",
+          "kind": "zh"
+        },
+        {
+          "display": "坚",
+          "keys": "jian",
+          "kind": "zh"
+        },
+        {
+          "display": "持",
+          "keys": "chi",
+          "kind": "zh"
+        },
+        {
+          "display": "离",
+          "keys": "li",
+          "kind": "zh"
+        },
+        {
+          "display": "线",
+          "keys": "xian",
+          "kind": "zh"
+        },
+        {
+          "display": "可",
+          "keys": "ke",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "保",
+          "keys": "bao",
+          "kind": "zh"
+        },
+        {
+          "display": "护",
+          "keys": "hu",
+          "kind": "zh"
+        },
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "户",
+          "keys": "hu",
+          "kind": "zh"
+        },
+        {
+          "display": "隐",
+          "keys": "yin",
+          "kind": "zh"
+        },
+        {
+          "display": "私",
+          "keys": "si",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    },
+    {
+      "tokens": [
+        {
+          "display": "用",
+          "keys": "yong",
+          "kind": "zh"
+        },
+        {
+          "display": "清",
+          "keys": "qing",
+          "kind": "zh"
+        },
+        {
+          "display": "晰",
+          "keys": "xi",
+          "kind": "zh"
+        },
+        {
+          "display": "命",
+          "keys": "ming",
+          "kind": "zh"
+        },
+        {
+          "display": "名",
+          "keys": "ming",
+          "kind": "zh"
+        },
+        {
+          "display": "替",
+          "keys": "ti",
+          "kind": "zh"
+        },
+        {
+          "display": "代",
+          "keys": "dai",
+          "kind": "zh"
+        },
+        {
+          "display": "冗",
+          "keys": "rong",
+          "kind": "zh"
+        },
+        {
+          "display": "长",
+          "keys": "chang",
+          "kind": "zh"
+        },
+        {
+          "display": "注",
+          "keys": "zhu",
+          "kind": "zh"
+        },
+        {
+          "display": "释",
+          "keys": "shi",
+          "kind": "zh"
+        },
+        {
+          "display": "，",
+          "keys": ",",
+          "kind": "punct"
+        },
+        {
+          "display": "代",
+          "keys": "dai",
+          "kind": "zh"
+        },
+        {
+          "display": "码",
+          "keys": "ma",
+          "kind": "zh"
+        },
+        {
+          "display": "更",
+          "keys": "geng",
+          "kind": "zh"
+        },
+        {
+          "display": "好",
+          "keys": "hao",
+          "kind": "zh"
+        },
+        {
+          "display": "读",
+          "keys": "du",
+          "kind": "zh"
+        },
+        {
+          "display": "。",
+          "keys": ".",
+          "kind": "punct"
+        }
+      ]
+    }
+  ]
+}

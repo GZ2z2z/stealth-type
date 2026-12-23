@@ -1,0 +1,157 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+  loadWordbanks,
+  pickRandomBank,
+  pickRandomItem,
+  mapZhPunctuation,
+  normalizeItem
+} from '../src/wordbanks';
+
+const BUILTIN_DIR = path.resolve(__dirname, '..', '..', 'wordbanks');
+
+const EXPECTED_MINS: Record<string, number> = {
+  'zh-common': 100,
+  'zh-literature': 70,
+  'zh-tech': 60,
+  'en-common': 100,
+  'en-tech': 70,
+  'punct-zh-en': 50,
+  'numbers-symbols': 50,
+  'mixed-all': 60
+};
+
+test('loads all 8 built-in wordbanks with required counts and valid ASCII keys', () => {
+  const banks = loadWordbanks(BUILTIN_DIR);
+  const byId = new Map(banks.map((b) => [b.id, b]));
+  for (const [id, minCount] of Object.entries(EXPECTED_MINS)) {
+    const bank = byId.get(id);
+    assert.ok(bank, `missing bank ${id}`);
+    assert.ok(bank.items.length >= minCount, `${id} has ${bank.items.length} < ${minCount}`);
+    for (const item of bank.items) {
+      assert.ok(item.tokens.length > 0, `empty tokens in ${id}`);
+      assert.ok(item.targetText.length > 0, `empty targetText in ${id}`);
+      for (const tok of item.tokens) {
+        assert.ok(tok.display.length > 0, `empty display in ${id}`);
+        assert.match(tok.keys, /^[\x20-\x7E]+$/, `non-ASCII keys ${JSON.stringify(tok.keys)} in ${id} (${tok.display})`);
+      }
+      if (bank.mode === 'zh') {
+        assert.equal(
+          item.tokens.some((t) => t.kind === 'space'),
+          false,
+          `zh bank ${id} should not force spaces between tokens: ${item.promptText}`
+        );
+      }
+    }
+  }
+});
+
+test('mixed-all bank contains zh, en, num, punct, and space tokens', () => {
+  const banks = loadWordbanks(BUILTIN_DIR);
+  const mixed = banks.find((b) => b.id === 'mixed-all');
+  assert.ok(mixed);
+  const kinds = new Set(mixed.items.flatMap((i) => i.tokens.map((t) => t.kind)));
+  for (const k of ['zh', 'en', 'num', 'punct', 'space']) {
+    assert.ok(kinds.has(k as any), `mixed-all missing kind ${k}`);
+  }
+});
+
+test('zh polyphonic checks match expected context pinyin', () => {
+  const banks = loadWordbanks(BUILTIN_DIR);
+  const allZhText = banks
+    .filter((b) => b.mode === 'zh' || b.mode === 'mixed')
+    .flatMap((b) => b.items);
+  const findPair = (phrase: string) => allZhText.find((i) => i.promptText.includes(phrase));
+  const check = (phrase: string, expectedSubstr: string) => {
+    const found = findPair(phrase);
+    if (found) {
+      assert.ok(
+        found.targetText.includes(expectedSubstr),
+        `expected ${phrase} to contain ${expectedSubstr}, got ${found.targetText}`
+      );
+    }
+  };
+  check('觉得', 'juede');
+  check('重要', 'zhongyao');
+  check('重复', 'chongfu');
+  check('处理', 'chuli');
+  check('了解', 'liaojie');
+  check('一行', 'yihang');
+  check('因为', 'yinwei');
+});
+
+test('pickRandomBank never repeats currentId when multiple banks exist', () => {
+  const banks = loadWordbanks(BUILTIN_DIR);
+  let current = banks[0].id;
+  for (let i = 0; i < 100; i++) {
+    const next = pickRandomBank(banks, current);
+    assert.notEqual(next.id, current);
+    current = next.id;
+  }
+});
+
+test('pickRandomItem avoids repeating lastIndex when bank has >1 item', () => {
+  const banks = loadWordbanks(BUILTIN_DIR);
+  const bank = banks[0];
+  let last = 0;
+  for (let i = 0; i < 50; i++) {
+    const res = pickRandomItem(bank, last);
+    assert.notEqual(res.index, last);
+    last = res.index;
+  }
+});
+
+test('mapZhPunctuation maps Chinese punctuation to ASCII keys', () => {
+  const cases: Array<[string, string]> = [
+    ['，', ','], ['。', '.'], ['！', '!'], ['？', '?'], ['；', ';'],
+    ['：', ':'], ['、', '\\'], ['（', '('], ['）', ')'], ['“', '"'],
+    ['”', '"'], ['‘', "'"], ['’', "'"], ['—', '-'], ['《', '<'],
+    ['》', '>'], ['【', '['], ['】', ']']
+  ];
+  for (const [src, dst] of cases) {
+    assert.equal(mapZhPunctuation(src), dst);
+  }
+});
+
+test('normalizeItem splits en text into word and space tokens', () => {
+  const item = normalizeItem({ text: 'static bool parse(int n)' }, 'en');
+  assert.equal(item.promptText, 'static bool parse(int n)');
+  assert.equal(item.targetText, 'static bool parse(int n)');
+  assert.equal(item.hanziCount, 0);
+  assert.deepEqual(
+    item.tokens.map((t) => [t.display, t.kind]),
+    [
+      ['static', 'en'],
+      [' ', 'space'],
+      ['bool', 'en'],
+      [' ', 'space'],
+      ['parse(int', 'en'],
+      [' ', 'space'],
+      ['n)', 'en']
+    ]
+  );
+});
+
+test('loadWordbanks merges custom user dir and ignores malformed JSON', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'st-banks-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'broken.json'), '{not valid json', 'utf8');
+    fs.writeFileSync(
+      path.join(tmp, 'custom.json'),
+      JSON.stringify({
+        id: 'user-custom',
+        name: '自定义测试',
+        mode: 'en',
+        items: [{ text: 'hello world' }]
+      }),
+      'utf8'
+    );
+    const banks = loadWordbanks(BUILTIN_DIR, tmp);
+    assert.ok(banks.some((b) => b.id === 'user-custom'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
