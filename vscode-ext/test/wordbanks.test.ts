@@ -83,6 +83,15 @@ test('zh polyphonic checks match expected context pinyin', () => {
   check('了解', 'liaojie');
   check('一行', 'yihang');
   check('因为', 'yinwei');
+  check('都会', 'douhui');
+  check('调到', 'tiaodao');
+  check('联调', 'liantiao');
+  check('重试', 'chongshi');
+  check('长列表', 'changliebiao');
+  check('重构', 'chonggou');
+  check('重排', 'chongpai');
+  check('目标行', 'mubiaohang');
+  check('按行追加', 'anhangzhuijia');
 });
 
 test('pickRandomBank never repeats currentId when multiple banks exist', () => {

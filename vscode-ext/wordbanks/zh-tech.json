@@ -6222,7 +6222,7 @@
         },
         {
           "display": "调",
-          "keys": "diao",
+          "keys": "tiao",
           "kind": "zh"
         },
         {
@@ -6435,7 +6435,7 @@
         },
         {
           "display": "重",
-          "keys": "zhong",
+          "keys": "chong",
           "kind": "zh"
         },
         {
@@ -7238,7 +7238,7 @@
         },
         {
           "display": "重",
-          "keys": "zhong",
+          "keys": "chong",
           "kind": "zh"
         },
         {
@@ -7401,7 +7401,7 @@
       "tokens": [
         {
           "display": "长",
-          "keys": "zhang",
+          "keys": "chang",
           "kind": "zh"
         },
         {
@@ -8085,7 +8085,7 @@
       "tokens": [
         {
           "display": "重",
-          "keys": "zhong",
+          "keys": "chong",
           "kind": "zh"
         },
         {
@@ -9741,7 +9741,7 @@
         },
         {
           "display": "重",
-          "keys": "zhong",
+          "keys": "chong",
           "kind": "zh"
         },
         {
@@ -11282,7 +11282,7 @@
         },
         {
           "display": "长",
-          "keys": "zhang",
+          "keys": "chang",
           "kind": "zh"
         },
         {

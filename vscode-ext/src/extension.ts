@@ -9,6 +9,7 @@ import { registerKeyCapture } from './keyCapture';
 import { StealthRenderer } from './renderer';
 import { TypingSession } from './session';
 import { getDataDir, TelemetryClient } from './telemetry';
+import { analyzeWeaknesses, buildWeakDrillBank, WeaknessProfile } from './weakness';
 import { loadWordbanks, pickRandomBank, pickRandomItem, Wordbank } from './wordbanks';
 
 class StealthTypeController implements vscode.Disposable {
@@ -19,6 +20,9 @@ class StealthTypeController implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
 
   private banks: Wordbank[] = [];
+  private staticBanks: Wordbank[] = [];
+  private weakProfile: WeaknessProfile = analyzeWeaknesses(getDataDir());
+  private weakLinesCompleted = 0;
   private currentBank: Wordbank | null = null;
   private lastItemIndex = -1;
 
@@ -118,10 +122,44 @@ class StealthTypeController implements vscode.Disposable {
   private reloadBanks(): void {
     const builtinDir = path.join(this.context.extensionPath, 'wordbanks');
     const userDir = path.join(getDataDir(), 'wordbanks');
-    this.banks = loadWordbanks(builtinDir, userDir);
+    this.staticBanks = loadWordbanks(builtinDir, userDir);
+    this.refreshWeakDrillBank();
     if (!this.currentBank && this.banks.length > 0) {
       this.currentBank = this.banks[0];
     }
+  }
+
+  private refreshWeakDrillBank(): void {
+    this.weakProfile = analyzeWeaknesses(getDataDir());
+    const weakBank = buildWeakDrillBank(this.weakProfile, this.staticBanks);
+    this.banks = [...this.staticBanks, weakBank];
+    if (this.currentBank?.id === 'weak-drill') {
+      this.currentBank = weakBank;
+    }
+  }
+
+  public startWeakDrill(): void {
+    if (this.staticBanks.length === 0) {
+      this.reloadBanks();
+    } else {
+      this.refreshWeakDrillBank();
+    }
+    const weakBank = this.banks.find((b) => b.id === 'weak-drill');
+    if (!weakBank) {
+      return;
+    }
+    this.currentBank = weakBank;
+    this.lastItemIndex = -1;
+    this.weakLinesCompleted = 0;
+
+    if (this.active) {
+      this.finishCurrentSession();
+      this.startNewSessionForCurrentBank();
+    } else {
+      this.toggle();
+    }
+    this.updateStatusBar();
+    vscode.window.setStatusBarMessage(`StealthType: 强化弱项 [${this.weakProfile.summaryText}]`, 3500);
   }
 
   private isCurrentlyOnInputLine(): boolean {
@@ -307,6 +345,10 @@ class StealthTypeController implements vscode.Disposable {
       return;
     }
     this.currentBank = pickRandomBank(this.banks, this.currentBank?.id ?? null);
+    if (this.currentBank.id === 'weak-drill') {
+      this.refreshWeakDrillBank();
+      this.weakLinesCompleted = 0;
+    }
     this.lastItemIndex = -1;
 
     if (this.active) {
@@ -314,7 +356,8 @@ class StealthTypeController implements vscode.Disposable {
       this.startNewSessionForCurrentBank();
     }
     this.updateStatusBar();
-    vscode.window.setStatusBarMessage(`StealthType: 已切换词库「${this.currentBank.name}」`, 2000);
+    const extra = this.currentBank.id === 'weak-drill' ? ` [${this.weakProfile.summaryText}]` : '';
+    vscode.window.setStatusBarMessage(`StealthType: 已切换词库「${this.currentBank.name}」${extra}`, 2800);
   }
 
   public openMonitor(): void {
@@ -335,11 +378,17 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public async showStatusMenu(): Promise<void> {
+    this.refreshWeakDrillBank();
     const picked = await vscode.window.showQuickPick([
       {
         label: this.active ? '$(debug-stop) 结束指法练习' : '$(play) 开始指法练习',
         description: 'Alt+R',
         action: 'toggle'
+      },
+      {
+        label: '$(target) 强化弱项锻炼',
+        description: this.weakProfile.summaryText,
+        action: 'weak'
       },
       {
         label: '$(refresh) 随机切换词库',
@@ -358,6 +407,8 @@ class StealthTypeController implements vscode.Disposable {
     }
     if (picked.action === 'toggle') {
       this.toggle();
+    } else if (picked.action === 'weak') {
+      this.startWeakDrill();
     } else if (picked.action === 'switch') {
       this.switchBank();
     } else if (picked.action === 'monitor') {
@@ -403,7 +454,14 @@ class StealthTypeController implements vscode.Disposable {
           type: 'line_complete',
           ...outcome.completedLine
         });
-        void this.telemetry.flush();
+        void this.telemetry.flush().then(() => {
+          if (this.currentBank?.id === 'weak-drill') {
+            this.weakLinesCompleted++;
+            if (this.weakLinesCompleted % 5 === 0) {
+              this.refreshWeakDrillBank();
+            }
+          }
+        });
         this.nextLine();
         return;
       }
@@ -439,6 +497,7 @@ export function activate(context: vscode.ExtensionContext): void {
     controller,
     vscode.commands.registerCommand('stealthType.toggle', () => controller?.toggle()),
     vscode.commands.registerCommand('stealthType.switchBank', () => controller?.switchBank()),
+    vscode.commands.registerCommand('stealthType.weakDrill', () => controller?.startWeakDrill()),
     vscode.commands.registerCommand('stealthType.openMonitor', () => controller?.openMonitor()),
     vscode.commands.registerCommand('stealthType.statusMenu', () => controller?.showStatusMenu())
   );

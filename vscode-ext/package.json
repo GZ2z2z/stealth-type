@@ -2,7 +2,7 @@
   "name": "stealth-type",
   "displayName": "StealthType 隐蔽指法练习",
   "description": "Zero-edit comment-disguised standard touch typing trainer inside VS Code with real-time finger hints and desktop telemetry.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "b4dman",
   "license": "MIT",
   "repository": {
@@ -28,6 +28,10 @@
       {
         "command": "stealthType.switchBank",
         "title": "StealthType: 随机切换词库"
+      },
+      {
+        "command": "stealthType.weakDrill",
+        "title": "StealthType: 强化弱项锻炼（高错率词与弱指）"
       },
       {
         "command": "stealthType.openMonitor",

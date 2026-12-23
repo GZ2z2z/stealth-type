@@ -36,6 +36,7 @@ fn bank_display_name(bank_id: &str) -> &'static str {
         "punct-zh-en" => "标点符号",
         "numbers-symbols" => "数字与符号",
         "mixed-all" => "综合混打",
+        "weak-drill" => "强化弱项",
         _ => "自定义词库",
     }
 }
@@ -675,6 +676,7 @@ pub fn get_wordbank_stats(db: &AppDb) -> Result<WordbankOverview, String> {
         "punct-zh-en",
         "numbers-symbols",
         "mixed-all",
+        "weak-drill",
     ];
 
     let mut bank_map: HashMap<String, WordbankStat> = HashMap::new();
@@ -1012,7 +1014,7 @@ mod tests {
         assert!((ov.avg_cpm - 190.0).abs() < 0.1);
 
         let wb = get_wordbank_stats(&db).unwrap();
-        assert_eq!(wb.banks.len(), 10);
+        assert_eq!(wb.banks.len(), 11);
         let zh = wb.banks.iter().find(|b| b.bank_id == "zh-common").unwrap();
         assert_eq!(zh.total_chars, 19);
         assert_eq!(zh.total_hanzi, 7);

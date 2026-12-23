@@ -16,6 +16,7 @@ export interface KeystrokeEventData {
   shiftFinger: FingerCode | null;
   possibleShiftMiss: boolean;
   latencyMs: number;
+  tokenText?: string;
 }
 
 export interface LineCompleteEventData {
@@ -150,6 +151,21 @@ export class TypingSession {
     return outcomes;
   }
 
+  private findTokenText(keyIdx: number): string | undefined {
+    if (!this.item) {
+      return undefined;
+    }
+    let offset = 0;
+    for (const tok of this.item.tokens) {
+      const end = offset + tok.keys.length;
+      if (keyIdx >= offset && keyIdx < end) {
+        return tok.kind === 'space' ? undefined : tok.display;
+      }
+      offset = end;
+    }
+    return undefined;
+  }
+
   public handleInput(ch: string): KeystrokeOutcome {
     if (!this.item || this.cursorIndex >= this.item.targetText.length) {
       return { accepted: false, ignored: true, lineCompleted: false };
@@ -176,6 +192,7 @@ export class TypingSession {
     const expected = this.item.targetText[this.cursorIndex];
     const fingerInfo = getFingerInfo(expected);
     const idx = this.cursorIndex;
+    const tokenText = this.findTokenText(idx);
     this.lineKeystrokes++;
 
     // Record actual typed char and advance cursor (user backspaces manually to fix errors)
@@ -197,7 +214,8 @@ export class TypingSession {
         finger: fingerInfo.finger,
         shiftFinger: fingerInfo.shiftFinger,
         possibleShiftMiss: false,
-        latencyMs
+        latencyMs,
+        tokenText
       };
 
       const allMatch =
@@ -263,7 +281,8 @@ export class TypingSession {
       finger: fingerInfo.finger,
       shiftFinger: fingerInfo.shiftFinger,
       possibleShiftMiss: isPossibleShiftMiss(expected, ch),
-      latencyMs
+      latencyMs,
+      tokenText
     };
 
     return { accepted: false, ignored: false, lineCompleted: false, event };
