@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://example.com/stealth-type"
+    "url": "https://github.com/GZ2z2z/stealth-type"
   },
   "engines": {
     "vscode": "^1.90.0"
