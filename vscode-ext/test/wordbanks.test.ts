@@ -14,6 +14,8 @@ import {
 const BUILTIN_DIR = path.resolve(__dirname, '..', '..', 'wordbanks');
 
 const EXPECTED_MINS: Record<string, number> = {
+  'num-pure': 80,
+  'sym-pure': 80,
   'num-ladder': 50,
   'pinky-symbols': 50,
   'right-shift': 50,
@@ -30,7 +32,7 @@ const EXPECTED_MINS: Record<string, number> = {
   'mixed-all': 150
 };
 
-test('loads all 14 built-in wordbanks with required counts and valid ASCII keys', () => {
+test('loads all 16 built-in wordbanks with required counts and valid ASCII keys', () => {
   const banks = loadWordbanks(BUILTIN_DIR);
   const byId = new Map(banks.map((b) => [b.id, b]));
   for (const [id, minCount] of Object.entries(EXPECTED_MINS)) {
@@ -52,6 +54,59 @@ test('loads all 14 built-in wordbanks with required counts and valid ASCII keys'
         );
       }
     }
+  }
+});
+
+test('num-pure contains strictly digits 0-9 and spaces, covering all 10 digits', () => {
+  const banks = loadWordbanks(BUILTIN_DIR);
+  const bank = banks.find((b) => b.id === 'num-pure');
+  assert.ok(bank, 'missing bank num-pure');
+  const seen = new Set<string>();
+  for (const item of bank.items) {
+    assert.match(item.targetText, /^[0-9 ]+$/, `non-digit in num-pure: ${JSON.stringify(item.targetText)}`);
+    assert.match(item.promptText, /^[0-9 ]+$/, `non-digit prompt in num-pure: ${JSON.stringify(item.promptText)}`);
+    for (const ch of item.targetText) {
+      if (ch !== ' ') {
+        seen.add(ch);
+      }
+    }
+    for (const tok of item.tokens) {
+      assert.ok(tok.kind === 'num' || tok.kind === 'space', `unexpected token kind ${tok.kind} in num-pure`);
+    }
+  }
+  for (let d = 0; d <= 9; d++) {
+    assert.ok(seen.has(String(d)), `num-pure missing digit ${d}`);
+  }
+});
+
+test('sym-pure contains strictly ASCII symbols and spaces, covering all 32 US-ANSI symbols', () => {
+  const banks = loadWordbanks(BUILTIN_DIR);
+  const bank = banks.find((b) => b.id === 'sym-pure');
+  assert.ok(bank, 'missing bank sym-pure');
+  const allSymbols = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~';
+  const seen = new Set<string>();
+  for (const item of bank.items) {
+    assert.match(
+      item.targetText,
+      /^[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E ]+$/,
+      `non-symbol in sym-pure: ${JSON.stringify(item.targetText)}`
+    );
+    assert.match(
+      item.promptText,
+      /^[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E ]+$/,
+      `non-symbol prompt in sym-pure: ${JSON.stringify(item.promptText)}`
+    );
+    for (const ch of item.targetText) {
+      if (ch !== ' ') {
+        seen.add(ch);
+      }
+    }
+    for (const tok of item.tokens) {
+      assert.ok(tok.kind === 'punct' || tok.kind === 'space', `unexpected token kind ${tok.kind} in sym-pure`);
+    }
+  }
+  for (const sym of allSymbols) {
+    assert.ok(seen.has(sym), `sym-pure missing symbol ${JSON.stringify(sym)}`);
   }
 });
 

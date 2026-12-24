@@ -26,6 +26,8 @@ fn finger_name(code: &str) -> &'static str {
 
 fn bank_display_name(bank_id: &str) -> &'static str {
     match bank_id {
+        "num-pure" => "纯数字专项",
+        "sym-pure" => "纯符号专项",
         "num-ladder" => "数字区域回弹",
         "pinky-symbols" => "符号区域回弹",
         "right-shift" => "右 Shift 专项",
@@ -898,6 +900,8 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
 pub fn get_wordbank_stats(db: &AppDb) -> Result<WordbankOverview, String> {
     let conn = db.conn.lock().expect("db mutex poisoned");
     let builtin_order = [
+        "num-pure",
+        "sym-pure",
         "num-ladder",
         "pinky-symbols",
         "right-shift",
@@ -1263,7 +1267,9 @@ mod tests {
         assert!((ov.avg_cpm - 190.0).abs() < 0.1);
 
         let wb = get_wordbank_stats(&db).unwrap();
-        assert_eq!(wb.banks.len(), 15);
+        assert_eq!(wb.banks.len(), 17);
+        assert_eq!(wb.banks[0].bank_id, "num-pure");
+        assert_eq!(wb.banks[1].bank_id, "sym-pure");
         let zh = wb.banks.iter().find(|b| b.bank_id == "zh-common").unwrap();
         assert_eq!(zh.total_chars, 19);
         assert_eq!(zh.total_hanzi, 7);

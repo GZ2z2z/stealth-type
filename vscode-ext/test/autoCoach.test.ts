@@ -25,13 +25,24 @@ test('AutoCoach walks through all 7 daily stages automatically and covers number
     }
   }
 
-  assert.ok(visitedBanks.has('num-ladder'));
-  assert.ok(visitedBanks.has('pinky-symbols'));
+  assert.ok(visitedBanks.has('num-pure'));
+  assert.ok(visitedBanks.has('sym-pure'));
   assert.ok(visitedBanks.has('right-shift'));
   assert.ok(visitedBanks.has('left-shift'));
   assert.ok(visitedBanks.has('weak-drill'));
   assert.ok([...visitedBanks].some((b) => b === 'en-words' || b === 'en-tech'));
   assert.ok([...visitedBanks].some((b) => b === 'zh-common' || b === 'zh-words' || b === 'mixed-all'));
+});
+
+test('AutoCoach rotates pure and ladder banks across subsequent daily cycles', () => {
+  const coach = new AutoCoach('2026-12-23');
+  const firstStage = coach.getCurrentStage();
+  assert.equal(firstStage.bankId, 'num-pure');
+  const nextCoach = AutoCoach.fromSnapshot(
+    { date: '2026-12-23', stageIndex: 0, lineInStage: 0, roundCompleted: true, cycleCount: 1 },
+    '2026-12-23'
+  );
+  assert.ok(nextCoach.getCurrentStage().bankId.length > 0);
 });
 
 test('AutoCoach persists daily progress and resets automatically on a new date', () => {

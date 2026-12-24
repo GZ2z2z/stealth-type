@@ -216,16 +216,32 @@ class StealthTypeController implements vscode.Disposable {
     } else {
       this.refreshWeakDrillBank();
     }
+    const priorityOrder = ['num-pure', 'sym-pure', 'num-ladder', 'pinky-symbols', 'right-shift', 'left-shift'];
+    const orderedBanks = [...this.banks].sort((a, b) => {
+      const ia = priorityOrder.indexOf(a.id);
+      const ib = priorityOrder.indexOf(b.id);
+      if (ia !== -1 || ib !== -1) {
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      }
+      return 0;
+    });
     const items = [
       {
         label: '$(rocket) 自动强化模式（默认推荐）',
         description: this.autoCoach.getStatusLabel(),
-        detail: '按「数字区域 → 符号区域 → 右 Shift → 左 Shift → 强化弱项 → 英文代码 → 中文混打」自动推进',
+        detail: '按「纯数字/回弹 → 纯符号/回弹 → 右 Shift → 左 Shift → 强化弱项 → 英文代码 → 中文混打」自动推进',
         bankId: '__auto__'
       },
-      ...this.banks.map((b) => ({
+      ...orderedBanks.map((b) => ({
         label: b.id === 'weak-drill' ? '$(target) 强化弱项' : b.name,
-        description: b.id === 'weak-drill' ? this.weakProfile.summaryText : `${b.items.length} 条`,
+        description:
+          b.id === 'weak-drill'
+            ? this.weakProfile.summaryText
+            : b.id === 'num-pure'
+              ? `${b.items.length} 条 · 仅 0-9，专注顶排十指盲打`
+              : b.id === 'sym-pure'
+                ? `${b.items.length} 条 · 仅 ASCII 符号，覆盖全部 32 个符号`
+                : `${b.items.length} 条`,
         detail: b.id === this.currentBank?.id && !this.autoMode ? '当前练习中' : undefined,
         bankId: b.id
       }))

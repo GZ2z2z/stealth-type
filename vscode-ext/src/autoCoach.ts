@@ -34,17 +34,17 @@ export interface AutoCoachStepResult {
 export const AUTO_COACH_STAGES: readonly AutoCoachStageDef[] = [
   {
     id: 'numbers',
-    label: '数字区域',
-    bankPool: ['num-ladder'],
+    label: '纯数字与回弹',
+    bankPool: ['num-pure', 'num-ladder'],
     targetLines: 3,
-    tip: '伸指敲顶排数字后立刻弹回 F/J 基准位'
+    tip: '专注顶排数字 0-9 盲打，敲后立刻回 F/J 基准位'
   },
   {
     id: 'pinky',
-    label: '符号区域',
-    bankPool: ['pinky-symbols'],
+    label: '纯符号与回弹',
+    bankPool: ['pinky-symbols', 'sym-pure'],
     targetLines: 3,
-    tip: '以 ; 和 Enter/Backspace 边缘作触觉锚点练 [] \\ / \' - ='
+    tip: '专注右小指 [] \\ / \' ; - = 与全键盘 Shift 符号'
   },
   {
     id: 'rshift',
@@ -85,8 +85,8 @@ export const AUTO_COACH_STAGES: readonly AutoCoachStageDef[] = [
 
 const LOOP_POOL: readonly AutoCoachStageDef[] = [
   { id: 'loop-weak', label: '强化弱项', bankPool: ['weak-drill'], targetLines: 3, tip: '动态弱项强化' },
-  { id: 'loop-num', label: '数字区域', bankPool: ['numbers-symbols', 'num-ladder'], targetLines: 2, tip: '数字与符号巩固' },
-  { id: 'loop-sym', label: '符号区域', bankPool: ['pinky-symbols', 'punct-zh-en'], targetLines: 2, tip: '符号盲打巩固' },
+  { id: 'loop-num', label: '纯数字与回弹', bankPool: ['num-pure', 'num-ladder', 'numbers-symbols'], targetLines: 2, tip: '纯数字与混合数字巩固' },
+  { id: 'loop-sym', label: '纯符号与回弹', bankPool: ['sym-pure', 'pinky-symbols', 'punct-zh-en'], targetLines: 2, tip: '纯符号盲打巩固' },
   { id: 'loop-rshift', label: '右 Shift', bankPool: ['right-shift'], targetLines: 2, tip: '右 Shift 巩固' },
   { id: 'loop-lshift', label: '左 Shift', bankPool: ['left-shift'], targetLines: 2, tip: '左 Shift 巩固' },
   { id: 'loop-en', label: '英文实战', bankPool: ['en-tech', 'en-common'], targetLines: 2, tip: '英文实战' },
