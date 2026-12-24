@@ -1,0 +1,460 @@
+import { Fragment, memo, useEffect, useMemo, useRef } from 'react';
+import type { CharState, PromptToken, WordbankItem } from '../typing/sessionEngine';
+
+export interface TypingCanvasProps {
+  items: WordbankItem[];
+  currentIndex: number;
+  charStates: CharState[];
+  /** Optional typed characters so error badges show what wrong key was struck without hiding expected text. */
+  typedChars?: string[];
+  cursorIndex: number;
+  mode: 'zh' | 'en' | 'mixed';
+  showPinyin: boolean;
+  errorShakeSeq: number;
+  paused: boolean;
+  onStageClick: () => void;
+}
+
+interface PositionedToken {
+  token: PromptToken;
+  start: number;
+  end: number;
+  index: number;
+}
+
+interface SubColumn {
+  displayChar: string;
+  pinyinDisplay: string[];
+  keyChars: string[];
+  start: number;
+  kind: PromptToken['kind'];
+}
+
+const EMPTY_CHAR_STATES: CharState[] = [];
+
+function positionTokens(item: WordbankItem): PositionedToken[] {
+  const out: PositionedToken[] = [];
+  let offset = 0;
+  for (let i = 0; i < item.tokens.length; i++) {
+    const token = item.tokens[i];
+    const len = token.keys.length;
+    out.push({ token, start: offset, end: offset + len, index: i });
+    offset += len;
+  }
+  return out;
+}
+
+function stripToneMarks(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ü/g, 'v')
+    .replace(/Ü/g, 'V');
+}
+
+function alignPinyinChars(pinyin: string, keys: string): string[] {
+  const normalized = pinyin.normalize('NFC');
+  const compact = normalized.replace(/\s+/g, '');
+  const compactChars = Array.from(compact);
+  const keyChars = Array.from(keys);
+  if (compactChars.length === keyChars.length) {
+    return compactChars;
+  }
+  return keyChars;
+}
+
+/**
+ * Splits a multi-character Chinese token into individual Hanzi columns aligned
+ * to its tone-marked syllables whenever the syllable lengths match `keys`.
+ */
+function splitTokenToColumns(pt: PositionedToken, showPinyin: boolean): SubColumn[] {
+  const { token, start } = pt;
+  const keys = token.keys;
+  const displayChars = Array.from(token.display);
+
+  if (
+    token.kind === 'zh' &&
+    showPinyin &&
+    token.pinyin &&
+    displayChars.length > 1
+  ) {
+    const syllables = token.pinyin.normalize('NFC').trim().split(/\s+/);
+    if (syllables.length === displayChars.length) {
+      const lengths = syllables.map((syl) => Array.from(stripToneMarks(syl)).length);
+      const total = lengths.reduce((a, b) => a + b, 0);
+      if (total === keys.length) {
+        const cols: SubColumn[] = [];
+        let cursor = 0;
+        for (let i = 0; i < displayChars.length; i++) {
+          const len = lengths[i];
+          const subKeys = keys.slice(cursor, cursor + len);
+          cols.push({
+            displayChar: displayChars[i],
+            pinyinDisplay: alignPinyinChars(syllables[i], subKeys),
+            keyChars: Array.from(subKeys),
+            start: start + cursor,
+            kind: 'zh'
+          });
+          cursor += len;
+        }
+        return cols;
+      }
+    }
+  }
+
+  const pinyinSource =
+    token.kind === 'zh' && token.pinyin ? token.pinyin : token.keys;
+  return [
+    {
+      displayChar: token.display,
+      pinyinDisplay: alignPinyinChars(pinyinSource, keys),
+      keyChars: Array.from(keys),
+      start,
+      kind: token.kind
+    }
+  ];
+}
+
+function getColumnStatus(
+  start: number,
+  len: number,
+  charStates: CharState[],
+  cursorIndex: number
+): 'pending' | 'active' | 'done' | 'error' {
+  const end = start + len;
+  let hasError = false;
+  let allDone = len > 0;
+  for (let i = start; i < end; i++) {
+    const st = charStates[i] ?? 'pending';
+    if (st === 'error') hasError = true;
+    if (st === 'pending') allDone = false;
+  }
+  if (hasError) return 'error';
+  if (cursorIndex >= start && cursorIndex < end) return 'active';
+  if (allDone && end <= cursorIndex) return 'done';
+  return 'pending';
+}
+
+function formatWrongBadge(actual: string | undefined): string | undefined {
+  if (!actual) return undefined;
+  return actual === ' ' ? '␣' : actual;
+}
+
+const ZhStackedLine = memo(function ZhStackedLine({
+  item,
+  isCurrent,
+  charStates,
+  typedChars,
+  cursorIndex,
+  showPinyin,
+  errorShakeSeq,
+  depth
+}: {
+  item: WordbankItem;
+  isCurrent: boolean;
+  charStates: CharState[];
+  typedChars?: string[];
+  cursorIndex: number;
+  showPinyin: boolean;
+  errorShakeSeq: number;
+  depth: 0 | 1 | 2;
+}) {
+  const positioned = useMemo(() => positionTokens(item), [item]);
+  const columns = useMemo(
+    () =>
+      positioned.flatMap((pt) =>
+        splitTokenToColumns(pt, showPinyin).map((col, subIdx) => ({
+          col,
+          key: `${pt.index}-${subIdx}`
+        }))
+      ),
+    [positioned, showPinyin]
+  );
+
+  const shakeClass = errorShakeSeq % 2 === 0 ? 'st-shake-a' : 'st-shake-b';
+
+  return (
+    <div
+      className={`st-zh-line${isCurrent ? ' is-current st-line-in' : ` is-preview preview-${depth}`}`}
+    >
+      {columns.map(({ col, key }) => {
+        if (col.kind === 'space') {
+          const idx = col.start;
+          const st = isCurrent ? (charStates[idx] ?? 'pending') : 'pending';
+          const isActive = isCurrent && cursorIndex === idx;
+          const shownWrong =
+            st === 'error' && typedChars && typedChars[idx]
+              ? typedChars[idx] === ' '
+                ? '␣'
+                : typedChars[idx]
+              : '␣';
+
+          return (
+            <div
+              key={key}
+              className={`st-zh-col is-space${isActive ? ' is-active' : ''}${st === 'error' ? ` is-error ${shakeClass}` : ''}`}
+            >
+              <span className="st-zh-hanzi" aria-hidden="true">
+                &nbsp;
+              </span>
+              <span
+                className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}`}
+                data-active-cursor={isActive ? 'true' : undefined}
+              >
+                {isActive ? '·' : st === 'error' ? shownWrong : '\u00a0'}
+              </span>
+            </div>
+          );
+        }
+
+        const colStatus = isCurrent
+          ? getColumnStatus(col.start, col.keyChars.length, charStates, cursorIndex)
+          : 'pending';
+        const isPunct = col.kind === 'punct';
+        // Treat English words, digits, and ASCII punctuation (where display === keys, e.g. '=')
+        // as centered inline tokens rather than awkwardly duplicating or pushing to the bottom row.
+        const isInlineAscii =
+          col.kind === 'en' ||
+          col.kind === 'num' ||
+          (isPunct && col.displayChar === col.keyChars.join(''));
+
+        return (
+          <div
+            key={key}
+            className={`st-zh-col${isPunct && !isInlineAscii ? ' is-punct' : ''}${isInlineAscii ? ' is-inline' : ''} col-${colStatus}`}
+          >
+            {!isInlineAscii && (
+              <span className="st-zh-hanzi">{col.displayChar}</span>
+            )}
+            <span className="st-zh-pinyin">
+              {col.keyChars.map((expectedCh, kOffset) => {
+                const absIdx = col.start + kOffset;
+                const st = isCurrent ? (charStates[absIdx] ?? 'pending') : 'pending';
+                const isActive = isCurrent && cursorIndex === absIdx;
+                // True blind-pinyin: when showPinyin is false, do NOT reveal pending letters (including at cursor).
+                const shouldShowPinyin =
+                  col.kind !== 'zh' || showPinyin || st !== 'pending';
+                const expectedGlyph = showPinyin
+                  ? (col.pinyinDisplay[kOffset] ?? expectedCh)
+                  : expectedCh;
+                const wrongBadge =
+                  st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
+
+                return (
+                  <span
+                    key={absIdx}
+                    className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}${
+                      st === 'error' ? ` ${shakeClass}` : ''
+                    }${!shouldShowPinyin ? ' is-hidden' : ''}`}
+                    data-wrong={wrongBadge}
+                    data-active-cursor={isActive ? 'true' : undefined}
+                  >
+                    {shouldShowPinyin ? expectedGlyph : '\u00b7'}
+                  </span>
+                );
+              })}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+const MonoLine = memo(function MonoLine({
+  item,
+  isCurrent,
+  charStates,
+  typedChars,
+  cursorIndex,
+  errorShakeSeq,
+  depth
+}: {
+  item: WordbankItem;
+  isCurrent: boolean;
+  charStates: CharState[];
+  typedChars?: string[];
+  cursorIndex: number;
+  errorShakeSeq: number;
+  depth: 0 | 1 | 2;
+}) {
+  const positioned = useMemo(() => positionTokens(item), [item]);
+  const shakeClass = errorShakeSeq % 2 === 0 ? 'st-shake-a' : 'st-shake-b';
+
+  // Group contiguous non-space tokens into soft highlightable words
+  const groups = useMemo(() => {
+    const out: { isSpace: boolean; items: PositionedToken[]; start: number; end: number }[] = [];
+    for (const pt of positioned) {
+      const isSpace = pt.token.kind === 'space';
+      const last = out[out.length - 1];
+      if (!isSpace && last && !last.isSpace) {
+        last.items.push(pt);
+        last.end = pt.end;
+      } else {
+        out.push({ isSpace, items: [pt], start: pt.start, end: pt.end });
+      }
+    }
+    return out;
+  }, [positioned]);
+
+  return (
+    <div
+      className={`st-mono-line${isCurrent ? ' is-current st-line-in' : ` is-preview preview-${depth}`}`}
+    >
+      {groups.map((grp, gi) => {
+        if (grp.isSpace) {
+          return (
+            <Fragment key={gi}>
+              {Array.from({ length: grp.end - grp.start }).map((_, offset) => {
+                const absIdx = grp.start + offset;
+                const st = isCurrent ? (charStates[absIdx] ?? 'pending') : 'pending';
+                const isActive = isCurrent && cursorIndex === absIdx;
+                const wrongChar =
+                  st === 'error' && typedChars && typedChars[absIdx]
+                    ? typedChars[absIdx] === ' '
+                      ? '␣'
+                      : typedChars[absIdx]
+                    : '␣';
+                return (
+                  <span
+                    key={absIdx}
+                    className={`st-mono-char is-space state-${st}${isActive ? ' is-cursor' : ''}${
+                      st === 'error' ? ` ${shakeClass}` : ''
+                    }`}
+                    data-active-cursor={isActive ? 'true' : undefined}
+                  >
+                    {isActive ? '·' : st === 'error' ? wrongChar : '\u00a0'}
+                  </span>
+                );
+              })}
+            </Fragment>
+          );
+        }
+
+        const wordActive = isCurrent && cursorIndex >= grp.start && cursorIndex < grp.end;
+        return (
+          <span key={gi} className={`st-mono-word${wordActive ? ' is-active' : ''}`}>
+            {grp.items.map((pt) =>
+              Array.from(pt.token.keys).map((expectedCh, kOffset) => {
+                const absIdx = pt.start + kOffset;
+                const st = isCurrent ? (charStates[absIdx] ?? 'pending') : 'pending';
+                const isActive = isCurrent && cursorIndex === absIdx;
+                const wrongBadge =
+                  st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
+
+                return (
+                  <span
+                    key={absIdx}
+                    className={`st-mono-char state-${st}${isActive ? ' is-cursor' : ''}${
+                      st === 'error' ? ` ${shakeClass}` : ''
+                    }`}
+                    data-wrong={wrongBadge}
+                    data-active-cursor={isActive ? 'true' : undefined}
+                  >
+                    {expectedCh}
+                  </span>
+                );
+              })
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+});
+
+export function TypingCanvas({
+  items,
+  currentIndex,
+  charStates,
+  typedChars,
+  cursorIndex,
+  mode,
+  showPinyin,
+  errorShakeSeq,
+  paused,
+  onStageClick
+}: TypingCanvasProps) {
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const visibleSlice = items.slice(currentIndex, currentIndex + 3);
+  const currentUseStackedZh =
+    visibleSlice.length > 0 && (mode === 'zh' || visibleSlice[0].hanziCount > 0);
+
+  // Keep active cursor row smoothly scrolled inside short viewports (620-760px) on wrapped long lines.
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    if (cursorIndex === 0) {
+      el.scrollTop = 0;
+      return;
+    }
+    const cursorEl = el.querySelector<HTMLElement>('[data-active-cursor="true"]');
+    if (!cursorEl) return;
+    const containerRect = el.getBoundingClientRect();
+    const cursorRect = cursorEl.getBoundingClientRect();
+    const bottomMargin = 28;
+    const topMargin = 14;
+    if (cursorRect.bottom > containerRect.bottom - bottomMargin) {
+      el.scrollTop += cursorRect.bottom - (containerRect.bottom - bottomMargin);
+    } else if (cursorRect.top < containerRect.top + topMargin) {
+      el.scrollTop -= containerRect.top + topMargin - cursorRect.top;
+    }
+  }, [currentIndex, cursorIndex]);
+
+  if (visibleSlice.length === 0) {
+    return (
+      <div className="st-canvas" onClick={onStageClick} role="region" aria-label="练习文本区域">
+        <div className="st-canvas-empty">当前词库暂无练习内容</div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={canvasRef}
+      className={`st-canvas${paused ? ' is-paused' : ''}${currentUseStackedZh ? ' mode-zh' : ' mode-mono'}`}
+      onClick={onStageClick}
+      role="region"
+      aria-label="练习文本区域"
+    >
+      <div className="st-canvas-lines">
+        {visibleSlice.map((item, relIdx) => {
+          const absIndex = currentIndex + relIdx;
+          const isCurrent = relIdx === 0;
+          const depth = Math.min(2, relIdx) as 0 | 1 | 2;
+          const lineUseStackedZh = mode === 'zh' || item.hanziCount > 0;
+          return lineUseStackedZh ? (
+            <ZhStackedLine
+              key={`${absIndex}-${item.targetText.slice(0, 12)}`}
+              item={item}
+              isCurrent={isCurrent}
+              charStates={isCurrent ? charStates : EMPTY_CHAR_STATES}
+              typedChars={isCurrent ? typedChars : undefined}
+              cursorIndex={isCurrent ? cursorIndex : -1}
+              showPinyin={showPinyin}
+              errorShakeSeq={isCurrent ? errorShakeSeq : 0}
+              depth={depth}
+            />
+          ) : (
+            <MonoLine
+              key={`${absIndex}-${item.targetText.slice(0, 12)}`}
+              item={item}
+              isCurrent={isCurrent}
+              charStates={isCurrent ? charStates : EMPTY_CHAR_STATES}
+              typedChars={isCurrent ? typedChars : undefined}
+              cursorIndex={isCurrent ? cursorIndex : -1}
+              errorShakeSeq={isCurrent ? errorShakeSeq : 0}
+              depth={depth}
+            />
+          );
+        })}
+      </div>
+
+      {paused && (
+        <div className="st-canvas-pause-cue">
+          <span>点击此处继续输入 · Esc 暂停</span>
+        </div>
+      )}
+    </div>
+  );
+}

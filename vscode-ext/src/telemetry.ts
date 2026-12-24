@@ -39,9 +39,26 @@ export interface TelemetryOptions {
   dataDir?: string;
   batchSize?: number;
   flushIntervalMs?: number;
+  httpTimeoutMs?: number;
+  backoffBaseMs?: number;
+  maxBackoffMs?: number;
+  maxBufferSize?: number;
   fetchImpl?: typeof fetch;
+  nowFn?: () => number;
   onEpochReset?: (newEpoch: number) => void;
 }
+
+interface DaemonInfo {
+  port: number;
+  token: string;
+  signature: string;
+}
+
+const DEFAULT_HTTP_TIMEOUT_MS = 500;
+const DISPOSE_HTTP_TIMEOUT_MS = 200;
+const DEFAULT_BACKOFF_BASE_MS = 2000;
+const DEFAULT_MAX_BACKOFF_MS = 60000;
+const DEFAULT_MAX_BUFFER_SIZE = 2000;
 
 export function getDataDir(): string {
   const override = process.env.STEALTH_TYPE_HOME?.trim();
@@ -51,12 +68,9 @@ export function getDataDir(): string {
   return path.join(os.homedir(), '.stealth-type');
 }
 
-function readEpochFromDisk(dataDir: string): number {
+function readEpochFromDiskSync(dataDir: string): number {
   const epochFile = path.join(dataDir, 'reset-epoch');
   try {
-    if (!fs.existsSync(epochFile)) {
-      return 0;
-    }
     const raw = fs.readFileSync(epochFile, 'utf8').trim();
     const parsed = Number.parseInt(raw, 10);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
@@ -65,13 +79,25 @@ function readEpochFromDisk(dataDir: string): number {
   }
 }
 
-function readDaemonInfo(dataDir: string): { port: number; token: string } | null {
+async function readEpochFromDiskAsync(dataDir: string): Promise<number> {
+  const epochFile = path.join(dataDir, 'reset-epoch');
+  try {
+    const raw = (await fs.promises.readFile(epochFile, 'utf8')).trim();
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function readDaemonInfoAsync(dataDir: string): Promise<DaemonInfo | null> {
   const daemonFile = path.join(dataDir, 'daemon.json');
   try {
-    if (!fs.existsSync(daemonFile)) {
-      return null;
-    }
-    const parsed = JSON.parse(fs.readFileSync(daemonFile, 'utf8')) as {
+    const [stat, raw] = await Promise.all([
+      fs.promises.stat(daemonFile),
+      fs.promises.readFile(daemonFile, 'utf8')
+    ]);
+    const parsed = JSON.parse(raw) as {
       port?: number;
       token?: string;
     };
@@ -83,7 +109,11 @@ function readDaemonInfo(dataDir: string): { port: number; token: string } | null
       typeof parsed.token === 'string' &&
       parsed.token.length > 0
     ) {
-      return { port: parsed.port, token: parsed.token };
+      return {
+        port: parsed.port,
+        token: parsed.token,
+        signature: `${stat.mtimeMs}:${parsed.port}:${parsed.token}`
+      };
     }
     return null;
   } catch {
@@ -96,22 +126,39 @@ export class TelemetryClient {
   private readonly eventsPath: string;
   private readonly batchSize: number;
   private readonly flushIntervalMs: number;
+  private readonly httpTimeoutMs: number;
+  private readonly backoffBaseMs: number;
+  private readonly maxBackoffMs: number;
+  private readonly maxBufferSize: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly nowFn: () => number;
   private readonly onEpochReset?: (newEpoch: number) => void;
 
   private buffer: TelemetryEvent[] = [];
   private timer: NodeJS.Timeout | null = null;
-  private flushChain: Promise<void> = Promise.resolve();
+  private flushingPromise: Promise<void> | null = null;
+  private flushRequested = false;
+  private dirEnsured = false;
   private currentEpoch: number;
+  private disposed = false;
+
+  private lastDaemonSig = '';
+  private httpFailures = 0;
+  private httpBackoffUntil = 0;
 
   constructor(options: TelemetryOptions = {}) {
     this.dataDir = options.dataDir ?? getDataDir();
     this.eventsPath = path.join(this.dataDir, 'events.jsonl');
     this.batchSize = options.batchSize ?? 10;
     this.flushIntervalMs = options.flushIntervalMs ?? 150;
+    this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+    this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
+    this.maxBackoffMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
+    this.maxBufferSize = options.maxBufferSize ?? DEFAULT_MAX_BUFFER_SIZE;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.nowFn = options.nowFn ?? (() => Date.now());
     this.onEpochReset = options.onEpochReset;
-    this.currentEpoch = readEpochFromDisk(this.dataDir);
+    this.currentEpoch = readEpochFromDiskSync(this.dataDir);
   }
 
   public getCurrentEpoch(): number {
@@ -123,17 +170,29 @@ export class TelemetryClient {
   }
 
   public enqueue(event: TelemetryEvent): void {
+    if (this.disposed) {
+      return;
+    }
     this.buffer.push(event);
+    if (this.buffer.length > this.maxBufferSize) {
+      this.buffer.splice(0, this.buffer.length - this.maxBufferSize);
+    }
     if (this.buffer.length >= this.batchSize) {
       void this.flush();
       return;
     }
-    if (!this.timer) {
-      this.timer = setTimeout(() => {
-        this.timer = null;
-        void this.flush();
-      }, this.flushIntervalMs);
+    this.scheduleFlushTimer(this.flushIntervalMs);
+  }
+
+  private scheduleFlushTimer(delayMs: number): void {
+    if (this.timer || this.disposed) {
+      return;
     }
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, delayMs);
+    this.timer.unref?.();
   }
 
   public flush(): Promise<void> {
@@ -141,49 +200,100 @@ export class TelemetryClient {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    this.flushChain = this.flushChain.then(() => this.doFlush()).catch(() => {});
-    return this.flushChain;
+    this.flushRequested = true;
+    if (!this.flushingPromise) {
+      this.flushingPromise = this.runFlushLoop().finally(() => {
+        this.flushingPromise = null;
+      });
+    }
+    return this.flushingPromise;
   }
 
-  private async doFlush(): Promise<void> {
-    const diskEpoch = readEpochFromDisk(this.dataDir);
+  private async runFlushLoop(): Promise<void> {
+    while (this.flushRequested) {
+      this.flushRequested = false;
+      const shouldRetryLater = await this.doFlush();
+      if (shouldRetryLater) {
+        if (!this.disposed) {
+          this.scheduleFlushTimer(Math.max(this.flushIntervalMs, 500));
+        }
+        break;
+      }
+      if (this.buffer.length > 0) {
+        this.flushRequested = true;
+      }
+    }
+  }
+
+  private async doFlush(): Promise<boolean> {
+    const diskEpoch = await readEpochFromDiskAsync(this.dataDir);
     if (diskEpoch > this.currentEpoch) {
       this.currentEpoch = diskEpoch;
       this.buffer = [];
       if (this.onEpochReset) {
         this.onEpochReset(diskEpoch);
       }
-      return;
+      return false;
     }
 
     if (this.buffer.length === 0) {
-      return;
+      return false;
     }
 
     const batch = this.buffer.filter((e) => e.epoch >= this.currentEpoch);
     this.buffer = [];
     if (batch.length === 0) {
-      return;
+      return false;
     }
 
     try {
-      await fs.promises.mkdir(this.dataDir, { recursive: true });
+      if (!this.dirEnsured) {
+        await fs.promises.mkdir(this.dataDir, { recursive: true });
+        this.dirEnsured = true;
+      }
       const chunk = batch.map((e) => JSON.stringify(e)).join('\n') + '\n';
       await fs.promises.appendFile(this.eventsPath, chunk, 'utf8');
     } catch {
-      // Keep editor typing responsive if filesystem is temporarily unavailable
+      this.dirEnsured = false;
+      // Preserve unsaved batch in bounded retry buffer if disk is transiently locked
+      if (!this.disposed) {
+        const merged = [...batch, ...this.buffer];
+        this.buffer = merged.length > this.maxBufferSize
+          ? merged.slice(merged.length - this.maxBufferSize)
+          : merged;
+      }
+      return true;
     }
 
-    const daemon = readDaemonInfo(this.dataDir);
+    const daemon = await readDaemonInfoAsync(this.dataDir);
     if (!daemon) {
-      return;
+      this.lastDaemonSig = '';
+      this.httpFailures = 0;
+      this.httpBackoffUntil = 0;
+      return false;
     }
+
+    if (daemon.signature !== this.lastDaemonSig) {
+      this.lastDaemonSig = daemon.signature;
+      this.httpFailures = 0;
+      this.httpBackoffUntil = 0;
+    }
+
+    const now = this.nowFn();
+    if (now < this.httpBackoffUntil) {
+      return false;
+    }
+
+    const timeoutMs = this.disposed
+      ? Math.min(this.httpTimeoutMs, DISPOSE_HTTP_TIMEOUT_MS)
+      : this.httpTimeoutMs;
 
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 500);
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      timeout.unref?.();
       try {
-        await this.fetchImpl(`http://127.0.0.1:${daemon.port}/ingest`, {
+        const res = await this.fetchImpl(`http://127.0.0.1:${daemon.port}/ingest`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -192,15 +302,39 @@ export class TelemetryClient {
           body: JSON.stringify(batch),
           signal: controller.signal
         });
+        if (!res.ok) {
+          this.recordHttpFailure(now);
+        } else {
+          this.httpFailures = 0;
+          this.httpBackoffUntil = 0;
+        }
       } finally {
         clearTimeout(timeout);
       }
     } catch {
-      // Daemon offline or timed out; durable events.jsonl already persisted
+      this.recordHttpFailure(now);
     }
+
+    return false;
+  }
+
+  private recordHttpFailure(now: number): void {
+    this.httpFailures = Math.min(this.httpFailures + 1, 6);
+    const delay = Math.min(
+      this.maxBackoffMs,
+      this.backoffBaseMs * Math.pow(2, this.httpFailures - 1)
+    );
+    this.httpBackoffUntil = now + delay;
   }
 
   public async dispose(): Promise<void> {
+    if (this.disposed) {
+      if (this.flushingPromise) {
+        await this.flushingPromise;
+      }
+      return;
+    }
+    this.disposed = true;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;

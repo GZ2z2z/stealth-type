@@ -42,7 +42,7 @@ export const AUTO_COACH_STAGES: readonly AutoCoachStageDef[] = [
   {
     id: 'pinky',
     label: '纯符号与回弹',
-    bankPool: ['pinky-symbols', 'sym-pure'],
+    bankPool: ['sym-pure', 'pinky-symbols'],
     targetLines: 3,
     tip: '专注右小指 [] \\ / \' ; - = 与全键盘 Shift 符号'
   },
@@ -100,6 +100,24 @@ export function getTodayKey(d: Date = new Date()): string {
   return `${y}-${m}-${day}`;
 }
 
+function getDateSeed(dateKey: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (m) {
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    const ordinal = Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+    if (Number.isFinite(ordinal)) {
+      return Math.abs(ordinal);
+    }
+  }
+  let hash = 0;
+  for (let i = 0; i < dateKey.length; i++) {
+    hash = ((hash * 31) + dateKey.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
 export class AutoCoach {
   private date: string;
   private stageIndex = 0;
@@ -113,22 +131,33 @@ export class AutoCoach {
 
   public static fromSnapshot(snapshot: AutoCoachSnapshot | undefined, today: string = getTodayKey()): AutoCoach {
     const coach = new AutoCoach(today);
-    if (snapshot && snapshot.date === today) {
-      coach.stageIndex = Math.max(0, snapshot.stageIndex | 0);
-      coach.lineInStage = Math.max(0, snapshot.lineInStage | 0);
-      coach.roundCompleted = Boolean(snapshot.roundCompleted);
-      coach.cycleCount = Math.max(0, snapshot.cycleCount | 0);
+    if (snapshot && typeof snapshot === 'object' && snapshot.date === today) {
+      const roundCompleted = Boolean(snapshot.roundCompleted);
+      const list = roundCompleted ? LOOP_POOL : AUTO_COACH_STAGES;
+      const rawStage = typeof snapshot.stageIndex === 'number' && Number.isFinite(snapshot.stageIndex)
+        ? Math.trunc(snapshot.stageIndex)
+        : 0;
+      const stageIndex = Math.max(0, Math.min(list.length - 1, rawStage));
+      const def = list[stageIndex];
+      const rawLine = typeof snapshot.lineInStage === 'number' && Number.isFinite(snapshot.lineInStage)
+        ? Math.trunc(snapshot.lineInStage)
+        : 0;
+      const lineInStage = Math.max(0, Math.min(Math.max(0, def.targetLines - 1), rawLine));
+      const rawCycle = typeof snapshot.cycleCount === 'number' && Number.isFinite(snapshot.cycleCount)
+        ? Math.trunc(snapshot.cycleCount)
+        : 0;
+
+      coach.roundCompleted = roundCompleted;
+      coach.stageIndex = stageIndex;
+      coach.lineInStage = lineInStage;
+      coach.cycleCount = Math.max(0, rawCycle);
     }
     return coach;
   }
 
   public ensureDate(today: string = getTodayKey()): boolean {
     if (this.date !== today) {
-      this.date = today;
-      this.stageIndex = 0;
-      this.lineInStage = 0;
-      this.roundCompleted = false;
-      this.cycleCount = 0;
+      this.resetToday(today);
       return true;
     }
     return false;
@@ -154,9 +183,10 @@ export class AutoCoach {
 
   public getCurrentStage(): AutoCoachStageInfo {
     const list = this.roundCompleted ? LOOP_POOL : AUTO_COACH_STAGES;
-    const idx = this.stageIndex % list.length;
+    const idx = ((this.stageIndex % list.length) + list.length) % list.length;
     const def = list[idx];
-    const bankId = def.bankPool[(this.cycleCount + idx) % def.bankPool.length];
+    const seed = getDateSeed(this.date);
+    const bankId = def.bankPool[(seed + this.cycleCount) % def.bankPool.length];
     return {
       stageIndex: idx,
       totalStages: list.length,
@@ -172,7 +202,7 @@ export class AutoCoach {
   public recordLineComplete(today: string = getTodayKey()): AutoCoachStepResult {
     this.ensureDate(today);
     const list = this.roundCompleted ? LOOP_POOL : AUTO_COACH_STAGES;
-    const idx = this.stageIndex % list.length;
+    const idx = ((this.stageIndex % list.length) + list.length) % list.length;
     const def = list[idx];
 
     this.lineInStage++;
@@ -184,6 +214,11 @@ export class AutoCoach {
       };
     }
 
+    return this.advanceStage(today);
+  }
+
+  public advanceStage(today: string = getTodayKey()): AutoCoachStepResult {
+    this.ensureDate(today);
     this.lineInStage = 0;
     let dailyRoundCompleted = false;
     if (!this.roundCompleted) {

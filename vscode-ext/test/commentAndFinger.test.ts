@@ -19,6 +19,16 @@ test('getCommentSyntax maps common languages accurately', () => {
   assert.deepEqual(getCommentSyntax('html'), { prefix: '<!-- ', suffix: ' -->' });
   assert.deepEqual(getCommentSyntax('xml'), { prefix: '<!-- ', suffix: ' -->' });
   assert.deepEqual(getCommentSyntax('css'), { prefix: '/* ', suffix: ' */' });
+  assert.deepEqual(getCommentSyntax('erlang'), { prefix: '%', suffix: '' });
+  assert.deepEqual(getCommentSyntax('bat'), { prefix: 'REM', suffix: '' });
+  assert.deepEqual(getCommentSyntax('clojure'), { prefix: ';', suffix: '' });
+  assert.deepEqual(getCommentSyntax('asm'), { prefix: ';', suffix: '' });
+  assert.deepEqual(getCommentSyntax('vb'), { prefix: "'", suffix: '' });
+  assert.deepEqual(getCommentSyntax('fortran'), { prefix: '!', suffix: '' });
+  assert.deepEqual(getCommentSyntax('ocaml'), { prefix: '(* ', suffix: ' *)' });
+  assert.deepEqual(getCommentSyntax('xaml'), { prefix: '<!-- ', suffix: ' -->' });
+  assert.deepEqual(getCommentSyntax('terraform'), { prefix: '#', suffix: '' });
+  assert.deepEqual(getCommentSyntax('  TypeScript  '), { prefix: '//', suffix: '' });
   assert.deepEqual(getCommentSyntax('unknownlang'), { prefix: '//', suffix: '' });
 });
 

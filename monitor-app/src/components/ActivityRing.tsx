@@ -1,3 +1,5 @@
+import { computeActivityRingProgress, formatFixed, safeFinite } from '../utils/dashboard';
+
 interface ActivityRingProps {
   charsDone: number;
   charsGoal: number;
@@ -11,8 +13,17 @@ export function ActivityRing({
   minutesDone,
   minutesGoal
 }: ActivityRingProps) {
-  const charPct = Math.min(1, Math.max(0, charsGoal > 0 ? charsDone / charsGoal : 0));
-  const minPct = Math.min(1, Math.max(0, minutesGoal > 0 ? minutesDone / minutesGoal : 0));
+  const { ringCharPct, displayCharPct, ringMinPct } = computeActivityRingProgress(
+    charsDone,
+    charsGoal,
+    minutesDone,
+    minutesGoal
+  );
+
+  const safeCharsDone = Math.max(0, Math.round(safeFinite(charsDone, 0)));
+  const safeCharsGoal = Math.max(1, Math.round(safeFinite(charsGoal, 1500)));
+  const safeMinutesDone = Math.max(0, safeFinite(minutesDone, 0));
+  const safeMinutesGoal = Math.max(1, Math.round(safeFinite(minutesGoal, 15)));
 
   const rOuter = 68;
   const rInner = 49;
@@ -20,46 +31,56 @@ export function ActivityRing({
   const cInner = 2 * Math.PI * rInner;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
-      <svg width={168} height={168} viewBox="0 0 168 168" role="img" aria-label="今日练习目标环">
+    <div className="ring-wrap">
+      <svg
+        width={168}
+        height={168}
+        viewBox="0 0 168 168"
+        role="img"
+        aria-label={`今日击键完成 ${displayCharPct}%，击键 ${safeCharsDone} / ${safeCharsGoal}，时长 ${formatFixed(safeMinutesDone)} / ${safeMinutesGoal} 分钟`}
+      >
         <g transform="rotate(-90 84 84)">
           <circle cx={84} cy={84} r={rOuter} fill="none" stroke="var(--accent-soft)" strokeWidth={14} />
-          <circle
-            cx={84}
-            cy={84}
-            r={rOuter}
-            fill="none"
-            stroke="var(--accent)"
-            strokeWidth={14}
-            strokeLinecap="round"
-            strokeDasharray={cOuter}
-            strokeDashoffset={cOuter * (1 - charPct)}
-            style={{ transition: 'stroke-dashoffset 450ms cubic-bezier(0.22, 1, 0.36, 1)' }}
-          />
+          {ringCharPct > 0 && (
+            <circle
+              cx={84}
+              cy={84}
+              r={rOuter}
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth={14}
+              strokeLinecap="round"
+              strokeDasharray={cOuter}
+              strokeDashoffset={cOuter * (1 - ringCharPct)}
+              className="ring-progress-arc"
+            />
+          )}
           <circle cx={84} cy={84} r={rInner} fill="none" stroke="var(--green-soft)" strokeWidth={14} />
-          <circle
-            cx={84}
-            cy={84}
-            r={rInner}
-            fill="none"
-            stroke="var(--green)"
-            strokeWidth={14}
-            strokeLinecap="round"
-            strokeDasharray={cInner}
-            strokeDashoffset={cInner * (1 - minPct)}
-            style={{ transition: 'stroke-dashoffset 450ms cubic-bezier(0.22, 1, 0.36, 1)' }}
-          />
+          {ringMinPct > 0 && (
+            <circle
+              cx={84}
+              cy={84}
+              r={rInner}
+              fill="none"
+              stroke="var(--green)"
+              strokeWidth={14}
+              strokeLinecap="round"
+              strokeDasharray={cInner}
+              strokeDashoffset={cInner * (1 - ringMinPct)}
+              className="ring-progress-arc"
+            />
+          )}
         </g>
         <text
           x={84}
           y={80}
           textAnchor="middle"
           fill="var(--text-primary)"
-          fontSize={22}
+          fontSize={displayCharPct >= 1000 ? 18 : 22}
           fontWeight={700}
           className="tabular"
         >
-          {Math.round(charPct * 100)}%
+          {displayCharPct}%
         </text>
         <text
           x={84}
@@ -72,20 +93,24 @@ export function ActivityRing({
         </text>
       </svg>
 
-      <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }} className="tabular">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)' }} />
+      <div className="ring-legend tabular">
+        <div className="ring-legend-row">
+          <span className="ring-legend-label">
+            <span className="ring-dot" style={{ background: 'var(--accent)' }} aria-hidden="true" />
             击键目标
           </span>
-          <span style={{ fontWeight: 600 }}>{charsDone.toLocaleString()} / {charsGoal.toLocaleString()}</span>
+          <span className="ring-legend-val">
+            {safeCharsDone.toLocaleString()} / {safeCharsGoal.toLocaleString()}
+          </span>
         </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--green)' }} />
+        <div className="ring-legend-row">
+          <span className="ring-legend-label">
+            <span className="ring-dot" style={{ background: 'var(--green)' }} aria-hidden="true" />
             时长目标
           </span>
-          <span style={{ fontWeight: 600 }}>{minutesDone.toFixed(1)} / {minutesGoal} 分钟</span>
+          <span className="ring-legend-val">
+            {formatFixed(safeMinutesDone)} / {safeMinutesGoal} 分钟
+          </span>
         </div>
       </div>
     </div>

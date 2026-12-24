@@ -2,7 +2,7 @@
   "name": "stealth-type",
   "displayName": "StealthType 隐蔽指法练习",
   "description": "Zero-edit comment-disguised standard touch typing trainer inside VS Code with real-time finger hints and desktop telemetry.",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "publisher": "b4dman",
   "license": "MIT",
   "repository": {
@@ -58,6 +58,18 @@
         "title": "StealthType: 拦截练习行编辑键"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "stealthType.backspace",
+          "when": "false"
+        },
+        {
+          "command": "stealthType.blockKey",
+          "when": "false"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "stealthType.toggle",
@@ -67,7 +79,7 @@
       {
         "command": "stealthType.switchBank",
         "key": "alt+t",
-        "when": "editorTextFocus"
+        "when": "editorTextFocus && !findInputFocussed"
       },
       {
         "command": "stealthType.weakDrill",
@@ -87,61 +99,116 @@
       {
         "command": "stealthType.blockKey",
         "key": "ctrl+backspace",
+        "mac": "cmd+backspace",
+        "args": {
+          "fallback": "deleteWordLeft"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "alt+backspace",
+        "args": {
+          "fallback": "deleteWordLeft"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "delete",
+        "args": {
+          "fallback": "deleteRight"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "ctrl+delete",
+        "mac": "cmd+delete",
+        "args": {
+          "fallback": "deleteWordRight"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "shift+delete",
+        "args": {
+          "fallback": "editor.action.clipboardCutAction"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "enter",
+        "args": {
+          "fallback": "default:type",
+          "fallbackArgs": {
+            "text": "\n"
+          }
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "shift+enter",
+        "args": {
+          "fallback": "default:type",
+          "fallbackArgs": {
+            "text": "\n"
+          }
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "args": {
+          "fallback": "editor.action.insertLineAfter"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "tab",
+        "args": {
+          "fallback": "tab"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "shift+tab",
+        "args": {
+          "fallback": "outdent"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "ctrl+x",
+        "mac": "cmd+x",
+        "args": {
+          "fallback": "editor.action.clipboardCutAction"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
         "command": "stealthType.blockKey",
         "key": "ctrl+v",
+        "mac": "cmd+v",
+        "args": {
+          "fallback": "editor.action.clipboardPasteAction"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "shift+insert",
+        "args": {
+          "fallback": "editor.action.clipboardPasteAction"
+        },
         "when": "editorTextFocus && stealthType.onInputLine"
       }
     ],
@@ -150,13 +217,14 @@
       "properties": {
         "stealthType.monitorPath": {
           "type": "string",
-          "default": "d:\\tools\\stealth-type\\monitor-app\\src-tauri\\target\\release\\stealth-type-monitor.exe",
-          "description": "监控软件 stealth-type-monitor.exe 路径"
+          "default": "",
+          "description": "监控软件 stealth-type-monitor.exe 自定义路径（留空时自动在常见安装目录与构建目录中查找）"
         },
         "stealthType.showFingerHint": {
           "type": "boolean",
           "default": true,
-          "description": "是否在第二行末尾显示手指提示（如 左2、右2）"
+          "deprecationMessage": "请改用 stealthType.fingerHintMode（always / smart / off）控制手指提示显示模式。",
+          "description": "是否在第二行末尾显示手指提示（已由 stealthType.fingerHintMode 替代）"
         },
         "stealthType.autoCoach": {
           "type": "boolean",
@@ -166,7 +234,7 @@
         "stealthType.autoSwitchEnglishKeyboard": {
           "type": "boolean",
           "default": true,
-          "description": "Windows 下光标进入输入行时自动将 VS Code 切换为美式英文键盘（0x0409），防止按 Shift 误触中文输入法；离开输入行或结束时自动恢复原输入法"
+          "description": "Windows 下光标进入输入行时自动将编辑器切换为美式英文键盘（0x0409）或关闭 IME，防止按 Shift 误触中文输入法；离开输入行或结束时自动恢复原状态"
         },
         "stealthType.showDirectionHint": {
           "type": "boolean",
@@ -177,16 +245,19 @@
           "type": "string",
           "enum": ["always", "smart", "off"],
           "default": "always",
-          "description": "手指提示显示模式：always 常显 / smart 停顿 0.8s 或出错时显示 / off 隐藏"
+          "description": "手指提示显示模式：always 常显 / smart 停顿 0.9s 或出错时显示 / off 隐藏"
         }
       }
     }
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "lint": "oxlint src test",
     "test": "tsc -p tsconfig.test.json && node --test \"out/test/*.test.js\"",
-    "build": "node esbuild.mjs",
-    "package": "node esbuild.mjs && npx @vscode/vsce package --no-dependencies"
+    "build": "node esbuild.mjs --production",
+    "build:dev": "node esbuild.mjs --dev",
+    "package": "node esbuild.mjs --production && npx @vscode/vsce package --no-dependencies"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

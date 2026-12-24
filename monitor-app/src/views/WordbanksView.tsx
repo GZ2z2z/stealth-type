@@ -1,58 +1,155 @@
+import { ArrowUpRight } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import type { WordbankOverview } from '../types';
+import { formatLastPracticed, formatPercent } from '../utils/dashboard';
 
 interface WordbanksViewProps {
   data: WordbankOverview | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  onSelectBank: (bankId: string) => void;
 }
 
-function formatLastTime(ts: number | null): string {
-  if (!ts) return '尚未练习';
-  const d = new Date(ts);
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mi = String(d.getMinutes()).padStart(2, '0');
-  return `${mm}-${dd} ${hh}:${mi}`;
-}
+type BankFilter = 'all' | 'practiced' | 'unpracticed';
 
-export function WordbanksView({ data }: WordbanksViewProps) {
+export function WordbanksView({
+  data,
+  loading,
+  error,
+  onRetry,
+  onSelectBank
+}: WordbanksViewProps) {
+  const [filter, setFilter] = useState<BankFilter>('all');
+
   const banks = data?.banks ?? [];
   const topMissed = data?.topMissed ?? [];
+
+  const counts = useMemo(() => {
+    let practiced = 0;
+    for (const b of banks) {
+      if (b.linesCount > 0) {
+        practiced += 1;
+      }
+    }
+    return {
+      all: banks.length,
+      practiced,
+      unpracticed: banks.length - practiced
+    };
+  }, [banks]);
+
+  const visibleBanks = useMemo(() => {
+    if (filter === 'practiced') {
+      return banks.filter((b) => b.linesCount > 0);
+    }
+    if (filter === 'unpracticed') {
+      return banks.filter((b) => b.linesCount === 0);
+    }
+    return banks;
+  }, [banks, filter]);
 
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">词库统计</h1>
-          <p className="page-sub">默认 Alt+R 进入每日 7 阶段自动强化模式；按 Alt+T 或点状态栏菜单可手动切换 14 大内置词库及动态「强化弱项」</p>
+          <p className="page-sub">
+            共 {banks.length} 个词库（含动态「强化弱项」），点击任意词库即可进入桌面练习，或在 VS Code 中按 Alt+R / Alt+T 切换
+          </p>
+        </div>
+
+        <div className="segmented" role="tablist" aria-label="词库筛选">
+          {([
+            { id: 'all', label: `全部 (${counts.all})` },
+            { id: 'practiced', label: `已练 (${counts.practiced})` },
+            { id: 'unpracticed', label: `未练 (${counts.unpracticed})` }
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              role="tab"
+              aria-selected={filter === opt.id}
+              className={filter === opt.id ? 'active' : ''}
+              onClick={() => setFilter(opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      <div className="bank-grid">
-        {banks.map((b) => (
-          <div key={b.bankId} className="card">
-            <div className="bank-name">{b.bankName}</div>
-            <div className="bank-meta tabular">
-              {b.linesCount > 0 ? `${b.linesCount} 行 · ${formatLastTime(b.lastPracticedAt)}` : '尚未练习'}
-            </div>
-            <div className="bank-stats-row">
-              <div>
-                <strong>{b.avgCpm > 0 ? Math.round(b.avgCpm) : '--'}</strong>
-                <span style={{ color: 'var(--text-muted)' }}>CPM</span>
-              </div>
-              <div>
-                <strong>{b.linesCount > 0 ? `${(b.accuracy * 100).toFixed(1)}%` : '--'}</strong>
-                <span style={{ color: 'var(--text-muted)' }}>准确率</span>
-              </div>
-              <div>
-                <strong>{b.totalChars.toLocaleString()}</strong>
-                <span style={{ color: 'var(--text-muted)' }}>
-                  {b.totalHanzi > 0 ? `键 (${b.totalHanzi}字)` : '键'}
-                </span>
-              </div>
-            </div>
+      {error && (
+        <div className="inline-alert is-error" role="alert">
+          <span>词库统计加载失败：{error}</span>
+          <button type="button" className="btn-secondary" onClick={onRetry}>
+            重试
+          </button>
+        </div>
+      )}
+
+      {visibleBanks.length === 0 ? (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="empty-state">
+            {loading && banks.length === 0
+              ? '正在加载词库统计…'
+              : filter === 'practiced'
+                ? '尚无已练习词库，点击上方「全部」挑选一个词库开始练习'
+                : filter === 'unpracticed'
+                  ? '全部词库均已练习过，继续保持！'
+                  : '暂无可用词库数据'}
           </div>
-        ))}
-      </div>
+        </div>
+      ) : (
+        <div className="bank-grid">
+          {visibleBanks.map((b) => {
+            const practiced = b.linesCount > 0;
+            const accClass = !practiced
+              ? ''
+              : b.accuracy >= 0.95
+                ? 'text-good'
+                : b.accuracy >= 0.85
+                  ? 'text-warn'
+                  : 'text-bad';
+            return (
+              <button
+                key={b.bankId}
+                type="button"
+                className={`card bank-card ${practiced ? '' : 'is-unpracticed'}`}
+                onClick={() => onSelectBank(b.bankId)}
+                aria-label={`${b.bankName}，点击开始练习`}
+              >
+                <div className="bank-card-head">
+                  <div className="bank-name">{b.bankName}</div>
+                  <span className="bank-launch-cta" aria-hidden="true">
+                    练习
+                    <ArrowUpRight size={13} />
+                  </span>
+                </div>
+                <div className="bank-meta tabular">
+                  {practiced ? `${b.linesCount} 行 · ${formatLastPracticed(b.lastPracticedAt)}` : '尚未练习'}
+                </div>
+                <div className="bank-stats-row">
+                  <div>
+                    <strong>{b.avgCpm > 0 ? Math.round(b.avgCpm) : '--'}</strong>
+                    <span className="text-muted">CPM</span>
+                  </div>
+                  <div>
+                    <strong className={accClass}>{practiced ? formatPercent(b.accuracy) : '--'}</strong>
+                    <span className="text-muted">准确率</span>
+                  </div>
+                  <div>
+                    <strong>{b.totalChars.toLocaleString()}</strong>
+                    <span className="text-muted">
+                      {b.totalHanzi > 0 ? `字符 (${b.totalHanzi}字)` : '字符'}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="card">
         <h2 className="card-title">高频易错按键排行</h2>
@@ -61,30 +158,32 @@ export function WordbanksView({ data }: WordbanksViewProps) {
             暂无错敲记录，继续保持
           </div>
         ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>按键</th>
-                <th>归属手指</th>
-                <th>错敲次数</th>
-                <th>总敲击</th>
-                <th>错误率</th>
-                <th>可能漏按 Shift</th>
-              </tr>
-            </thead>
-            <tbody>
-              {topMissed.map((m) => (
-                <tr key={m.key}>
-                  <td style={{ fontWeight: 650 }}>{m.key === ' ' ? 'Space' : m.key}</td>
-                  <td>{m.finger}</td>
-                  <td style={{ color: 'var(--red)' }}>{m.errorCount}</td>
-                  <td>{m.totalCount}</td>
-                  <td>{(m.errorRate * 100).toFixed(1)}%</td>
-                  <td>{m.possibleShiftMissCount > 0 ? m.possibleShiftMissCount : '-'}</td>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>按键</th>
+                  <th>归属手指</th>
+                  <th>错敲次数</th>
+                  <th>总敲击</th>
+                  <th>错误率</th>
+                  <th>可能漏按 Shift</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {topMissed.map((m) => (
+                  <tr key={m.key}>
+                    <td style={{ fontWeight: 650 }}>{m.key === ' ' ? 'Space' : m.key}</td>
+                    <td>{m.finger}</td>
+                    <td className="text-bad">{m.errorCount}</td>
+                    <td>{m.totalCount.toLocaleString()}</td>
+                    <td>{formatPercent(m.errorRate)}</td>
+                    <td>{m.possibleShiftMissCount > 0 ? m.possibleShiftMissCount : '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

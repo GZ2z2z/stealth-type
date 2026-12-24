@@ -1,3 +1,15 @@
+export type FingerCode =
+  | '左1'
+  | '左2'
+  | '左3'
+  | '左4'
+  | '左5'
+  | '右1'
+  | '右2'
+  | '右3'
+  | '右4'
+  | '右5';
+
 export interface DailyPoint {
   date: string;
   keystrokes: number;
@@ -21,6 +33,7 @@ export interface PrescriptionStep {
   detail: string;
   minutes: number;
   shortcut: string;
+  targetBankId?: string;
 }
 
 export interface OverviewStats {
@@ -153,4 +166,142 @@ export interface AppSettings {
   autostart: boolean;
 }
 
-export type NavTab = 'overview' | 'fingers' | 'wordbanks' | 'history' | 'settings';
+export type NavTab = 'practice' | 'overview' | 'fingers' | 'wordbanks' | 'history' | 'settings';
+
+export type HintMode = 'always' | 'smart' | 'off';
+
+export type SpeedUnit = 'cpm' | 'wpm';
+
+export type SoundProfile = 'thock' | 'click' | 'soft';
+
+export interface PromptToken {
+  display: string;
+  keys: string;
+  kind: 'zh' | 'en' | 'num' | 'punct' | 'space';
+  pinyin?: string;
+}
+
+export interface WordbankItem {
+  tokens: PromptToken[];
+  promptText: string;
+  targetText: string;
+  hanziCount: number;
+}
+
+export interface WordbankMeta {
+  id: string;
+  name: string;
+  mode: 'zh' | 'en' | 'mixed';
+  itemCount: number;
+  description: string;
+}
+
+export interface WordbankData {
+  id: string;
+  name: string;
+  mode: 'zh' | 'en' | 'mixed';
+  items: WordbankItem[];
+  description?: string;
+}
+
+export interface PracticePrefs {
+  showHands: boolean;
+  showPinyin: boolean;
+  soundEnabled: boolean;
+  soundVolume?: number;
+  soundProfile?: SoundProfile;
+  hintMode: HintMode;
+  autoMode: boolean;
+  selectedBankId: string;
+  speedUnit: SpeedUnit;
+}
+
+export interface PracticeViewProps {
+  onNavigate: (tab: NavTab) => void;
+  /** @deprecated Prefer onNavigate('overview') */
+  onNavigateOverview?: () => void;
+  theme?: 'light' | 'dark';
+  initialBankId?: string | null;
+  initialBankRequestKey?: number;
+  onConsumeInitialBank?: () => void;
+  active?: boolean;
+}
+
+export interface SessionStartEventPayload {
+  id: string;
+  ts: number;
+  sessionId: string;
+  epoch: number;
+  type: 'session_start';
+  bankId: string;
+  bankName: string;
+  languageId: string;
+}
+
+export interface KeystrokeEventPayload {
+  id: string;
+  ts: number;
+  sessionId: string;
+  epoch: number;
+  type: 'keystroke';
+  bankId: string;
+  lineId: string;
+  idx: number;
+  expected: string;
+  actual: string;
+  correct: boolean;
+  wasCorrected: boolean;
+  finger: FingerCode;
+  shiftFinger: FingerCode | null;
+  possibleShiftMiss: boolean;
+  latencyMs: number;
+  tokenText?: string;
+  bigram?: string;
+  sameFinger: boolean;
+}
+
+export interface LineCompleteEventPayload {
+  id: string;
+  ts: number;
+  sessionId: string;
+  epoch: number;
+  type: 'line_complete';
+  bankId: string;
+  lineId?: string;
+  promptText: string;
+  targetText: string;
+  charCount: number;
+  hanziCount: number;
+  totalKeystrokes: number;
+  errorCount: number;
+  correctedCount: number;
+  durationMs: number;
+  cpm: number;
+  wpm: number;
+  accuracy: number;
+  keystrokeAccuracy: number;
+  avgErrorLagChars: number;
+}
+
+export interface SessionEndEventPayload {
+  id: string;
+  ts: number;
+  sessionId: string;
+  epoch: number;
+  type: 'session_end';
+  durationMs: number;
+  totalChars: number;
+  totalKeystrokes: number;
+  errorCount: number;
+  correctedCount: number;
+  avgCpm: number;
+  avgWpm: number;
+  accuracy: number;
+  keystrokeAccuracy: number;
+}
+
+export type TypingEventPayload =
+  | SessionStartEventPayload
+  | KeystrokeEventPayload
+  | LineCompleteEventPayload
+  | SessionEndEventPayload;

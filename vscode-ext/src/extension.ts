@@ -3,16 +3,28 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import * as vscode from 'vscode';
-import { applyLineDelta, computeAnchorLines, isCursorOnInputLine } from './anchorTracker';
+import {
+  affectsAnchorLineContent,
+  applyLineDelta,
+  computeAnchorLines,
+  isCursorOnInputLine
+} from './anchorTracker';
 import { AutoCoach, AutoCoachSnapshot } from './autoCoach';
 import { getCommentSyntax } from './commentSyntax';
 import { WindowsImeGuard } from './imeGuard';
-import { registerKeyCapture } from './keyCapture';
+import { registerSessionKeyCapture, registerStaticKeyCapture } from './keyCapture';
 import { StealthRenderer } from './renderer';
 import { TypingSession } from './session';
 import { getDataDir, TelemetryClient } from './telemetry';
-import { analyzeWeaknesses, buildWeakDrillBank, WeaknessProfile } from './weakness';
+import {
+  analyzeWeaknesses,
+  analyzeWeaknessesFromEvents,
+  buildWeakDrillBank,
+  WeaknessProfile
+} from './weakness';
 import { loadWordbanks, pickRandomBank, pickRandomItem, Wordbank } from './wordbanks';
+
+const SMART_HINT_DELAY_MS = 900;
 
 class StealthTypeController implements vscode.Disposable {
   private readonly context: vscode.ExtensionContext;
@@ -21,10 +33,13 @@ class StealthTypeController implements vscode.Disposable {
   private readonly telemetry: TelemetryClient;
   private readonly statusBar: vscode.StatusBarItem;
   private readonly disposables: vscode.Disposable[] = [];
+  private sessionKeyCapture: vscode.Disposable | null = null;
+  private disposed = false;
 
+  private banksLoaded = false;
   private banks: Wordbank[] = [];
   private staticBanks: Wordbank[] = [];
-  private weakProfile: WeaknessProfile = analyzeWeaknesses(getDataDir());
+  private weakProfile: WeaknessProfile = analyzeWeaknessesFromEvents([]);
   private weakLinesCompleted = 0;
   private autoMode = true;
   private autoCoach: AutoCoach;
@@ -50,8 +65,24 @@ class StealthTypeController implements vscode.Disposable {
     this.context = context;
     this.telemetry = new TelemetryClient({
       onEpochReset: () => {
+        if (this.banksLoaded) {
+          this.refreshWeakDrillBank();
+        }
         if (this.active && this.session && this.currentBank) {
-          this.startNewSessionForCurrentBank();
+          const currentItem = this.session.getCurrentItem();
+          this.sessionId = crypto.randomUUID();
+          this.sessionStartEmitted = false;
+          this.recentAccuracies = [];
+          this.session = new TypingSession(this.currentBank.id, this.currentBank.name);
+          if (currentItem) {
+            this.lineId = crypto.randomUUID();
+            this.session.startLine(currentItem, this.lineId);
+            this.scheduleSmartHintTimer(false);
+            this.renderCurrent();
+            this.updateStatusBar();
+          } else {
+            this.nextLine();
+          }
         }
       }
     });
@@ -65,25 +96,22 @@ class StealthTypeController implements vscode.Disposable {
     this.autoCoach = AutoCoach.fromSnapshot(savedCoach);
     this.autoMode = vscode.workspace.getConfiguration('stealthType').get<boolean>('autoCoach', true);
 
-    this.reloadBanks();
-    if (this.autoMode) {
-      this.syncCurrentBankToAutoCoach();
-    }
     this.updateStatusBar();
     this.statusBar.show();
 
-    registerKeyCapture(context, {
-      shouldIntercept: () => this.isCurrentlyOnInputLine(),
-      onText: (text) => this.handleTypedText(text),
-      onBackspace: () => this.handleBackspace()
-    });
-
     this.disposables.push(
+      registerStaticKeyCapture({
+        shouldIntercept: () => this.isCurrentlyOnInputLine(),
+        onBackspace: () => this.handleBackspace()
+      }),
       vscode.window.onDidChangeWindowState((state) => {
         if (!state.focused) {
           this.imeGuard.restoreLayout();
+          this.session?.pause();
+          this.clearSmartHintTimer();
         } else if (this.isCurrentlyOnInputLine()) {
-          this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish());
+          this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish(), true);
+          this.scheduleSmartHintTimer(false);
         }
       }),
       vscode.window.onDidChangeTextEditorSelection(() => {
@@ -93,8 +121,31 @@ class StealthTypeController implements vscode.Disposable {
         if (this.active && editor && this.anchorUri && editor.document.uri.toString() === this.anchorUri) {
           this.anchorEditor = editor;
           this.renderCurrent();
+        } else if (this.active) {
+          this.session?.pause();
+          this.clearSmartHintTimer();
         }
         this.syncContextKeys();
+      }),
+      vscode.window.onDidChangeVisibleTextEditors((editors) => {
+        if (!this.active || !this.anchorUri) {
+          return;
+        }
+        if (!this.hasOpenTabForUri(this.anchorUri)) {
+          this.stopSession();
+          return;
+        }
+        if (this.anchorEditor && !editors.includes(this.anchorEditor)) {
+          const replacement = editors.find((ed) => ed.document.uri.toString() === this.anchorUri);
+          if (replacement) {
+            this.anchorEditor = replacement;
+            this.renderCurrent();
+          } else {
+            this.session?.pause();
+            this.clearSmartHintTimer();
+          }
+          this.syncContextKeys();
+        }
       }),
       vscode.window.onDidChangeActiveColorTheme(() => {
         if (this.active) {
@@ -108,18 +159,16 @@ class StealthTypeController implements vscode.Disposable {
         if (e.contentChanges.length === 0) {
           return;
         }
-        const res = applyLineDelta(
-          this.promptLine,
-          e.contentChanges.map((c) => ({
-            startLine: c.range.start.line,
-            endLine: c.range.end.line,
-            startCharacter: c.range.start.character,
-            endCharacter: c.range.end.character,
-            newLineCount: c.text.split('\n').length
-          }))
-        );
+        const spans = e.contentChanges.map((c) => ({
+          startLine: c.range.start.line,
+          endLine: c.range.end.line,
+          startCharacter: c.range.start.character,
+          endCharacter: c.range.end.character,
+          newLineCount: c.text.split(/\r\n|\r|\n/).length
+        }));
+        const res = applyLineDelta(this.promptLine, spans);
         if (res.invalidated || res.inputLine >= e.document.lineCount) {
-          this.stopSession('锚点行已被删除，已结束练习');
+          this.stopSession('锚点行已被删除或拆分，已结束练习');
           return;
         }
         if (res.promptLine !== this.promptLine) {
@@ -127,6 +176,8 @@ class StealthTypeController implements vscode.Disposable {
           this.inputLine = res.inputLine;
           this.renderCurrent();
           this.syncContextKeys();
+        } else if (affectsAnchorLineContent(this.promptLine, spans)) {
+          this.renderCurrent();
         }
       }),
       vscode.workspace.onDidCloseTextDocument((doc) => {
@@ -141,17 +192,44 @@ class StealthTypeController implements vscode.Disposable {
             e.affectsConfiguration('stealthType.showDirectionHint')) &&
           this.active
         ) {
-          this.scheduleSmartHintTimer();
+          this.scheduleSmartHintTimer(false);
           this.renderCurrent();
+        }
+        if (e.affectsConfiguration('stealthType.autoSwitchEnglishKeyboard')) {
+          if (this.getAutoSwitchEnglish()) {
+            if (this.isCurrentlyOnInputLine()) {
+              this.imeGuard.enterEnglishMode(true, true);
+            }
+          } else {
+            this.imeGuard.restoreLayout();
+          }
         }
       })
     );
+  }
+
+  private hasOpenTabForUri(uriStr: string): boolean {
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        if (tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uriStr) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private ensureBanksLoaded(): void {
+    if (!this.banksLoaded) {
+      this.reloadBanks();
+    }
   }
 
   private reloadBanks(): void {
     const builtinDir = path.join(this.context.extensionPath, 'wordbanks');
     const userDir = path.join(getDataDir(), 'wordbanks');
     this.staticBanks = loadWordbanks(builtinDir, userDir);
+    this.banksLoaded = true;
     this.refreshWeakDrillBank();
     if (!this.currentBank && this.banks.length > 0) {
       this.currentBank = this.banks[0];
@@ -176,6 +254,7 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   private syncCurrentBankToAutoCoach(): void {
+    this.ensureBanksLoaded();
     this.autoCoach.ensureDate();
     const stage = this.autoCoach.getCurrentStage();
     if (stage.bankId === 'weak-drill') {
@@ -190,9 +269,7 @@ class StealthTypeController implements vscode.Disposable {
       this.autoCoach.resetToday();
       this.saveCoachState();
     }
-    if (this.staticBanks.length === 0) {
-      this.reloadBanks();
-    }
+    this.ensureBanksLoaded();
     this.syncCurrentBankToAutoCoach();
     this.lastItemIndex = -1;
     const stage = this.autoCoach.getCurrentStage();
@@ -211,7 +288,7 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public async selectBank(): Promise<void> {
-    if (this.staticBanks.length === 0) {
+    if (!this.banksLoaded || this.staticBanks.length === 0) {
       this.reloadBanks();
     } else {
       this.refreshWeakDrillBank();
@@ -271,7 +348,7 @@ class StealthTypeController implements vscode.Disposable {
 
   public startWeakDrill(): void {
     this.autoMode = false;
-    if (this.staticBanks.length === 0) {
+    if (!this.banksLoaded || this.staticBanks.length === 0) {
       this.reloadBanks();
     } else {
       this.refreshWeakDrillBank();
@@ -296,10 +373,12 @@ class StealthTypeController implements vscode.Disposable {
 
   private isCurrentlyOnInputLine(): boolean {
     const editor = vscode.window.activeTextEditor;
-    if (!editor || !this.anchorUri) {
+    if (!editor || !this.anchorEditor || !this.anchorUri) {
       return false;
     }
-    const matches = editor.document.uri.toString() === this.anchorUri;
+    const matches =
+      editor === this.anchorEditor &&
+      editor.document.uri.toString() === this.anchorUri;
     const sel = editor.selection;
     return isCursorOnInputLine(
       matches,
@@ -330,6 +409,14 @@ class StealthTypeController implements vscode.Disposable {
 
   private getFingerHintMode(): 'always' | 'smart' | 'off' {
     const cfg = vscode.workspace.getConfiguration('stealthType');
+    const modeInfo = cfg.inspect<string>('fingerHintMode');
+    const explicitMode =
+      modeInfo?.workspaceFolderValue ??
+      modeInfo?.workspaceValue ??
+      modeInfo?.globalValue;
+    if (explicitMode === 'always' || explicitMode === 'smart' || explicitMode === 'off') {
+      return explicitMode;
+    }
     if (!cfg.get<boolean>('showFingerHint', true)) {
       return 'off';
     }
@@ -376,7 +463,7 @@ class StealthTypeController implements vscode.Disposable {
         this.smartHintRevealed = true;
         this.renderCurrent();
       }
-    }, 800);
+    }, SMART_HINT_DELAY_MS);
   }
 
   public async cycleHintMode(): Promise<void> {
@@ -386,7 +473,7 @@ class StealthTypeController implements vscode.Disposable {
       cur === 'always' ? 'smart' : cur === 'smart' ? 'off' : 'always';
     await cfg.update('showFingerHint', next !== 'off', vscode.ConfigurationTarget.Global);
     await cfg.update('fingerHintMode', next, vscode.ConfigurationTarget.Global);
-    const label = next === 'always' ? '常显' : next === 'smart' ? '智能（停顿 0.8s 或出错显示）' : '隐藏';
+    const label = next === 'always' ? '常显' : next === 'smart' ? '智能（停顿 0.9s 或出错显示）' : '隐藏';
     vscode.window.setStatusBarMessage(`StealthType: 手指提示已设为「${label}」`, 2500);
     if (this.active) {
       this.scheduleSmartHintTimer(false);
@@ -480,7 +567,7 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   private updateStatusBar(): void {
-    const bankName = this.currentBank?.name ?? '无词库';
+    const bankName = this.currentBank?.name ?? '准备就绪';
     const label = this.autoMode ? this.autoCoach.getStatusLabel() : bankName;
     if (!this.active || !this.session) {
       this.statusBar.text = `$(keyboard) ST · ${label}`;
@@ -496,6 +583,23 @@ class StealthTypeController implements vscode.Disposable {
       this.statusBar.text = cpm > 0
         ? `$(keyboard) ST · ${label} · ${cpm} CPM`
         : `$(keyboard) ST · ${label}`;
+    }
+  }
+
+  private activateSessionKeyCapture(): void {
+    if (this.sessionKeyCapture) {
+      return;
+    }
+    this.sessionKeyCapture = registerSessionKeyCapture({
+      shouldIntercept: () => this.isCurrentlyOnInputLine(),
+      onText: (text) => this.handleTypedText(text)
+    });
+  }
+
+  private deactivateSessionKeyCapture(): void {
+    if (this.sessionKeyCapture) {
+      this.sessionKeyCapture.dispose();
+      this.sessionKeyCapture = null;
     }
   }
 
@@ -515,6 +619,7 @@ class StealthTypeController implements vscode.Disposable {
       vscode.window.setStatusBarMessage('StealthType: 请先打开一个代码文件', 2500);
       return;
     }
+    this.ensureBanksLoaded();
     if (this.banks.length === 0) {
       this.reloadBanks();
       if (this.banks.length === 0) {
@@ -542,10 +647,17 @@ class StealthTypeController implements vscode.Disposable {
     this.inputLine = anchor.inputLine;
     this.active = true;
 
+    this.imeGuard.warmUp(this.getAutoSwitchEnglish());
+    this.activateSessionKeyCapture();
+
     // Move cursor to Line L+2 (end of line so blank lines stay indented and code lines stay intact)
     const inputText = editor.document.lineAt(this.inputLine).text;
     const targetPos = new vscode.Position(this.inputLine, inputText.length);
     editor.selection = new vscode.Selection(targetPos, targetPos);
+    editor.revealRange(
+      new vscode.Range(this.promptLine, 0, this.inputLine, inputText.length),
+      vscode.TextEditorRevealType.InCenterIfOutsideViewport
+    );
 
     if (this.autoMode) {
       this.syncCurrentBankToAutoCoach();
@@ -562,6 +674,8 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public stopSession(message?: string): void {
+    this.clearSmartHintTimer();
+    this.deactivateSessionKeyCapture();
     this.imeGuard.restoreLayout();
     this.finishCurrentSession();
     this.renderer.clear(this.anchorEditor);
@@ -578,6 +692,7 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public switchBank(): void {
+    this.ensureBanksLoaded();
     if (this.banks.length === 0) {
       this.reloadBanks();
     }
@@ -601,13 +716,56 @@ class StealthTypeController implements vscode.Disposable {
     vscode.window.setStatusBarMessage(`StealthType: 已切至手动词库「${this.currentBank.name}」${extra}`, 2800);
   }
 
-  public openMonitor(): void {
-    const exePath = vscode.workspace
+  private resolveMonitorExePath(): string | null {
+    const configured = vscode.workspace
       .getConfiguration('stealthType')
       .get<string>('monitorPath', '')
       .trim();
-    if (!exePath || !fs.existsSync(exePath)) {
-      vscode.window.showWarningMessage(`StealthType: 未找到监控软件 ${exePath || '(未配置)'}`);
+    const candidates: string[] = [];
+    if (configured) {
+      candidates.push(configured);
+    }
+    if (process.platform === 'win32') {
+      const localAppData = process.env.LOCALAPPDATA;
+      if (localAppData) {
+        candidates.push(path.join(localAppData, 'StealthType', 'stealth-type-monitor.exe'));
+        candidates.push(path.join(localAppData, 'Programs', 'StealthType', 'stealth-type-monitor.exe'));
+      }
+      const programFiles = process.env.ProgramFiles;
+      if (programFiles) {
+        candidates.push(path.join(programFiles, 'StealthType', 'stealth-type-monitor.exe'));
+      }
+    }
+    const exeName = process.platform === 'win32' ? 'stealth-type-monitor.exe' : 'stealth-type-monitor';
+    candidates.push(
+      path.resolve(this.context.extensionPath, '..', 'monitor-app', 'src-tauri', 'target', 'release', exeName)
+    );
+
+    for (const candidate of candidates) {
+      try {
+        if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          return candidate;
+        }
+      } catch {
+        // Ignore inaccessible paths
+      }
+    }
+    return null;
+  }
+
+  public openMonitor(): void {
+    const exePath = this.resolveMonitorExePath();
+    if (!exePath) {
+      void vscode.window
+        .showWarningMessage(
+          'StealthType: 未自动找到监控软件，请在设置中配置 stealthType.monitorPath',
+          '打开设置'
+        )
+        .then((choice) => {
+          if (choice === '打开设置') {
+            void vscode.commands.executeCommand('workbench.action.openSettings', 'stealthType.monitorPath');
+          }
+        });
       return;
     }
     try {
@@ -619,7 +777,11 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public async showStatusMenu(): Promise<void> {
-    this.refreshWeakDrillBank();
+    if (!this.banksLoaded || this.staticBanks.length === 0) {
+      this.reloadBanks();
+    } else {
+      this.refreshWeakDrillBank();
+    }
     const picked = await vscode.window.showQuickPick([
       {
         label: this.active ? '$(debug-stop) 结束指法练习' : '$(play) 开始指法练习',
@@ -769,24 +931,43 @@ class StealthTypeController implements vscode.Disposable {
     this.updateStatusBar();
   }
 
-  public dispose(): void {
-    this.imeGuard.dispose();
+  private teardownSync(): void {
+    this.clearSmartHintTimer();
+    this.deactivateSessionKeyCapture();
+    this.active = false;
+    this.anchorEditor = null;
+    this.anchorUri = null;
+    this.promptLine = -1;
+    this.inputLine = -1;
+    void vscode.commands.executeCommand('setContext', 'stealthType.active', false);
+    void vscode.commands.executeCommand('setContext', 'stealthType.onInputLine', false);
     this.finishCurrentSession();
-    void this.telemetry.dispose();
     this.renderer.dispose();
     for (const d of this.disposables) {
       d.dispose();
     }
   }
 
-  public async disposeAsync(): Promise<void> {
-    this.imeGuard.dispose();
-    this.finishCurrentSession();
-    await this.telemetry.dispose();
-    this.renderer.dispose();
-    for (const d of this.disposables) {
-      d.dispose();
+  public dispose(): void {
+    if (this.disposed) {
+      return;
     }
+    this.disposed = true;
+    this.teardownSync();
+    this.imeGuard.dispose();
+    void this.telemetry.dispose();
+  }
+
+  public async disposeAsync(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    this.teardownSync();
+    await Promise.all([
+      this.imeGuard.disposeAsync(),
+      this.telemetry.dispose()
+    ]);
   }
 }
 

@@ -1,15 +1,22 @@
 use crate::db::AppDb;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension, Transaction};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use uuid::Uuid;
+
+pub const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_HTTP_BATCH_EVENTS: usize = 5_000;
+const JSONL_CHUNK_BYTES: usize = 512 * 1024;
+const JSONL_MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
+const HTTP_WORKER_THREADS: usize = 4;
 
 pub fn write_reset_epoch(data_dir: &Path, epoch: u64) -> std::io::Result<()> {
     fs::create_dir_all(data_dir)?;
@@ -25,8 +32,8 @@ pub fn write_reset_epoch(data_dir: &Path, epoch: u64) -> std::io::Result<()> {
 }
 
 pub fn clear_history_atomic(db: &AppDb, data_dir: &Path) -> Result<u64, String> {
-    let _io_guard = db.io_lock.lock().expect("io_lock poisoned");
-    let next_epoch = db.clear_all().map_err(|e| e.to_string())?;
+    let _io_guard = db.lock_io()?;
+    let next_epoch = db.clear_all()?;
     let events_path = data_dir.join("events.jsonl");
     if events_path.exists() {
         OpenOptions::new()
@@ -51,7 +58,10 @@ fn i(v: &Value, key: &str) -> i64 {
 }
 
 fn f(v: &Value, key: &str) -> f64 {
-    v.get(key).and_then(|x| x.as_f64()).unwrap_or(0.0)
+    v.get(key)
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.0)
 }
 
 fn b(v: &Value, key: &str) -> i64 {
@@ -62,16 +72,32 @@ fn b(v: &Value, key: &str) -> i64 {
     }
 }
 
-pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, String> {
-    if raw_events.is_empty() {
-        return Ok(0);
-    }
-    let current_epoch = db.get_reset_epoch().map_err(|e| e.to_string())?;
-    let conn = db.conn.lock().expect("db mutex poisoned");
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+fn is_valid_ascii_bigram(s: &str) -> bool {
+    s.len() == 2 && s.bytes().all(|byte| (0x20..=0x7E).contains(&byte))
+}
+
+fn read_epoch_in_tx(tx: &Transaction<'_>) -> Result<u64, String> {
+    Ok(tx
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'reset_epoch'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0))
+}
+
+fn ingest_events_in_tx(
+    tx: &Transaction<'_>,
+    current_epoch: u64,
+    raw_events: &[Value],
+    mut accepted_indices: Option<&mut Vec<usize>>,
+) -> Result<usize, String> {
     let mut inserted = 0usize;
 
-    for ev in raw_events {
+    for (idx_in_batch, ev) in raw_events.iter().enumerate() {
         let ev_epoch = ev.get("epoch").and_then(|x| x.as_u64()).unwrap_or(0);
         if ev_epoch < current_epoch {
             continue;
@@ -79,148 +105,310 @@ pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, St
         let id = s(ev, "id");
         let ev_type = s(ev, "type");
         let session_id = s(ev, "sessionId");
-        let ts = i(ev, "ts");
+        let ts = i(ev, "ts").max(0);
         if id.is_empty() || ev_type.is_empty() || session_id.is_empty() {
             continue;
         }
 
-        match ev_type.as_str() {
-            "session_start" => {
-                let changed = tx
-                    .execute(
-                        "INSERT INTO sessions (id, started_at, bank_id, bank_name, language_id)
-                         VALUES (?1, ?2, ?3, ?4, ?5)
-                         ON CONFLICT(id) DO UPDATE SET
-                            started_at = MIN(started_at, excluded.started_at),
-                            bank_id = CASE WHEN bank_id = '' THEN excluded.bank_id ELSE bank_id END,
-                            bank_name = CASE WHEN bank_name = '' THEN excluded.bank_name ELSE bank_name END,
-                            language_id = CASE WHEN language_id = '' THEN excluded.language_id ELSE language_id END",
-                        params![id_or_session(&session_id), ts, s(ev, "bankId"), s(ev, "bankName"), s(ev, "languageId")],
-                    )
-                    .map_err(|e| e.to_string())?;
-                inserted += changed;
-            }
+        let changed = match ev_type.as_str() {
+            "session_start" => tx
+                .execute(
+                    "INSERT INTO sessions (id, started_at, bank_id, bank_name, language_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(id) DO UPDATE SET
+                        started_at = MIN(sessions.started_at, excluded.started_at),
+                        bank_id = CASE WHEN sessions.bank_id = '' THEN excluded.bank_id ELSE sessions.bank_id END,
+                        bank_name = CASE WHEN sessions.bank_name = '' THEN excluded.bank_name ELSE sessions.bank_name END,
+                        language_id = CASE WHEN sessions.language_id = '' THEN excluded.language_id ELSE sessions.language_id END
+                     WHERE excluded.started_at < sessions.started_at
+                        OR (sessions.bank_id = '' AND excluded.bank_id != '')
+                        OR (sessions.bank_name = '' AND excluded.bank_name != '')
+                        OR (sessions.language_id = '' AND excluded.language_id != '')",
+                    params![
+                        session_id,
+                        ts,
+                        s(ev, "bankId"),
+                        s(ev, "bankName"),
+                        s(ev, "languageId")
+                    ],
+                )
+                .map_err(|e| e.to_string())?,
             "keystroke" => {
                 let shift_finger = ev
                     .get("shiftFinger")
                     .and_then(|x| x.as_str())
+                    .filter(|x| !x.is_empty())
                     .map(|x| x.to_string());
                 let bigram = ev
                     .get("bigram")
                     .and_then(|x| x.as_str())
-                    .filter(|x| x.len() == 2)
+                    .filter(|x| is_valid_ascii_bigram(x))
                     .map(|x| x.to_string());
-                let changed = tx
-                    .execute(
-                        "INSERT OR IGNORE INTO keystrokes (
-                            id, session_id, ts, bank_id, line_id, idx, expected, actual,
-                            correct, was_corrected, finger, shift_finger, possible_shift_miss,
-                            latency_ms, bigram, same_finger
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-                        params![
-                            id,
-                            session_id,
-                            ts,
-                            s(ev, "bankId"),
-                            s(ev, "lineId"),
-                            i(ev, "idx"),
-                            s(ev, "expected"),
-                            s(ev, "actual"),
-                            b(ev, "correct"),
-                            b(ev, "wasCorrected"),
-                            s(ev, "finger"),
-                            shift_finger,
-                            b(ev, "possibleShiftMiss"),
-                            i(ev, "latencyMs"),
-                            bigram,
-                            b(ev, "sameFinger"),
-                        ],
-                    )
-                    .map_err(|e| e.to_string())?;
-                inserted += changed;
+                let token_text = ev
+                    .get("tokenText")
+                    .and_then(|x| x.as_str())
+                    .map(|x| x.trim())
+                    .filter(|x| !x.is_empty())
+                    .map(|x| x.to_string());
+                tx.execute(
+                    "INSERT OR IGNORE INTO keystrokes (
+                        id, session_id, ts, bank_id, line_id, idx, expected, actual,
+                        correct, was_corrected, finger, shift_finger, possible_shift_miss,
+                        latency_ms, bigram, same_finger, token_text
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                    params![
+                        id,
+                        session_id,
+                        ts,
+                        s(ev, "bankId"),
+                        s(ev, "lineId"),
+                        i(ev, "idx").max(0),
+                        s(ev, "expected"),
+                        s(ev, "actual"),
+                        b(ev, "correct"),
+                        b(ev, "wasCorrected"),
+                        s(ev, "finger"),
+                        shift_finger,
+                        b(ev, "possibleShiftMiss"),
+                        i(ev, "latencyMs").max(0),
+                        bigram,
+                        b(ev, "sameFinger"),
+                        token_text,
+                    ],
+                )
+                .map_err(|e| e.to_string())?
             }
             "line_complete" => {
-                let changed = tx
-                    .execute(
-                        "INSERT OR IGNORE INTO lines (
-                            id, session_id, ts, bank_id, prompt_text, target_text,
-                            char_count, hanzi_count, total_keystrokes, error_count,
-                            corrected_count, duration_ms, cpm, wpm, accuracy, keystroke_accuracy,
-                            avg_error_lag
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-                        params![
-                            id,
-                            session_id,
-                            ts,
-                            s(ev, "bankId"),
-                            s(ev, "promptText"),
-                            s(ev, "targetText"),
-                            i(ev, "charCount"),
-                            i(ev, "hanziCount"),
-                            i(ev, "totalKeystrokes"),
-                            i(ev, "errorCount"),
-                            i(ev, "correctedCount"),
-                            i(ev, "durationMs"),
-                            f(ev, "cpm"),
-                            f(ev, "wpm"),
-                            f(ev, "accuracy"),
-                            f(ev, "keystrokeAccuracy"),
-                            f(ev, "avgErrorLagChars"),
-                        ],
-                    )
-                    .map_err(|e| e.to_string())?;
-                inserted += changed;
+                let char_count = i(ev, "charCount").max(0);
+                let hanzi_count = i(ev, "hanziCount").max(0);
+                let total_keystrokes = i(ev, "totalKeystrokes").max(0);
+                let error_count = i(ev, "errorCount").max(0);
+                let corrected_count = i(ev, "correctedCount").clamp(0, char_count);
+                let duration_ms = i(ev, "durationMs").max(0);
+                let line_id = ev
+                    .get("lineId")
+                    .and_then(|x| x.as_str())
+                    .filter(|x| !x.is_empty())
+                    .map(|x| x.to_string())
+                    .unwrap_or_else(|| id.clone());
+                tx.execute(
+                    "INSERT OR IGNORE INTO lines (
+                        id, session_id, ts, bank_id, prompt_text, target_text,
+                        char_count, hanzi_count, total_keystrokes, error_count,
+                        corrected_count, duration_ms, cpm, wpm, accuracy, keystroke_accuracy,
+                        avg_error_lag, line_id
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                    params![
+                        id,
+                        session_id,
+                        ts,
+                        s(ev, "bankId"),
+                        s(ev, "promptText"),
+                        s(ev, "targetText"),
+                        char_count,
+                        hanzi_count,
+                        total_keystrokes,
+                        error_count,
+                        corrected_count,
+                        duration_ms,
+                        f(ev, "cpm").max(0.0),
+                        f(ev, "wpm").max(0.0),
+                        f(ev, "accuracy").clamp(0.0, 1.0),
+                        f(ev, "keystrokeAccuracy").clamp(0.0, 1.0),
+                        f(ev, "avgErrorLagChars").max(0.0),
+                        line_id,
+                    ],
+                )
+                .map_err(|e| e.to_string())?
             }
             "session_end" => {
-                let changed = tx
-                    .execute(
-                        "INSERT INTO sessions (
-                            id, started_at, ended_at, duration_ms, bank_id, bank_name,
-                            total_chars, total_keystrokes, error_count, corrected_count,
-                            avg_cpm, avg_wpm, accuracy, keystroke_accuracy
-                         ) VALUES (?1, ?2, ?2, ?3, '', '', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                         ON CONFLICT(id) DO UPDATE SET
-                            ended_at = excluded.ended_at,
-                            duration_ms = excluded.duration_ms,
-                            total_chars = excluded.total_chars,
-                            total_keystrokes = excluded.total_keystrokes,
-                            error_count = excluded.error_count,
-                            corrected_count = excluded.corrected_count,
-                            avg_cpm = excluded.avg_cpm,
-                            avg_wpm = excluded.avg_wpm,
-                            accuracy = excluded.accuracy,
-                            keystroke_accuracy = excluded.keystroke_accuracy",
-                        params![
-                            session_id,
-                            ts,
-                            i(ev, "durationMs"),
-                            i(ev, "totalChars"),
-                            i(ev, "totalKeystrokes"),
-                            i(ev, "errorCount"),
-                            i(ev, "correctedCount"),
-                            f(ev, "avgCpm"),
-                            f(ev, "avgWpm"),
-                            f(ev, "accuracy"),
-                            f(ev, "keystrokeAccuracy"),
-                        ],
-                    )
-                    .map_err(|e| e.to_string())?;
-                inserted += changed;
+                let duration_ms = i(ev, "durationMs").max(0);
+                let est_started_at = ts.saturating_sub(duration_ms).max(0);
+                let total_chars = i(ev, "totalChars").max(0);
+                let total_keystrokes = i(ev, "totalKeystrokes").max(0);
+                let error_count = i(ev, "errorCount").max(0);
+                let corrected_count = i(ev, "correctedCount").max(0);
+                let avg_cpm = f(ev, "avgCpm").max(0.0);
+                let avg_wpm = f(ev, "avgWpm").max(0.0);
+                let accuracy = f(ev, "accuracy").clamp(0.0, 1.0);
+                let keystroke_accuracy = f(ev, "keystrokeAccuracy").clamp(0.0, 1.0);
+                tx.execute(
+                    "INSERT INTO sessions (
+                        id, started_at, ended_at, duration_ms, bank_id, bank_name,
+                        total_chars, total_keystrokes, error_count, corrected_count,
+                        avg_cpm, avg_wpm, accuracy, keystroke_accuracy
+                     ) VALUES (?1, ?2, ?3, ?4, '', '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                     ON CONFLICT(id) DO UPDATE SET
+                        ended_at = excluded.ended_at,
+                        duration_ms = excluded.duration_ms,
+                        total_chars = excluded.total_chars,
+                        total_keystrokes = excluded.total_keystrokes,
+                        error_count = excluded.error_count,
+                        corrected_count = excluded.corrected_count,
+                        avg_cpm = excluded.avg_cpm,
+                        avg_wpm = excluded.avg_wpm,
+                        accuracy = excluded.accuracy,
+                        keystroke_accuracy = excluded.keystroke_accuracy
+                     WHERE sessions.ended_at IS NOT excluded.ended_at
+                        OR sessions.duration_ms != excluded.duration_ms
+                        OR sessions.total_chars != excluded.total_chars
+                        OR sessions.total_keystrokes != excluded.total_keystrokes
+                        OR sessions.error_count != excluded.error_count
+                        OR sessions.corrected_count != excluded.corrected_count
+                        OR sessions.avg_cpm != excluded.avg_cpm
+                        OR sessions.avg_wpm != excluded.avg_wpm
+                        OR sessions.accuracy != excluded.accuracy
+                        OR sessions.keystroke_accuracy != excluded.keystroke_accuracy",
+                    params![
+                        session_id,
+                        est_started_at,
+                        ts,
+                        duration_ms,
+                        total_chars,
+                        total_keystrokes,
+                        error_count,
+                        corrected_count,
+                        avg_cpm,
+                        avg_wpm,
+                        accuracy,
+                        keystroke_accuracy,
+                    ],
+                )
+                .map_err(|e| e.to_string())?
             }
-            _ => {}
+            _ => 0,
+        };
+
+        if changed > 0 {
+            inserted += changed;
+            if let Some(indices) = accepted_indices.as_deref_mut() {
+                indices.push(idx_in_batch);
+            }
         }
     }
 
-    tx.commit().map_err(|e| e.to_string())?;
     Ok(inserted)
 }
 
-fn id_or_session(session_id: &str) -> &str {
-    session_id
+pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, String> {
+    if raw_events.is_empty() {
+        return Ok(0);
+    }
+    let conn = db.lock_conn()?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    // Read reset_epoch INSIDE the DB lock + transaction so clear_history_atomic cannot race.
+    let current_epoch = read_epoch_in_tx(&tx)?;
+    let inserted = ingest_events_in_tx(&tx, current_epoch, raw_events, None)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    drop(conn);
+    if inserted > 0 {
+        db.bump_data_version();
+    }
+    Ok(inserted)
+}
+
+fn ingest_events_and_set_offset(
+    db: &AppDb,
+    raw_events: &[Value],
+    new_offset: u64,
+) -> Result<usize, String> {
+    let conn = db.lock_conn()?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let current_epoch = read_epoch_in_tx(&tx)?;
+    let inserted = if raw_events.is_empty() {
+        0
+    } else {
+        ingest_events_in_tx(&tx, current_epoch, raw_events, None)?
+    };
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('events_offset', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![new_offset.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    drop(conn);
+    if inserted > 0 {
+        db.bump_data_version();
+    }
+    Ok(inserted)
+}
+
+fn append_events_jsonl(data_dir: &Path, events: &[Value], indices: &[usize]) -> std::io::Result<()> {
+    if indices.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir_all(data_dir)?;
+    let events_path = data_dir.join("events.jsonl");
+    let mut chunk = String::new();
+    for &idx in indices {
+        if let Ok(line) = serde_json::to_string(&events[idx]) {
+            chunk.push_str(&line);
+            chunk.push('\n');
+        }
+    }
+    if chunk.is_empty() {
+        return Ok(());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&events_path)?;
+    file.write_all(chunk.as_bytes())?;
+    Ok(())
+}
+
+pub fn ingest_local_events_batch(
+    db: &AppDb,
+    data_dir: &Path,
+    raw_events: &[Value],
+) -> Result<usize, String> {
+    if raw_events.is_empty() {
+        return Ok(0);
+    }
+    let _io_guard = db.lock_io()?;
+    let (inserted, normalized, accepted_indices) = {
+        let conn = db.lock_conn()?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let current_epoch = read_epoch_in_tx(&tx)?;
+        let mut normalized = Vec::with_capacity(raw_events.len());
+        for ev in raw_events {
+            let needs_epoch = matches!(ev.get("epoch"), None | Some(Value::Null));
+            if needs_epoch {
+                if let Some(obj) = ev.as_object() {
+                    let mut cloned = obj.clone();
+                    cloned.insert("epoch".to_string(), Value::from(current_epoch));
+                    normalized.push(Value::Object(cloned));
+                    continue;
+                }
+            }
+            normalized.push(ev.clone());
+        }
+        let mut accepted_indices = Vec::new();
+        let inserted =
+            ingest_events_in_tx(&tx, current_epoch, &normalized, Some(&mut accepted_indices))?;
+        tx.commit().map_err(|e| e.to_string())?;
+        (inserted, normalized, accepted_indices)
+    };
+
+    if inserted > 0 {
+        db.bump_data_version();
+        // Append newly persisted desktop practice events to shared events.jsonl (under io_lock)
+        // so VS Code's weakness analyzer sees unified history. Do NOT advance events_offset
+        // blindly so any unread VS Code lines ahead of us are still consumed cleanly; our
+        // idempotent SQLite guards guarantee poll_jsonl scans past these lines with 0 changes.
+        if let Err(err) = append_events_jsonl(data_dir, &normalized, &accepted_indices) {
+            eprintln!(
+                "[StealthType] warning: failed to mirror local events to events.jsonl: {}",
+                err
+            );
+        }
+    }
+    Ok(inserted)
 }
 
 pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
-    let _io_guard = db.io_lock.lock().expect("io_lock poisoned");
+    let _io_guard = db.lock_io()?;
     let events_path = data_dir.join("events.jsonl");
     if !events_path.exists() {
         return Ok(0);
@@ -230,15 +418,14 @@ pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
     let file_len = meta.len();
 
     let mut offset = db
-        .get_meta("events_offset")
-        .map_err(|e| e.to_string())?
+        .get_meta("events_offset")?
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
 
     if file_len < offset {
         // File was truncated externally; restart from beginning
         offset = 0;
-        db.set_meta("events_offset", "0").map_err(|e| e.to_string())?;
+        db.set_meta("events_offset", "0")?;
     }
 
     if file_len == offset {
@@ -246,47 +433,72 @@ pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
     }
 
     let mut file = File::open(&events_path).map_err(|e| e.to_string())?;
-    file.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| e.to_string())?;
 
-    // Wait for trailing newline so partial concurrent appends are never skipped
-    let last_nl = match buf.iter().rposition(|&b| b == b'\n') {
-        Some(pos) => pos,
-        None => return Ok(0),
-    };
+    let mut total_inserted = 0usize;
+    let mut pending = Vec::new();
+    let mut chunk = vec![0u8; JSONL_CHUNK_BYTES];
 
-    let complete = &buf[..=last_nl];
-    let mut parsed_events = Vec::new();
-    for line in complete.split(|&b| b == b'\n') {
-        let trimmed = match std::str::from_utf8(line) {
-            Ok(t) => t.trim(),
-            Err(_) => continue,
-        };
-        if trimmed.is_empty() {
-            continue;
+    loop {
+        let n = file.read(&mut chunk).map_err(|e| e.to_string())?;
+        if n == 0 {
+            if pending.len() > JSONL_MAX_LINE_BYTES {
+                let new_offset = offset + pending.len() as u64;
+                db.set_meta("events_offset", &new_offset.to_string())?;
+            }
+            break;
         }
-        if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-            parsed_events.push(val);
+        pending.extend_from_slice(&chunk[..n]);
+
+        // Wait for trailing newline so partial concurrent appends are never skipped
+        if let Some(last_nl) = pending.iter().rposition(|&b| b == b'\n') {
+            let complete = &pending[..=last_nl];
+            let mut parsed_events = Vec::new();
+            for line in complete.split(|&b| b == b'\n') {
+                let trimmed = match std::str::from_utf8(line) {
+                    Ok(t) => t.trim(),
+                    Err(_) => continue,
+                };
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                    parsed_events.push(val);
+                }
+            }
+            let consumed = (last_nl as u64) + 1;
+            let new_offset = offset + consumed;
+            let inserted = ingest_events_and_set_offset(db, &parsed_events, new_offset)?;
+            total_inserted += inserted;
+            offset = new_offset;
+            pending.drain(..=last_nl);
+        } else if pending.len() > JSONL_MAX_LINE_BYTES {
+            // Skip pathological >2 MiB corrupt line with no newline so memory stays bounded
+            let skipped = pending.len() as u64;
+            offset += skipped;
+            pending.clear();
+            db.set_meta("events_offset", &offset.to_string())?;
         }
     }
 
-    let inserted = ingest_events_batch(db, &parsed_events)?;
-    let new_offset = offset + (last_nl as u64) + 1;
-    db.set_meta("events_offset", &new_offset.to_string())
-        .map_err(|e| e.to_string())?;
-    Ok(inserted)
+    Ok(total_inserted)
 }
 
 pub struct DaemonGuard {
     daemon_path: PathBuf,
     token: String,
     stop: Arc<AtomicBool>,
+    server: Arc<Server>,
+    worker_count: usize,
 }
 
 impl DaemonGuard {
     pub fn cleanup(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        for _ in 0..self.worker_count {
+            self.server.unblock();
+        }
         if let Ok(raw) = fs::read_to_string(&self.daemon_path) {
             if let Ok(val) = serde_json::from_str::<Value>(&raw) {
                 if val.get("token").and_then(|x| x.as_str()) == Some(&self.token) {
@@ -303,14 +515,31 @@ impl Drop for DaemonGuard {
     }
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn check_bearer(req_headers: &[Header], expected: &str) -> bool {
     let want = format!("Bearer {}", expected);
     for h in req_headers {
         if h.field.equiv("Authorization") {
-            return h.value.as_str() == want;
+            return constant_time_eq(h.value.as_str().as_bytes(), want.as_bytes());
         }
     }
     false
+}
+
+fn has_non_empty_origin(req_headers: &[Header]) -> bool {
+    req_headers
+        .iter()
+        .any(|h| h.field.equiv("Origin") && !h.value.as_str().trim().is_empty())
 }
 
 pub fn start_http_server(
@@ -319,9 +548,11 @@ pub fn start_http_server(
     app_handle: Option<AppHandle>,
 ) -> Result<(u16, String, DaemonGuard), String> {
     fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-    let server = Server::http("127.0.0.1:37821")
-        .or_else(|_| Server::http("127.0.0.1:0"))
-        .map_err(|e| e.to_string())?;
+    let server = Arc::new(
+        Server::http("127.0.0.1:37821")
+            .or_else(|_| Server::http("127.0.0.1:0"))
+            .map_err(|e| e.to_string())?,
+    );
     let port = server
         .server_addr()
         .to_ip()
@@ -339,58 +570,116 @@ pub fn start_http_server(
     }
 
     let stop = Arc::new(AtomicBool::new(false));
-    let stop_bg = stop.clone();
-    let token_bg = token.clone();
 
-    thread::spawn(move || {
-        while !stop_bg.load(Ordering::SeqCst) {
-            let req = match server.recv_timeout(std::time::Duration::from_millis(300)) {
-                Ok(Some(r)) => r,
-                Ok(None) => continue,
-                Err(_) => break,
-            };
+    for _ in 0..HTTP_WORKER_THREADS {
+        let server_bg = server.clone();
+        let db_bg = db.clone();
+        let stop_bg = stop.clone();
+        let token_bg = token.clone();
+        let handle_bg = app_handle.clone();
 
-            if req.method() != &Method::Post || req.url() != "/ingest" {
-                let _ = req.respond(Response::from_string("not found").with_status_code(StatusCode(404)));
-                continue;
-            }
+        thread::spawn(move || {
+            while !stop_bg.load(Ordering::SeqCst) {
+                let req = match server_bg.recv_timeout(Duration::from_millis(300)) {
+                    Ok(Some(r)) => r,
+                    Ok(None) => continue,
+                    Err(_) => break,
+                };
 
-            if !check_bearer(req.headers(), &token_bg) {
-                let _ = req.respond(Response::from_string("unauthorized").with_status_code(StatusCode(401)));
-                continue;
-            }
-
-            let mut body = String::new();
-            let mut req = req;
-            if req.as_reader().read_to_string(&mut body).is_err() {
-                let _ = req.respond(Response::from_string("bad body").with_status_code(StatusCode(400)));
-                continue;
-            }
-
-            let events: Vec<Value> = match serde_json::from_str::<Value>(&body) {
-                Ok(Value::Array(arr)) => arr,
-                Ok(obj @ Value::Object(_)) => vec![obj],
-                _ => {
-                    let _ = req.respond(Response::from_string("invalid json").with_status_code(StatusCode(400)));
+                if has_non_empty_origin(req.headers()) {
+                    let _ = req.respond(
+                        Response::from_string("forbidden origin").with_status_code(StatusCode(403)),
+                    );
                     continue;
                 }
-            };
 
-            match ingest_events_batch(&db, &events) {
-                Ok(inserted) => {
-                    if inserted > 0 {
-                        if let Some(ref handle) = app_handle {
-                            let _ = handle.emit("stats-updated", inserted);
-                        }
-                    }
-                    let _ = req.respond(Response::from_string("ok").with_status_code(StatusCode(200)));
+                if req.method() != &Method::Post || req.url() != "/ingest" {
+                    let _ = req.respond(
+                        Response::from_string("not found").with_status_code(StatusCode(404)),
+                    );
+                    continue;
                 }
-                Err(err) => {
-                    let _ = req.respond(Response::from_string(err).with_status_code(StatusCode(500)));
+
+                if !check_bearer(req.headers(), &token_bg) {
+                    let _ = req.respond(
+                        Response::from_string("unauthorized").with_status_code(StatusCode(401)),
+                    );
+                    continue;
+                }
+
+                if req
+                    .body_length()
+                    .is_some_and(|len| len > MAX_HTTP_BODY_BYTES)
+                {
+                    let _ = req.respond(
+                        Response::from_string("payload too large")
+                            .with_status_code(StatusCode(413)),
+                    );
+                    continue;
+                }
+
+                let mut body = Vec::with_capacity(
+                    req.body_length().unwrap_or(0).min(MAX_HTTP_BODY_BYTES),
+                );
+                let mut req = req;
+                if req
+                    .as_reader()
+                    .take((MAX_HTTP_BODY_BYTES as u64) + 1)
+                    .read_to_end(&mut body)
+                    .is_err()
+                {
+                    let _ = req.respond(
+                        Response::from_string("bad body").with_status_code(StatusCode(400)),
+                    );
+                    continue;
+                }
+
+                if body.len() > MAX_HTTP_BODY_BYTES {
+                    let _ = req.respond(
+                        Response::from_string("payload too large")
+                            .with_status_code(StatusCode(413)),
+                    );
+                    continue;
+                }
+
+                let events: Vec<Value> = match serde_json::from_slice::<Value>(&body) {
+                    Ok(Value::Array(arr)) => arr,
+                    Ok(obj @ Value::Object(_)) => vec![obj],
+                    _ => {
+                        let _ = req.respond(
+                            Response::from_string("invalid json")
+                                .with_status_code(StatusCode(400)),
+                        );
+                        continue;
+                    }
+                };
+
+                if events.len() > MAX_HTTP_BATCH_EVENTS {
+                    let _ = req.respond(
+                        Response::from_string("too many events").with_status_code(StatusCode(413)),
+                    );
+                    continue;
+                }
+
+                match ingest_events_batch(&db_bg, &events) {
+                    Ok(inserted) => {
+                        if inserted > 0 {
+                            if let Some(ref handle) = handle_bg {
+                                let _ = handle.emit("stats-updated", inserted);
+                            }
+                        }
+                        let _ = req
+                            .respond(Response::from_string("ok").with_status_code(StatusCode(200)));
+                    }
+                    Err(err) => {
+                        let _ = req.respond(
+                            Response::from_string(err).with_status_code(StatusCode(500)),
+                        );
+                    }
                 }
             }
-        }
-    });
+        });
+    }
 
     Ok((
         port,
@@ -399,6 +688,8 @@ pub fn start_http_server(
             daemon_path,
             token,
             stop,
+            server,
+            worker_count: HTTP_WORKER_THREADS,
         },
     ))
 }
@@ -408,7 +699,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("st-rust-{}-{}", label, Uuid::new_v4().simple()));
+        let dir =
+            std::env::temp_dir().join(format!("st-rust-{}-{}", label, Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -430,16 +722,30 @@ mod tests {
             "finger": "左2",
             "shiftFinger": null,
             "possibleShiftMiss": false,
-            "latencyMs": 120
+            "latencyMs": 120,
+            "tokenText": "sample"
         })
     }
 
     #[test]
-    fn ingest_is_idempotent_by_event_id() {
+    fn ingest_is_idempotent_by_event_id_and_diff_guards_session_updates() {
         let db = AppDb::open_memory().unwrap();
+        let start = serde_json::json!({
+            "id": "ss1", "ts": 1000i64, "sessionId": "s1", "epoch": 0, "type": "session_start",
+            "bankId": "en-common", "bankName": "英文常用", "languageId": "c"
+        });
         let ev = sample_key("k1", 0);
-        assert_eq!(ingest_events_batch(&db, &[ev.clone()]).unwrap(), 1);
-        assert_eq!(ingest_events_batch(&db, &[ev]).unwrap(), 0);
+        let end = serde_json::json!({
+            "id": "se1", "ts": 2000i64, "sessionId": "s1", "epoch": 0, "type": "session_end",
+            "durationMs": 1000, "totalChars": 1, "totalKeystrokes": 1,
+            "errorCount": 0, "correctedCount": 0, "avgCpm": 60.0, "avgWpm": 12.0,
+            "accuracy": 1.0, "keystrokeAccuracy": 1.0
+        });
+        assert_eq!(ingest_events_batch(&db, std::slice::from_ref(&ev)).unwrap(), 1);
+        assert_eq!(ingest_events_batch(&db, std::slice::from_ref(&ev)).unwrap(), 0);
+        assert_eq!(ingest_events_batch(&db, &[start.clone(), end.clone()]).unwrap(), 2);
+        // Replaying identical session_start / session_end must report 0 changes (no spurious stats-updated)
+        assert_eq!(ingest_events_batch(&db, &[start, end]).unwrap(), 0);
     }
 
     #[test]
@@ -456,12 +762,45 @@ mod tests {
         assert_eq!(poll_jsonl(&db, &dir).unwrap(), 1);
 
         // Append corrupt complete line + finish line 2 + line 3
-        use std::io::Write;
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(b"\"}\n{corrupt json}\n").unwrap();
         writeln!(f, "{}", sample_key("k3", 0)).unwrap();
 
         assert_eq!(poll_jsonl(&db, &dir).unwrap(), 1); // k3 ingested, truncated/corrupt skipped
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn poll_jsonl_streams_multi_chunk_backlog_across_512k_boundary() {
+        let dir = temp_dir("chunked");
+        let db = AppDb::open_memory().unwrap();
+        let path = dir.join("events.jsonl");
+
+        // Write ~3,200 lines (~700 KB > JSONL_CHUNK_BYTES = 512 KB) to force multi-chunk streaming
+        let total = 3_200usize;
+        {
+            let mut f = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&path)
+                .unwrap();
+            for n in 0..total {
+                writeln!(f, "{}", sample_key(&format!("ck-{}", n), 0)).unwrap();
+            }
+        }
+        assert!(fs::metadata(&path).unwrap().len() > JSONL_CHUNK_BYTES as u64);
+
+        let inserted = poll_jsonl(&db, &dir).unwrap();
+        assert_eq!(inserted, total);
+        assert_eq!(poll_jsonl(&db, &dir).unwrap(), 0);
+
+        let conn = db.lock_conn().unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count as usize, total);
+        drop(conn);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -482,9 +821,52 @@ mod tests {
     }
 
     #[test]
-    fn clear_history_atomic_truncates_and_rejects_stale_epoch() {
-        let dir = temp_dir("clear");
+    fn ingest_local_mirrors_to_events_jsonl_and_poll_jsonl_is_zero_duplicate() {
+        let dir = temp_dir("mirror");
         let db = AppDb::open_memory().unwrap();
+        let events_path = dir.join("events.jsonl");
+
+        // Pre-populate an unread VS Code event in events.jsonl
+        let vs_ev = sample_key("vs-1", 0);
+        fs::write(&events_path, format!("{}\n", vs_ev)).unwrap();
+
+        // Ingest local desktop events (no epoch field; backend stamps active epoch)
+        let local_batch = vec![
+            serde_json::json!({
+                "id": "ss-local", "ts": 1700000001000i64, "sessionId": "s-local", "type": "session_start",
+                "bankId": "num-pure", "bankName": "纯数字", "languageId": "stealthtype-studio"
+            }),
+            serde_json::json!({
+                "id": "k-local", "ts": 1700000001100i64, "sessionId": "s-local", "type": "keystroke",
+                "bankId": "num-pure", "lineId": "l-local", "idx": 0,
+                "expected": "4", "actual": "4", "correct": true, "wasCorrected": false,
+                "finger": "左4", "shiftFinger": null, "possibleShiftMiss": false,
+                "latencyMs": 100, "tokenText": "4", "sameFinger": false
+            }),
+        ];
+        assert_eq!(ingest_local_events_batch(&db, &dir, &local_batch).unwrap(), 2);
+        // Re-sending same batch produces 0 changes and does not duplicate events.jsonl
+        let size_after_first = fs::metadata(&events_path).unwrap().len();
+        assert_eq!(ingest_local_events_batch(&db, &dir, &local_batch).unwrap(), 0);
+        assert_eq!(fs::metadata(&events_path).unwrap().len(), size_after_first);
+
+        // poll_jsonl consumes the pre-existing unread VS Code line (1) and scans past mirrored local lines with 0 duplicates!
+        assert_eq!(poll_jsonl(&db, &dir).unwrap(), 1);
+        assert_eq!(poll_jsonl(&db, &dir).unwrap(), 0);
+
+        let conn = db.lock_conn().unwrap();
+        let kc: i64 = conn
+            .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kc, 2); // vs-1 + k-local
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_history_atomic_truncates_and_rejects_stale_epoch_concurrently() {
+        let dir = temp_dir("clear");
+        let db = Arc::new(AppDb::open_memory().unwrap());
         let path = dir.join("events.jsonl");
         fs::write(&path, format!("{}\n", sample_key("old", 0))).unwrap();
         assert_eq!(poll_jsonl(&db, &dir).unwrap(), 1);
@@ -492,12 +874,40 @@ mod tests {
         let epoch = clear_history_atomic(&db, &dir).unwrap();
         assert_eq!(epoch, 1);
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
-        assert_eq!(fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(), "1");
+        assert_eq!(
+            fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(),
+            "1"
+        );
 
         // Stale event from epoch 0 rejected
-        assert_eq!(ingest_events_batch(&db, &[sample_key("stale", 0)]).unwrap(), 0);
-        // Fresh event at epoch 1 accepted
-        assert_eq!(ingest_events_batch(&db, &[sample_key("fresh", 1)]).unwrap(), 1);
+        assert_eq!(
+            ingest_events_batch(&db, &[sample_key("stale", 0)]).unwrap(),
+            0
+        );
+        // Concurrent writers hammering epoch-1 while clear_history_atomic bumps to epoch 2
+        let db_w = db.clone();
+        let writer = thread::spawn(move || {
+            for n in 0..200 {
+                let _ = ingest_events_batch(&db_w, &[sample_key(&format!("race-{}", n), 1)]);
+            }
+        });
+        let e2 = clear_history_atomic(&db, &dir).unwrap();
+        assert_eq!(e2, 2);
+        writer.join().unwrap();
+
+        // After epoch 2 clear completes, NO epoch-1 rows may exist in the DB!
+        let conn = db.lock_conn().unwrap();
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0);
+        drop(conn);
+
+        // Fresh event at epoch 2 accepted
+        assert_eq!(
+            ingest_events_batch(&db, &[sample_key("fresh", 2)]).unwrap(),
+            1
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -505,9 +915,15 @@ mod tests {
     fn write_reset_epoch_overwrites_existing_epoch_file() {
         let dir = temp_dir("epoch-ow");
         write_reset_epoch(&dir, 1).unwrap();
-        assert_eq!(fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(), "1");
+        assert_eq!(
+            fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(),
+            "1"
+        );
         write_reset_epoch(&dir, 2).unwrap();
-        assert_eq!(fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(), "2");
+        assert_eq!(
+            fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(),
+            "2"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -527,7 +943,7 @@ mod tests {
         ingest_events_batch(&db, &[end_ev]).unwrap();
         ingest_events_batch(&db, &[start_ev]).unwrap();
 
-        let conn = db.conn.lock().unwrap();
+        let conn = db.lock_conn().unwrap();
         let (started, bank_id, bank_name, lang): (i64, String, String, String) = conn
             .query_row(
                 "SELECT started_at, bank_id, bank_name, language_id FROM sessions WHERE id = 's-oo'",
@@ -542,18 +958,18 @@ mod tests {
     }
 
     #[test]
-    fn http_server_checks_bearer_token_and_ingests() {
+    fn http_server_enforces_auth_origin_and_payload_limits() {
         let dir = temp_dir("http");
         let db = Arc::new(AppDb::open_memory().unwrap());
         let (port, token, _guard) = start_http_server(db.clone(), dir.clone(), None).unwrap();
 
-        // Raw TCP HTTP test (zero extra dev-dependency)
-        let send_post = |auth: &str, body: &str| -> u16 {
-            use std::io::Write;
+        let send_raw = |method: &str, path: &str, extra_headers: &str, body: &str| -> u16 {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             let req = format!(
-                "POST /ingest HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                auth,
+                "{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\n{}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                method,
+                path,
+                extra_headers,
                 body.len(),
                 body
             );
@@ -570,13 +986,65 @@ mod tests {
         };
 
         let payload = serde_json::json!([sample_key("h1", 0)]).to_string();
-        assert_eq!(send_post("Bearer wrong", &payload), 401);
-        assert_eq!(send_post(&format!("Bearer {}", token), &payload), 200);
+        let auth_ok = format!("Authorization: Bearer {}\r\n", token);
 
-        let conn = db.conn.lock().unwrap();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0)).unwrap();
+        // Unauthorized
+        assert_eq!(
+            send_raw("POST", "/ingest", "Authorization: Bearer wrong\r\n", &payload),
+            401
+        );
+        // Cross-origin blocked with 403
+        assert_eq!(
+            send_raw(
+                "POST",
+                "/ingest",
+                &format!("{}Origin: https://evil.example\r\n", auth_ok),
+                &payload
+            ),
+            403
+        );
+        // Wrong route
+        assert_eq!(send_raw("GET", "/ingest", &auth_ok, ""), 404);
+        // Oversized Content-Length (> 2 MiB) -> 413
+        {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let req = format!(
+                "POST /ingest HTTP/1.1\r\nHost: 127.0.0.1\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                auth_ok,
+                MAX_HTTP_BODY_BYTES + 1
+            );
+            stream.write_all(req.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            let status: u16 = resp
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .and_then(|c| c.parse().ok())
+                .unwrap_or(0);
+            assert_eq!(status, 413);
+        }
+        // Too many events (> 5000) -> 413
+        let too_many: Vec<Value> = (0..=MAX_HTTP_BATCH_EVENTS).map(|_| Value::Null).collect();
+        let too_many_body = serde_json::to_string(&too_many).unwrap();
+        assert_eq!(send_raw("POST", "/ingest", &auth_ok, &too_many_body), 413);
+
+        // Valid request -> 200
+        assert_eq!(send_raw("POST", "/ingest", &auth_ok, &payload), 200);
+
+        let conn = db.lock_conn().unwrap();
+        let (count, tok): (i64, Option<String>) = conn
+            .query_row(
+                "SELECT COUNT(*), MAX(token_text) FROM keystrokes",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
         drop(conn);
         assert_eq!(count, 1);
+        assert_eq!(tok.as_deref(), Some("sample"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

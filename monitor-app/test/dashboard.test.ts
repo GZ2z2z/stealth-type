@@ -1,0 +1,391 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  CANONICAL_BANK_CATALOG,
+  getPreviewFingerKeyStats,
+  getPreviewOverview,
+  getPreviewWordbankData,
+  getPreviewWordbankMetas,
+  getPreviewWordbankOverview
+} from '../src/previewData';
+import type { DailyPoint, KeyStat, OverviewStats, TypingEventPayload } from '../src/types';
+import {
+  ANSI_HEATMAP_ROWS,
+  AUTO_COACH_STORAGE_KEY,
+  DAILY_GOAL_CHARS_MAX,
+  DAILY_GOAL_CHARS_MIN,
+  DAILY_GOAL_MINUTES_MAX,
+  DAILY_GOAL_MINUTES_MIN,
+  DEFAULT_SETTINGS,
+  PRACTICE_PREFS_STORAGE_KEY,
+  buildCalendarColumns,
+  buildSegmentedSmoothPaths,
+  buildSmoothPath,
+  clampDailyGoalChars,
+  clampDailyGoalMinutes,
+  classifySessionSource,
+  clearStoredAutoCoach,
+  computeActivityRingProgress,
+  formatDateTime,
+  formatDuration,
+  formatFixed,
+  formatLastPracticed,
+  formatPercent,
+  getHeatmapLevel,
+  getKeyHeatTier,
+  hasDailyPractice,
+  hasOverviewRangeActivity,
+  isDailyPointActive,
+  mergeKeyStats,
+  parseIsoLocalDate,
+  readStoredSpeedUnit,
+  resolvePrescriptionTargetBank,
+  resolveTheme,
+  sanitizeLocalEvents,
+  sanitizeSettings,
+  sanitizeTheme,
+  shouldShowXAxisLabel,
+  writeStoredSpeedUnit
+} from '../src/utils/dashboard';
+
+test('settings sanitization and goal clamping enforce valid bounds', () => {
+  assert.equal(sanitizeTheme('dark'), 'dark');
+  assert.equal(sanitizeTheme('light'), 'light');
+  assert.equal(sanitizeTheme('system'), 'system');
+  assert.equal(sanitizeTheme('neon-corrupt'), 'system');
+
+  assert.equal(resolveTheme('light', true), 'light');
+  assert.equal(resolveTheme('dark', false), 'dark');
+  assert.equal(resolveTheme('system', true), 'dark');
+  assert.equal(resolveTheme('system', false), 'light');
+
+  assert.equal(clampDailyGoalChars(10), DAILY_GOAL_CHARS_MIN);
+  assert.equal(clampDailyGoalChars(9_999_999), DAILY_GOAL_CHARS_MAX);
+  assert.equal(clampDailyGoalChars(Number.NaN), DEFAULT_SETTINGS.dailyGoalChars);
+
+  assert.equal(clampDailyGoalMinutes(0), DAILY_GOAL_MINUTES_MIN);
+  assert.equal(clampDailyGoalMinutes(99_999), DAILY_GOAL_MINUTES_MAX);
+  assert.equal(clampDailyGoalMinutes(Number.POSITIVE_INFINITY), DEFAULT_SETTINGS.dailyGoalMinutes);
+
+  const sanitized = sanitizeSettings({
+    theme: 'invalid' as 'system',
+    dailyGoalChars: -50,
+    dailyGoalMinutes: 5000,
+    closeToTray: false,
+    autostart: true
+  });
+  assert.deepEqual(sanitized, {
+    theme: 'system',
+    dailyGoalChars: DAILY_GOAL_CHARS_MIN,
+    dailyGoalMinutes: DAILY_GOAL_MINUTES_MAX,
+    closeToTray: false,
+    autostart: true
+  });
+});
+
+test('sanitizeLocalEvents strips epoch while preserving all payload fields', () => {
+  const events: TypingEventPayload[] = [
+    {
+      id: 'k1',
+      ts: 1_700_000_000_000,
+      sessionId: 's1',
+      epoch: 0,
+      type: 'keystroke',
+      bankId: 'num-pure',
+      lineId: 'l1',
+      idx: 0,
+      expected: '5',
+      actual: '5',
+      correct: true,
+      wasCorrected: false,
+      finger: '左4',
+      shiftFinger: null,
+      possibleShiftMiss: false,
+      latencyMs: 120,
+      sameFinger: false
+    }
+  ];
+
+  const stripped = sanitizeLocalEvents(events);
+  assert.equal(stripped.length, 1);
+  assert.equal('epoch' in stripped[0], false);
+  assert.equal(stripped[0].id, 'k1');
+  assert.equal(stripped[0].expected, '5');
+});
+
+test('speedUnit and AutoCoach localStorage helpers preserve unrelated prefs and clear cleanly', () => {
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    }
+  };
+  const g = globalThis as unknown as { localStorage?: typeof mockStorage };
+  const prevStorage = g.localStorage;
+  g.localStorage = mockStorage;
+  try {
+    store.set(
+      PRACTICE_PREFS_STORAGE_KEY,
+      JSON.stringify({ showHands: false, speedUnit: 'cpm', selectedBankId: 'num-pure' })
+    );
+    assert.equal(readStoredSpeedUnit(), 'cpm');
+
+    writeStoredSpeedUnit('wpm');
+    assert.equal(readStoredSpeedUnit(), 'wpm');
+    const saved = JSON.parse(store.get(PRACTICE_PREFS_STORAGE_KEY)!) as Record<string, unknown>;
+    assert.equal(saved.showHands, false);
+    assert.equal(saved.selectedBankId, 'num-pure');
+    assert.equal(saved.speedUnit, 'wpm');
+
+    store.set(AUTO_COACH_STORAGE_KEY, '{"stageIndex":3}');
+    clearStoredAutoCoach();
+    assert.equal(store.has(AUTO_COACH_STORAGE_KEY), false);
+  } finally {
+    g.localStorage = prevStorage;
+  }
+});
+
+test('ActivityRing progress supports >100% display while clamping arc to 0..1', () => {
+  const zero = computeActivityRingProgress(0, 1500, 0, 15);
+  assert.equal(zero.ringCharPct, 0);
+  assert.equal(zero.ringMinPct, 0);
+  assert.equal(zero.displayCharPct, 0);
+
+  const over = computeActivityRingProgress(2505, 1500, 22.5, 15);
+  assert.equal(over.ringCharPct, 1);
+  assert.equal(over.ringMinPct, 1);
+  assert.equal(over.displayCharPct, 167);
+
+  const nanSafe = computeActivityRingProgress(Number.NaN, 0, -5, 0);
+  assert.equal(nanSafe.ringCharPct, 0);
+  assert.equal(nanSafe.displayCharPct, 0);
+});
+
+test('TrendChart segmented paths break across inactive days and expose isolated points', () => {
+  const { paths, isolatedPoints } = buildSegmentedSmoothPaths([
+    null,
+    { x: 10, y: 20 },
+    null,
+    { x: 30, y: 40 },
+    { x: 40, y: 30 },
+    null,
+    { x: 60, y: 10 }
+  ]);
+
+  assert.equal(paths.length, 1);
+  assert.match(paths[0], /^M 30 40 C /);
+  assert.deepEqual(isolatedPoints, [
+    { x: 10, y: 20 },
+    { x: 60, y: 10 }
+  ]);
+
+  assert.equal(buildSmoothPath([]), '');
+  assert.equal(buildSmoothPath([{ x: 5, y: 8 }]), 'M 5 8');
+});
+
+test('TrendChart X-axis label visibility prevents penultimate-to-last collision', () => {
+  assert.equal(shouldShowXAxisLabel(0, 8, 2), true);
+  assert.equal(shouldShowXAxisLabel(2, 8, 2), true);
+  assert.equal(shouldShowXAxisLabel(4, 8, 2), true);
+  assert.equal(shouldShowXAxisLabel(6, 8, 2), false);
+  assert.equal(shouldShowXAxisLabel(7, 8, 2), true);
+  assert.equal(shouldShowXAxisLabel(0, 1, 1), true);
+});
+
+test('Heatmap365 calendar grid aligns to actual Sun..Sat weekday and emits month headers', () => {
+  const wed = parseIsoLocalDate('2026-12-23');
+  assert.ok(wed);
+  assert.equal(wed.getDay(), 3);
+  assert.equal(parseIsoLocalDate('2026-02-31'), null);
+
+  const days: DailyPoint[] = [
+    { date: '2026-12-23', keystrokes: 10, durationMs: 5000, avgCpm: 120, avgWpm: 24, accuracy: 0.95 },
+    { date: '2026-12-24', keystrokes: 50, durationMs: 20000, avgCpm: 150, avgWpm: 30, accuracy: 0.96 },
+    { date: '2026-12-25', keystrokes: 0, durationMs: 0, avgCpm: 0, avgWpm: 0, accuracy: 1 },
+    { date: '2026-12-26', keystrokes: 100, durationMs: 30000, avgCpm: 200, avgWpm: 40, accuracy: 0.98 },
+    { date: '2026-12-27', keystrokes: 20, durationMs: 8000, avgCpm: 150, avgWpm: 30, accuracy: 0.92 }
+  ];
+
+  const grid = buildCalendarColumns(days);
+  assert.equal(grid.columns.length, 2);
+  assert.equal(grid.columns[0][0], null);
+  assert.equal(grid.columns[0][1], null);
+  assert.equal(grid.columns[0][2], null);
+  assert.equal(grid.columns[0][3]?.date, '2026-12-23');
+  assert.equal(grid.columns[0][6]?.date, '2026-12-26');
+  assert.equal(grid.columns[1][0]?.date, '2026-12-27');
+  assert.equal(grid.columns[1][1], null);
+  assert.equal(grid.monthLabels[0]?.label, '12月');
+
+  // Full 365-day year spans 53 columns cleanly
+  const fullYear = getPreviewOverview(30).heatmap365;
+  assert.equal(fullYear.length, 365);
+  const fullGrid = buildCalendarColumns(fullYear);
+  assert.ok(fullGrid.columns.length >= 52 && fullGrid.columns.length <= 54);
+  assert.ok(fullGrid.monthLabels.length >= 11);
+
+  assert.equal(getHeatmapLevel(0, 100), 0);
+  assert.equal(getHeatmapLevel(10, 100), 1);
+  assert.equal(getHeatmapLevel(40, 100), 2);
+  assert.equal(getHeatmapLevel(60, 100), 3);
+  assert.equal(getHeatmapLevel(95, 100), 4);
+});
+
+test('KeyboardHeatmap ANSI layout rows sum to exact 15u and zero-latency keys stay neutral', () => {
+  for (const row of ANSI_HEATMAP_ROWS) {
+    const totalU = row.reduce((sum, k) => sum + k.u, 0);
+    assert.equal(totalU, 15, `expected ANSI row width 15u, got ${totalU}`);
+  }
+
+  const byKey = new Map<string, KeyStat>([
+    [
+      'a',
+      {
+        key: 'a',
+        count: 10,
+        errorCount: 0,
+        errorRate: 0,
+        firstTryRate: 1,
+        avgLatencyMs: 0,
+        finger: '左1'
+      }
+    ],
+    [
+      'A',
+      {
+        key: 'A',
+        count: 2,
+        errorCount: 1,
+        errorRate: 0.5,
+        firstTryRate: 0.5,
+        avgLatencyMs: 0,
+        finger: '左1'
+      }
+    ]
+  ]);
+
+  const merged = mergeKeyStats(['a', 'A'], byKey);
+  assert.equal(merged.count, 12);
+  assert.equal(merged.err, 1);
+  assert.equal(merged.hasLatency, false);
+  assert.equal(getKeyHeatTier(merged, 'latency'), 'empty');
+  assert.equal(getKeyHeatTier(merged, 'errorRate'), 'bad');
+
+  assert.equal(getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 120, hasLatency: true }, 'latency'), 'good');
+  assert.equal(getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 200, hasLatency: true }, 'latency'), 'info');
+  assert.equal(getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 320, hasLatency: true }, 'latency'), 'warn');
+  assert.equal(getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 450, hasLatency: true }, 'latency'), 'severe');
+  assert.equal(getKeyHeatTier({ count: 10, err: 2, errRate: 0.2, lat: 150, hasLatency: true }, 'errorRate'), 'severe');
+});
+
+test('previewData aligns with all 17 canonical wordbanks and 10 fingers', () => {
+  assert.equal(CANONICAL_BANK_CATALOG.length, 17);
+  const metas = getPreviewWordbankMetas();
+  assert.equal(metas.length, 17);
+  const byId = new Map(metas.map((m) => [m.id, m.name]));
+  assert.equal(byId.get('num-pure'), '纯数字');
+  assert.equal(byId.get('sym-pure'), '纯符号');
+  assert.equal(byId.get('num-ladder'), '数字回弹');
+  assert.equal(byId.get('pinky-symbols'), '右小指符号');
+  assert.equal(byId.get('right-shift'), '右 Shift');
+  assert.equal(byId.get('left-shift'), '左 Shift');
+  assert.equal(byId.get('weak-drill'), '强化弱项');
+
+  const bankData = getPreviewWordbankData('zh-common');
+  assert.equal(bankData.id, 'zh-common');
+  assert.ok(bankData.items.length > 0);
+  assert.ok(bankData.description);
+
+  const overview = getPreviewOverview(7);
+  assert.equal(overview.trendSeries.length, 7);
+  assert.equal(overview.prescription.reduce((s, p) => s + p.minutes, 0), overview.dailyGoalMinutes);
+
+  assert.equal(getPreviewFingerKeyStats().fingers.length, 10);
+  assert.equal(getPreviewWordbankOverview().banks.length, 17);
+});
+
+test('formatters, source classification, and overview helpers handle edge cases safely', () => {
+  assert.equal(formatFixed(Number.NaN, 1), '0.0');
+  assert.equal(formatPercent(0.956, 1), '95.6%');
+  assert.equal(formatPercent(1.5, 1), '100.0%');
+  assert.equal(formatPercent(-0.2, 1), '0.0%');
+  assert.equal(formatDuration(0), '0秒');
+  assert.equal(formatDuration(65_000), '1分5秒');
+  assert.equal(formatDateTime(0), '--');
+
+  const ts2026 = new Date(2026, 4, 9, 8, 5).getTime();
+  assert.equal(formatLastPracticed(ts2026, 2026), '05-09 08:05');
+  assert.equal(formatLastPracticed(ts2026, 2027), '2026-05-09');
+  assert.equal(formatLastPracticed(null, 2026), '尚未练习');
+
+  assert.equal(classifySessionSource('stealthtype-studio'), 'desktop');
+  assert.equal(classifySessionSource('typescript'), 'vscode');
+
+  assert.equal(
+    resolvePrescriptionTargetBank({
+      title: 't',
+      detail: 'd',
+      minutes: 5,
+      shortcut: 'Alt+T',
+      targetBankId: 'pinky-symbols'
+    }),
+    'pinky-symbols'
+  );
+  assert.equal(
+    resolvePrescriptionTargetBank({
+      title: 't',
+      detail: 'd',
+      minutes: 5,
+      shortcut: 'Alt+W'
+    }),
+    'weak-drill'
+  );
+  assert.equal(
+    resolvePrescriptionTargetBank({
+      title: 't',
+      detail: 'd',
+      minutes: 5,
+      shortcut: 'Alt+R'
+    }),
+    undefined
+  );
+
+  const emptyDay: DailyPoint = {
+    date: '2026-12-24',
+    keystrokes: 0,
+    durationMs: 0,
+    avgCpm: 0,
+    avgWpm: 0,
+    accuracy: 1
+  };
+  const ksOnlyDay: DailyPoint = { ...emptyDay, keystrokes: 12 };
+  const activeDay: DailyPoint = { ...emptyDay, keystrokes: 30, durationMs: 120, avgCpm: 0, accuracy: 0.9 };
+  assert.equal(hasDailyPractice(emptyDay), false);
+  assert.equal(isDailyPointActive(emptyDay), false);
+  assert.equal(hasDailyPractice(ksOnlyDay), true);
+  assert.equal(isDailyPointActive(ksOnlyDay), false);
+  assert.equal(isDailyPointActive(activeDay), true);
+
+  const fakeOverview: OverviewStats = {
+    todayKeystrokes: 30,
+    todayDurationMs: 120,
+    totalKeystrokes: 30,
+    avgCpm: 0,
+    avgWpm: 0,
+    accuracy: 0.9,
+    avgErrorLag: 0,
+    streakDays: 1,
+    dailyGoalChars: 1500,
+    dailyGoalMinutes: 15,
+    activeSession: null,
+    prescription: [],
+    trendSeries: [emptyDay, activeDay],
+    heatmap365: [activeDay]
+  };
+  assert.equal(hasOverviewRangeActivity(fakeOverview), true);
+  assert.equal(hasOverviewRangeActivity(null), false);
+});

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  affectsAnchorLineContent,
   computeAnchorLines,
   applyLineDelta,
   isCursorOnInputLine
@@ -69,4 +70,36 @@ test('isCursorOnInputLine requires exact editor, active state, single empty sele
   assert.equal(isCursorOnInputLine(true, true, 10, 11, 1, true), false);
   assert.equal(isCursorOnInputLine(true, true, 11, 11, 2, true), false);
   assert.equal(isCursorOnInputLine(true, true, 11, 11, 1, false), false);
+});
+
+test('applyLineDelta invalidates block splits, non-col0 merges onto promptLine, and negative shifts', () => {
+  // Pressing Delete at end of line 9 merges promptLine 10 onto line 9 -> MUST invalidate
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 9, endLine: 10, startCharacter: 5, endCharacter: 0, newLineCount: 1 }]),
+    { promptLine: 10, inputLine: 11, invalidated: true }
+  );
+  // Pressing Enter mid-line on promptLine splits promptLine from inputLine -> MUST invalidate
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 10, endLine: 10, startCharacter: 4, endCharacter: 4, newLineCount: 2 }]),
+    { promptLine: 10, inputLine: 11, invalidated: true }
+  );
+  // Inserting newline on inputLine -> MUST invalidate
+  assert.deepEqual(
+    applyLineDelta(10, [{ startLine: 11, endLine: 11, startCharacter: 0, endCharacter: 0, newLineCount: 2 }]),
+    { promptLine: 10, inputLine: 11, invalidated: true }
+  );
+  // Excessive deletion pushing promptLine negative -> MUST invalidate
+  assert.deepEqual(
+    applyLineDelta(1, [{ startLine: 0, endLine: 0, newLineCount: 0 }]),
+    { promptLine: 0, inputLine: 1, invalidated: false }
+  );
+  assert.deepEqual(
+    applyLineDelta(1, [{ startLine: 0, endLine: 0, newLineCount: -2 }]),
+    { promptLine: 1, inputLine: 2, invalidated: true }
+  );
+  // Same-line edit on promptLine/inputLine does not invalidate but affectsAnchorLineContent reports true
+  const sameLine = [{ startLine: 10, endLine: 10, startCharacter: 0, endCharacter: 3, newLineCount: 1 }];
+  assert.deepEqual(applyLineDelta(10, sameLine), { promptLine: 10, inputLine: 11, invalidated: false });
+  assert.equal(affectsAnchorLineContent(10, sameLine), true);
+  assert.equal(affectsAnchorLineContent(10, [{ startLine: 2, endLine: 2, newLineCount: 1 }]), false);
 });

@@ -10078,13 +10078,13 @@
           "kind": "punct"
         },
         {
-          "display": "杀",
-          "keys": "sha",
+          "display": "热",
+          "keys": "re",
           "kind": "zh"
         },
         {
-          "display": "人",
-          "keys": "ren",
+          "display": "情",
+          "keys": "qing",
           "kind": "zh"
         },
         {

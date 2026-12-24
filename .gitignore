@@ -3,6 +3,8 @@ dist/
 out/
 target/
 *.vsix
+__pycache__/
+*.py[cod]
 .superpowers/
 .stealth-type-test/
 monitor-app/dist/

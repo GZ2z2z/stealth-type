@@ -1,7 +1,9 @@
+use crate::wordbanks::CachedWeakDrill;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 pub fn get_data_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("STEALTH_TYPE_HOME") {
@@ -19,33 +21,97 @@ pub struct AppDb {
     pub conn: Mutex<Connection>,
     pub io_lock: Mutex<()>,
     pub db_path: PathBuf,
+    data_version: AtomicU64,
+    pub(crate) weak_drill_cache: Mutex<Option<CachedWeakDrill>>,
+}
+
+fn ensure_column(
+    conn: &Connection,
+    table: &'static str,
+    column: &'static str,
+    definition: &'static str,
+) -> rusqlite::Result<()> {
+    let pragma_sql = format!("PRAGMA table_info({})", table);
+    let mut stmt = conn.prepare(&pragma_sql)?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .iter()
+        .any(|name| name == column);
+    if !exists {
+        let alter_sql = format!("ALTER TABLE {} ADD COLUMN {} {}", table, column, definition);
+        conn.execute(&alter_sql, [])?;
+    }
+    Ok(())
 }
 
 impl AppDb {
-    pub fn open_in_dir(data_dir: &Path) -> rusqlite::Result<Self> {
-        let _ = fs::create_dir_all(data_dir);
+    pub fn open_in_dir(data_dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(data_dir)
+            .map_err(|e| format!("failed to create data dir {}: {}", data_dir.display(), e))?;
         let db_path = data_dir.join("stats.db");
-        let conn = Connection::open(&db_path)?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
+        let conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 5000;
+            PRAGMA cache_size = -16000;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA wal_autocheckpoint = 1000;
+            ",
+        )
+        .map_err(|e| e.to_string())?;
         let db = Self {
             conn: Mutex::new(conn),
             io_lock: Mutex::new(()),
             db_path,
+            data_version: AtomicU64::new(0),
+            weak_drill_cache: Mutex::new(None),
         };
-        db.init_schema()?;
+        db.init_schema().map_err(|e| e.to_string())?;
         Ok(db)
     }
 
     #[cfg(test)]
     pub fn open_memory() -> rusqlite::Result<Self> {
         let conn = Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA temp_store = MEMORY;")?;
         let db = Self {
             conn: Mutex::new(conn),
             io_lock: Mutex::new(()),
             db_path: PathBuf::from(":memory:"),
+            data_version: AtomicU64::new(0),
+            weak_drill_cache: Mutex::new(None),
         };
         db.init_schema()?;
         Ok(db)
+    }
+
+    pub fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|_| "database connection mutex poisoned".to_string())
+    }
+
+    pub fn lock_io(&self) -> Result<MutexGuard<'_, ()>, String> {
+        self.io_lock
+            .lock()
+            .map_err(|_| "database I/O mutex poisoned".to_string())
+    }
+
+    pub fn data_version(&self) -> u64 {
+        self.data_version.load(Ordering::Acquire)
+    }
+
+    pub fn bump_data_version(&self) -> u64 {
+        self.data_version.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn wal_checkpoint(&self) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);")
+            .map_err(|e| e.to_string())
     }
 
     pub fn init_schema(&self) -> rusqlite::Result<()> {
@@ -89,7 +155,10 @@ impl AppDb {
                 finger TEXT NOT NULL,
                 shift_finger TEXT,
                 possible_shift_miss INTEGER NOT NULL DEFAULT 0,
-                latency_ms INTEGER NOT NULL DEFAULT 0
+                latency_ms INTEGER NOT NULL DEFAULT 0,
+                bigram TEXT,
+                same_finger INTEGER NOT NULL DEFAULT 0,
+                token_text TEXT
             );
 
             CREATE TABLE IF NOT EXISTS lines (
@@ -108,66 +177,108 @@ impl AppDb {
                 cpm REAL NOT NULL,
                 wpm REAL NOT NULL,
                 accuracy REAL NOT NULL,
-                keystroke_accuracy REAL NOT NULL
+                keystroke_accuracy REAL NOT NULL,
+                avg_error_lag REAL NOT NULL DEFAULT 0,
+                line_id TEXT
             );
-
-            CREATE INDEX IF NOT EXISTS idx_keystrokes_ts ON keystrokes(ts);
-            CREATE INDEX IF NOT EXISTS idx_keystrokes_expected ON keystrokes(expected);
-            CREATE INDEX IF NOT EXISTS idx_keystrokes_finger ON keystrokes(finger);
-            CREATE INDEX IF NOT EXISTS idx_keystrokes_session ON keystrokes(session_id);
-            CREATE INDEX IF NOT EXISTS idx_lines_ts ON lines(ts);
-            CREATE INDEX IF NOT EXISTS idx_lines_bank ON lines(bank_id);
-            CREATE INDEX IF NOT EXISTS idx_lines_session ON lines(session_id);
-            CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
             ",
         )?;
-        // Idempotent column migrations for existing stats.db files (v0.3.0)
-        let _ = conn.execute("ALTER TABLE keystrokes ADD COLUMN bigram TEXT", []);
-        let _ = conn.execute("ALTER TABLE keystrokes ADD COLUMN same_finger INTEGER NOT NULL DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE lines ADD COLUMN avg_error_lag REAL NOT NULL DEFAULT 0", []);
+
+        // Checked, idempotent column migrations for existing stats.db files (v0.3–v0.5)
+        ensure_column(&conn, "keystrokes", "bigram", "TEXT")?;
+        ensure_column(
+            &conn,
+            "keystrokes",
+            "same_finger",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        ensure_column(&conn, "keystrokes", "token_text", "TEXT")?;
+        ensure_column(&conn, "lines", "avg_error_lag", "REAL NOT NULL DEFAULT 0")?;
+        ensure_column(&conn, "lines", "line_id", "TEXT")?;
+
+        // Composite & covering indexes matching all hot queries in stats.rs & wordbanks.rs
+        conn.execute_batch(
+            "
+            DROP INDEX IF EXISTS idx_keystrokes_ts;
+            DROP INDEX IF EXISTS idx_keystrokes_expected;
+            DROP INDEX IF EXISTS idx_keystrokes_finger;
+            DROP INDEX IF EXISTS idx_lines_session;
+
+            CREATE INDEX IF NOT EXISTS idx_keystrokes_ts_idx
+                ON keystrokes(ts DESC, idx DESC);
+            CREATE INDEX IF NOT EXISTS idx_keystrokes_ts_bigram
+                ON keystrokes(ts, bigram) WHERE bigram IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_keystrokes_expected_err
+                ON keystrokes(expected, correct, possible_shift_miss, finger);
+            CREATE INDEX IF NOT EXISTS idx_keystrokes_finger_err
+                ON keystrokes(finger, correct);
+            CREATE INDEX IF NOT EXISTS idx_keystrokes_session
+                ON keystrokes(session_id);
+
+            CREATE INDEX IF NOT EXISTS idx_lines_ts
+                ON lines(ts);
+            CREATE INDEX IF NOT EXISTS idx_lines_bank
+                ON lines(bank_id);
+            CREATE INDEX IF NOT EXISTS idx_lines_session_ts
+                ON lines(session_id, ts);
+            CREATE INDEX IF NOT EXISTS idx_lines_line_id
+                ON lines(line_id);
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_started
+                ON sessions(started_at);
+            CREATE INDEX IF NOT EXISTS idx_sessions_bank_started
+                ON sessions(bank_id, started_at);
+            ",
+        )?;
         Ok(())
     }
 
-    pub fn get_meta(&self, key: &str) -> rusqlite::Result<Option<String>> {
-        let conn = self.conn.lock().expect("db mutex poisoned");
+    pub fn get_meta(&self, key: &str) -> Result<Option<String>, String> {
+        let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT value FROM meta WHERE key = ?1",
             params![key],
             |row| row.get(0),
         )
         .optional()
+        .map_err(|e| e.to_string())
     }
 
-    pub fn set_meta(&self, key: &str, value: &str) -> rusqlite::Result<()> {
-        let conn = self.conn.lock().expect("db mutex poisoned");
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.lock_conn()?;
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
-        )?;
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
 
-    pub fn get_reset_epoch(&self) -> rusqlite::Result<u64> {
+    pub fn get_reset_epoch(&self) -> Result<u64, String> {
         Ok(self
             .get_meta("reset_epoch")?
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(0))
     }
 
-    pub fn clear_all(&self) -> rusqlite::Result<u64> {
-        let conn = self.conn.lock().expect("db mutex poisoned");
-        let tx = conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM keystrokes", [])?;
-        tx.execute("DELETE FROM lines", [])?;
-        tx.execute("DELETE FROM sessions", [])?;
+    pub fn clear_all(&self) -> Result<u64, String> {
+        let conn = self.lock_conn()?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM keystrokes", [])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM lines", [])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM sessions", [])
+            .map_err(|e| e.to_string())?;
         let current: u64 = tx
             .query_row(
                 "SELECT value FROM meta WHERE key = 'reset_epoch'",
                 [],
                 |row| row.get::<_, String>(0),
             )
-            .optional()?
+            .optional()
+            .map_err(|e| e.to_string())?
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(0);
         let next_epoch = current + 1;
@@ -175,20 +286,34 @@ impl AppDb {
             "INSERT INTO meta (key, value) VALUES ('events_offset', '0')
              ON CONFLICT(key) DO UPDATE SET value = '0'",
             [],
-        )?;
+        )
+        .map_err(|e| e.to_string())?;
         tx.execute(
             "INSERT INTO meta (key, value) VALUES ('reset_epoch', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![next_epoch.to_string()],
-        )?;
-        tx.commit()?;
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        drop(conn);
+        self.bump_data_version();
         Ok(next_epoch)
+    }
+
+    pub fn backup_to_path(&self, dest: &Path) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        let dest_str = dest.to_string_lossy().to_string();
+        conn.execute("VACUUM INTO ?1", params![dest_str])
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
 
     #[test]
     fn schema_is_idempotent_and_meta_roundtrips() {
@@ -202,10 +327,81 @@ mod tests {
     }
 
     #[test]
-    fn clear_all_empties_tables_resets_offset_and_bumps_epoch() {
+    fn legacy_db_migrates_missing_columns_and_indexes() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate pre-v0.3 schema without bigram/same_finger/token_text/avg_error_lag/line_id
+        conn.execute_batch(
+            "
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER,
+                duration_ms INTEGER NOT NULL DEFAULT 0, bank_id TEXT NOT NULL, bank_name TEXT NOT NULL,
+                language_id TEXT NOT NULL DEFAULT '', total_chars INTEGER NOT NULL DEFAULT 0,
+                total_keystrokes INTEGER NOT NULL DEFAULT 0, error_count INTEGER NOT NULL DEFAULT 0,
+                corrected_count INTEGER NOT NULL DEFAULT 0, avg_cpm REAL NOT NULL DEFAULT 0,
+                avg_wpm REAL NOT NULL DEFAULT 0, accuracy REAL NOT NULL DEFAULT 1,
+                keystroke_accuracy REAL NOT NULL DEFAULT 1
+            );
+            CREATE TABLE keystrokes (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL, ts INTEGER NOT NULL,
+                bank_id TEXT NOT NULL, line_id TEXT NOT NULL, idx INTEGER NOT NULL,
+                expected TEXT NOT NULL, actual TEXT NOT NULL, correct INTEGER NOT NULL,
+                was_corrected INTEGER NOT NULL, finger TEXT NOT NULL, shift_finger TEXT,
+                possible_shift_miss INTEGER NOT NULL DEFAULT 0, latency_ms INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE lines (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL, ts INTEGER NOT NULL,
+                bank_id TEXT NOT NULL, prompt_text TEXT NOT NULL, target_text TEXT NOT NULL,
+                char_count INTEGER NOT NULL, hanzi_count INTEGER NOT NULL DEFAULT 0,
+                total_keystrokes INTEGER NOT NULL, error_count INTEGER NOT NULL,
+                corrected_count INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+                cpm REAL NOT NULL, wpm REAL NOT NULL, accuracy REAL NOT NULL,
+                keystroke_accuracy REAL NOT NULL
+            );
+            CREATE INDEX idx_keystrokes_ts ON keystrokes(ts);
+            ",
+        )
+        .unwrap();
+
+        let db = AppDb {
+            conn: Mutex::new(conn),
+            io_lock: Mutex::new(()),
+            db_path: PathBuf::from(":memory:"),
+            data_version: AtomicU64::new(0),
+            weak_drill_cache: Mutex::new(None),
+        };
+        db.init_schema().unwrap();
+        db.init_schema().unwrap(); // idempotent
+
+        let conn = db.lock_conn().unwrap();
+        let ks_cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(keystrokes)")
+            .unwrap()
+            .query_map([], |r| r.get(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(ks_cols.contains(&"bigram".to_string()));
+        assert!(ks_cols.contains(&"same_finger".to_string()));
+        assert!(ks_cols.contains(&"token_text".to_string()));
+
+        let line_cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(lines)")
+            .unwrap()
+            .query_map([], |r| r.get(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(line_cols.contains(&"avg_error_lag".to_string()));
+        assert!(line_cols.contains(&"line_id".to_string()));
+    }
+
+    #[test]
+    fn clear_all_empties_tables_resets_offset_and_bumps_epoch_and_version() {
         let db = AppDb::open_memory().unwrap();
+        let v0 = db.data_version();
         {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.lock_conn().unwrap();
             conn.execute(
                 "INSERT INTO sessions (id, started_at, bank_id, bank_name) VALUES ('s1', 100, 'zh-common', '中文常用')",
                 [],
@@ -220,17 +416,94 @@ mod tests {
 
         let e1 = db.clear_all().unwrap();
         assert_eq!(e1, 1);
+        assert!(db.data_version() > v0);
         assert_eq!(db.get_meta("events_offset").unwrap().as_deref(), Some("0"));
         assert_eq!(db.get_reset_epoch().unwrap(), 1);
 
-        let conn = db.conn.lock().unwrap();
-        let sc: i64 = conn.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0)).unwrap();
-        let kc: i64 = conn.query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0)).unwrap();
+        let conn = db.lock_conn().unwrap();
+        let sc: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
+            .unwrap();
+        let kc: i64 = conn
+            .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
+            .unwrap();
         drop(conn);
         assert_eq!(sc, 0);
         assert_eq!(kc, 0);
 
         let e2 = db.clear_all().unwrap();
         assert_eq!(e2, 2);
+    }
+
+    #[test]
+    fn open_in_dir_applies_pragmas_and_parameterized_backup_handles_special_chars() {
+        let dir = std::env::temp_dir().join(format!("st-db-'quoted'-{}", Uuid::new_v4().simple()));
+        let db = AppDb::open_in_dir(&dir).unwrap();
+        {
+            let conn = db.lock_conn().unwrap();
+            let timeout: i64 = conn
+                .query_row("PRAGMA busy_timeout;", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(timeout, 5000);
+            let mode: String = conn
+                .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(mode.to_lowercase(), "wal");
+        }
+        db.set_meta("theme", "dark").unwrap();
+
+        let backup_dest = dir.join("backup's-snapshot.db");
+        db.backup_to_path(&backup_dest).unwrap();
+        assert!(backup_dest.exists());
+
+        let check_conn = Connection::open(&backup_dest).unwrap();
+        let theme: String = check_conn
+            .query_row("SELECT value FROM meta WHERE key = 'theme'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(theme, "dark");
+        drop(check_conn);
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hot_queries_use_indexes_without_temp_btree() {
+        let db = AppDb::open_memory().unwrap();
+        let conn = db.lock_conn().unwrap();
+        let plan_for = |sql: &str| -> String {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", sql)).unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+
+        let p_ks = plan_for(
+            "SELECT line_id, idx, expected FROM keystrokes ORDER BY ts DESC, idx DESC LIMIT 10000",
+        );
+        assert!(
+            p_ks.contains("idx_keystrokes_ts_idx") && !p_ks.contains("TEMP B-TREE"),
+            "unexpected plan: {}",
+            p_ks
+        );
+
+        let p_bg = plan_for(
+            "SELECT bigram, COUNT(*) FROM keystrokes WHERE ts >= 0 AND bigram IS NOT NULL GROUP BY bigram",
+        );
+        assert!(
+            p_bg.contains("idx_keystrokes_ts_bigram"),
+            "unexpected plan: {}",
+            p_bg
+        );
+
+        let p_lines = plan_for("SELECT id FROM lines WHERE session_id = 's1' ORDER BY ts ASC");
+        assert!(
+            p_lines.contains("idx_lines_session_ts") && !p_lines.contains("TEMP B-TREE"),
+            "unexpected plan: {}",
+            p_lines
+        );
     }
 }

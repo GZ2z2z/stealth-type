@@ -268,10 +268,10 @@
       "text": "static inline uint16_t crc16_update(uint16_t crc, uint8_t b);"
     },
     {
-      "text": "export type Result<T, E = Error> = { ok: true; data: T } | { ok: false; err: E };"
+      "text": "type Result<T, E> = { ok: true; data: T } | { ok: false; err: E };"
     },
     {
-      "text": "useEffect(() => { const id = setInterval(tick, 1000); return () => clearInterval(id); }, []);"
+      "text": "useEffect(() => { const id = start(); return () => stop(id); }, []);"
     },
     {
       "text": "match result { Ok(val) => println!(\"{val}\"), Err(e) => eprintln!(\"{e}\") }"

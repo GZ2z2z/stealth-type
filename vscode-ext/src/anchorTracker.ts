@@ -50,14 +50,21 @@ export function applyLineDelta(promptLine: number, changes: LineChangeSpan[]): A
   for (const change of changes) {
     const removedLines = change.endLine - change.startLine + 1;
     const delta = change.newLineCount - removedLines;
-    const endsAtPromptCol0 = change.endLine === promptLine && change.endCharacter === 0;
+    const startsAtCol0 = change.startCharacter === undefined || change.startCharacter === 0;
+    const endsAtCol0 = change.endCharacter === undefined || change.endCharacter === 0;
+    const deletesWholeLinesAbovePrompt =
+      change.startLine < promptLine &&
+      change.endLine === promptLine &&
+      change.endCharacter === 0 &&
+      startsAtCol0;
     const insertsAtPromptCol0 =
       change.startLine === promptLine &&
       change.endLine === promptLine &&
       change.startCharacter === 0 &&
+      endsAtCol0 &&
       delta > 0;
 
-    if (endsAtPromptCol0 && change.startLine < promptLine) {
+    if (deletesWholeLinesAbovePrompt) {
       totalDelta += delta;
       continue;
     }
@@ -67,13 +74,17 @@ export function applyLineDelta(promptLine: number, changes: LineChangeSpan[]): A
       continue;
     }
 
-    // A multi-line deletion spanning strictly into or across the anchor block invalidates it
-    if (removedLines > 1 && change.startLine <= inputLine && change.endLine >= promptLine) {
-      return {
-        promptLine,
-        inputLine,
-        invalidated: true
-      };
+    const overlapsAnchor = change.startLine <= inputLine && change.endLine >= promptLine;
+    if (overlapsAnchor) {
+      // Any multi-line deletion/merge or line-splitting insertion across the 2-line anchor block invalidates it
+      if (removedLines > 1 || delta !== 0) {
+        return {
+          promptLine,
+          inputLine,
+          invalidated: true
+        };
+      }
+      continue;
     }
 
     if (change.endLine < promptLine) {
@@ -81,12 +92,29 @@ export function applyLineDelta(promptLine: number, changes: LineChangeSpan[]): A
     }
   }
 
-  const nextPrompt = Math.max(0, promptLine + totalDelta);
+  const nextPrompt = promptLine + totalDelta;
+  if (nextPrompt < 0) {
+    return {
+      promptLine,
+      inputLine,
+      invalidated: true
+    };
+  }
   return {
     promptLine: nextPrompt,
     inputLine: nextPrompt + 1,
     invalidated: false
   };
+}
+
+export function affectsAnchorLineContent(promptLine: number, changes: LineChangeSpan[]): boolean {
+  const inputLine = promptLine + 1;
+  for (const change of changes) {
+    if (change.startLine <= inputLine && change.endLine >= promptLine) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isCursorOnInputLine(

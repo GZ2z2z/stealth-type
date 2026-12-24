@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "outDir": "out",
+    "rootDir": ".",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "noEmit": false
+  },
+  "include": [
+    "src/types.ts",
+    "src/previewData.ts",
+    "src/utils/**/*.ts",
+    "src/typing/**/*.ts",
+    "test/**/*.d.ts",
+    "test/**/*.test.ts"
+  ]
+}

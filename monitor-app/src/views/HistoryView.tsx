@@ -1,140 +1,387 @@
-import { Fragment, useEffect, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { LineDetailRow, SessionSummaryRow } from '../types';
+import {
+  classifySessionSource,
+  formatDateTime,
+  formatDuration,
+  formatFixed,
+  formatPercent
+} from '../utils/dashboard';
 
 interface HistoryViewProps {
-  sessions: SessionSummaryRow[];
   statsVersion: number;
 }
 
-function formatDateTime(ts: number): string {
-  const d = new Date(ts);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${y}-${m}-${day} ${hh}:${mm}`;
-}
+type SourceFilter = 'all' | 'desktop' | 'vscode';
 
-function formatDuration(ms: number): string {
-  const secs = Math.max(0, Math.round(ms / 1000));
-  const m = Math.floor(secs / 60);
-  const s = secs % 60;
-  return m > 0 ? `${m}分${s}秒` : `${s}秒`;
-}
+const PAGE_SIZE = 25;
 
-export function HistoryView({ sessions, statsVersion }: HistoryViewProps) {
+export function HistoryView({ statsVersion }: HistoryViewProps) {
+  const [sessions, setSessions] = useState<SessionSummaryRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [bankFilter, setBankFilter] = useState<string>('all');
+
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, LineDetailRow[]>>({});
+  const [detailLoading, setDetailLoading] = useState<Record<string, boolean>>({});
+  const [detailError, setDetailError] = useState<Record<string, string | null>>({});
+
+  const reqSeqRef = useRef(0);
+  const loadedCountRef = useRef(PAGE_SIZE);
+
+  const fetchFirstPage = useCallback(async (targetCount: number) => {
+    const reqId = ++reqSeqRef.current;
+    const clamped = Math.min(199, Math.max(PAGE_SIZE, targetCount));
+    setLoading(true);
+    try {
+      const rows = await api.getSessions(clamped + 1, 0);
+      if (reqId !== reqSeqRef.current) {
+        return;
+      }
+      const more = rows.length > clamped;
+      const sliced = more ? rows.slice(0, clamped) : rows;
+      setSessions(sliced);
+      setHasMore(more);
+      setListError(null);
+      loadedCountRef.current = Math.max(PAGE_SIZE, sliced.length);
+    } catch (err) {
+      if (reqId === reqSeqRef.current) {
+        setListError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (reqId === reqSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchFirstPage(loadedCountRef.current);
+  }, [statsVersion, fetchFirstPage]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasMore) {
+      return;
+    }
+    setLoadingMore(true);
+    try {
+      const offset = sessions.length;
+      const rows = await api.getSessions(PAGE_SIZE + 1, offset);
+      const more = rows.length > PAGE_SIZE;
+      const sliced = more ? rows.slice(0, PAGE_SIZE) : rows;
+      setSessions((prev) => {
+        const seen = new Set(prev.map((s) => s.id));
+        const next = [...prev];
+        for (const row of sliced) {
+          if (!seen.has(row.id)) {
+            next.push(row);
+          }
+        }
+        loadedCountRef.current = next.length;
+        return next;
+      });
+      setHasMore(more);
+      setListError(null);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const fetchSessionDetail = useCallback(async (sessionId: string) => {
+    setDetailLoading((prev) => ({ ...prev, [sessionId]: true }));
+    setDetailError((prev) => ({ ...prev, [sessionId]: null }));
+    try {
+      const rows = await api.getSessionDetail(sessionId);
+      setDetails((prev) => ({ ...prev, [sessionId]: rows }));
+    } catch (err) {
+      setDetailError((prev) => ({
+        ...prev,
+        [sessionId]: err instanceof Error ? err.message : String(err)
+      }));
+    } finally {
+      setDetailLoading((prev) => ({ ...prev, [sessionId]: false }));
+    }
+  }, []);
 
   // Refresh currently expanded session whenever stats update
   useEffect(() => {
     if (!expandedId) {
       return;
     }
-    void api.getSessionDetail(expandedId)
-      .then((rows) => setDetails((prev) => ({ ...prev, [expandedId]: rows })))
-      .catch(() => {});
-  }, [expandedId, statsVersion]);
+    void fetchSessionDetail(expandedId);
+  }, [expandedId, statsVersion, fetchSessionDetail]);
 
-  const toggleRow = async (id: string) => {
+  const toggleRow = (id: string) => {
     if (expandedId === id) {
       setExpandedId(null);
       return;
     }
     setExpandedId(id);
-    try {
-      const rows = await api.getSessionDetail(id);
-      setDetails((prev) => ({ ...prev, [id]: rows }));
-    } catch {
-      // Ignore transient read error
-    }
   };
+
+  const bankOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sessions) {
+      if (!map.has(s.bankId)) {
+        map.set(s.bankId, s.bankName);
+      }
+    }
+    return Array.from(map.entries());
+  }, [sessions]);
+
+  const filteredSessions = useMemo(() => {
+    return sessions.filter((s) => {
+      if (sourceFilter !== 'all' && classifySessionSource(s.languageId) !== sourceFilter) {
+        return false;
+      }
+      if (bankFilter !== 'all' && s.bankId !== bankFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [sessions, sourceFilter, bankFilter]);
 
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">历史记录</h1>
-          <p className="page-sub">点击任意练习会话展开逐行明细与修正统计</p>
+          <p className="page-sub">点击任意练习会话展开逐行明细与修正统计，支持来源与词库筛选</p>
+        </div>
+
+        <div className="page-header-actions">
+          <div className="segmented" role="tablist" aria-label="来源筛选">
+            {([
+              { id: 'all', label: '全部来源' },
+              { id: 'desktop', label: '桌面练习' },
+              { id: 'vscode', label: 'VS Code' }
+            ] as const).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={sourceFilter === opt.id}
+                className={sourceFilter === opt.id ? 'active' : ''}
+                onClick={() => setSourceFilter(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {bankOptions.length > 0 && (
+            <select
+              className="pv-select"
+              aria-label="按词库筛选历史会话"
+              value={bankFilter}
+              onChange={(e) => setBankFilter(e.target.value)}
+            >
+              <option value="all">全部词库</option>
+              {bankOptions.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
+      {listError && (
+        <div className="inline-alert is-error" role="alert">
+          <span>历史会话加载失败：{listError}</span>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void fetchFirstPage(loadedCountRef.current)}
+          >
+            重试
+          </button>
+        </div>
+      )}
+
       <div className="card">
-        {sessions.length === 0 ? (
-          <div className="empty-state">暂无历史会话记录</div>
+        {loading && sessions.length === 0 ? (
+          <div className="empty-state">正在加载历史记录…</div>
+        ) : filteredSessions.length === 0 ? (
+          <div className="empty-state">
+            {sessions.length === 0 ? '暂无历史会话记录' : '当前筛选条件下暂无匹配会话'}
+          </div>
         ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>时间</th>
-                <th>词库</th>
-                <th>有效时长</th>
-                <th>击键数</th>
-                <th>速度 (CPM / WPM)</th>
-                <th>一次准确率</th>
-                <th>错敲 / 修正</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => {
-                const isOpen = expandedId === s.id;
-                const lineRows = details[s.id] ?? [];
-                return (
-                  <Fragment key={s.id}>
-                    <tr className="clickable" onClick={() => void toggleRow(s.id)}>
-                      <td>{formatDateTime(s.startedAt)}</td>
-                      <td style={{ fontWeight: 600 }}>{s.bankName}</td>
-                      <td>{formatDuration(s.durationMs)}</td>
-                      <td>{s.totalChars}</td>
-                      <td>{Math.round(s.avgCpm)} / {s.avgWpm.toFixed(1)}</td>
-                      <td style={{ color: s.accuracy >= 0.95 ? 'var(--green)' : s.accuracy >= 0.85 ? 'var(--amber)' : 'var(--red)' }}>
-                        {(s.accuracy * 100).toFixed(1)}%
-                      </td>
-                      <td>{s.errorCount} / {s.correctedCount}</td>
-                    </tr>
-                    {isOpen && (
-                      <tr>
-                        <td colSpan={7} style={{ background: 'var(--bg-subtle)', padding: '12px 16px' }}>
-                          {lineRows.length === 0 ? (
-                            <div style={{ color: 'var(--text-muted)' }}>该会话暂无已完成整行记录</div>
-                          ) : (
-                            <table className="data-table">
-                              <thead>
-                                <tr>
-                                  <th>题面</th>
-                                  <th>一次对</th>
-                                  <th>修正后</th>
-                                  <th>错敲次数</th>
-                                  <th>击键准确率</th>
-                                  <th>CPM</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {lineRows.map((l) => (
-                                  <tr key={l.id}>
-                                    <td style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={l.promptText}>
-                                      {l.promptText}
-                                    </td>
-                                    <td style={{ color: 'var(--green)' }}>{l.firstTryCorrect}</td>
-                                    <td style={{ color: l.correctedCount > 0 ? 'var(--amber)' : 'var(--text-muted)' }}>{l.correctedCount}</td>
-                                    <td style={{ color: l.errorCount > 0 ? 'var(--red)' : 'var(--text-muted)' }}>{l.errorCount}</td>
-                                    <td>{(l.keystrokeAccuracy * 100).toFixed(1)}%</td>
-                                    <td>{Math.round(l.cpm)}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          )}
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
+          <>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>时间</th>
+                    <th>词库 / 来源</th>
+                    <th>有效时长</th>
+                    <th>总击键 / 字符</th>
+                    <th>速度 (CPM / WPM)</th>
+                    <th>一次 / 击键准度</th>
+                    <th>错敲 / 修正</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSessions.map((s) => {
+                    const isOpen = expandedId === s.id;
+                    const lineRows = details[s.id];
+                    const isDetailLoading = Boolean(detailLoading[s.id]);
+                    const errMsg = detailError[s.id];
+                    const source = classifySessionSource(s.languageId);
+                    const accClass =
+                      s.accuracy >= 0.95 ? 'text-good' : s.accuracy >= 0.85 ? 'text-warn' : 'text-bad';
+
+                    return (
+                      <Fragment key={s.id}>
+                        <tr className="clickable" onClick={() => toggleRow(s.id)}>
+                          <td>
+                            <button
+                              type="button"
+                              className="history-expand-btn"
+                              aria-expanded={isOpen}
+                              aria-label={`${isOpen ? '收起' : '展开'} ${formatDateTime(s.startedAt)} ${s.bankName} 逐行明细`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleRow(s.id);
+                              }}
+                            >
+                              <ChevronRight
+                                size={15}
+                                className={`history-chevron ${isOpen ? 'is-open' : ''}`}
+                                aria-hidden="true"
+                              />
+                              <span>{formatDateTime(s.startedAt)}</span>
+                            </button>
+                          </td>
+                          <td>
+                            <div className="history-bank-cell">
+                              <span style={{ fontWeight: 600 }}>{s.bankName}</span>
+                              <span className={`source-badge is-${source}`}>
+                                {source === 'desktop' ? '桌面' : 'VS Code'}
+                              </span>
+                            </div>
+                          </td>
+                          <td>{formatDuration(s.durationMs)}</td>
+                          <td>
+                            {s.totalKeystrokes.toLocaleString()}
+                            <span className="text-muted"> / {s.totalChars.toLocaleString()}</span>
+                          </td>
+                          <td>
+                            {Math.round(s.avgCpm)} / {formatFixed(s.avgWpm)}
+                          </td>
+                          <td>
+                            <span className={accClass}>{formatPercent(s.accuracy)}</span>
+                            <span className="text-muted"> / {formatPercent(s.keystrokeAccuracy)}</span>
+                          </td>
+                          <td>
+                            <span className={s.errorCount > 0 ? 'text-bad' : 'text-muted'}>
+                              {s.errorCount}
+                            </span>
+                            <span className="text-muted"> / {s.correctedCount}</span>
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr>
+                            <td colSpan={7} className="history-detail-cell">
+                              {isDetailLoading && !lineRows ? (
+                                <div className="text-muted">正在加载逐行明细…</div>
+                              ) : errMsg ? (
+                                <div className="inline-alert is-error" style={{ marginBottom: 0 }}>
+                                  <span>加载逐行明细失败：{errMsg}</span>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() => void fetchSessionDetail(s.id)}
+                                  >
+                                    重试
+                                  </button>
+                                </div>
+                              ) : !lineRows || lineRows.length === 0 ? (
+                                <div className="text-muted">该会话暂无已完成整行记录</div>
+                              ) : (
+                                <div className="table-scroll">
+                                  <table className="data-table">
+                                    <thead>
+                                      <tr>
+                                        <th>题面</th>
+                                        <th>一次对</th>
+                                        <th>修正后</th>
+                                        <th>错敲</th>
+                                        <th>一次 / 击键准度</th>
+                                        <th>CPM</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {lineRows.map((l) => (
+                                        <tr key={l.id}>
+                                          <td
+                                            style={{
+                                              maxWidth: 320,
+                                              overflow: 'hidden',
+                                              textOverflow: 'ellipsis',
+                                              whiteSpace: 'nowrap'
+                                            }}
+                                            title={l.promptText}
+                                          >
+                                            {l.promptText}
+                                          </td>
+                                          <td className="text-good">{l.firstTryCorrect}</td>
+                                          <td className={l.correctedCount > 0 ? 'text-warn' : 'text-muted'}>
+                                            {l.correctedCount}
+                                          </td>
+                                          <td className={l.errorCount > 0 ? 'text-bad' : 'text-muted'}>
+                                            {l.errorCount}
+                                          </td>
+                                          <td>
+                                            <span>{formatPercent(l.accuracy)}</span>
+                                            <span className="text-muted">
+                                              {' '}
+                                              / {formatPercent(l.keystrokeAccuracy)}
+                                            </span>
+                                          </td>
+                                          <td>{Math.round(l.cpm)}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="history-footer tabular">
+              <span className="text-muted">
+                已显示 {filteredSessions.length} 条（已加载 {sessions.length} 条会话）
+              </span>
+              {hasMore && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={loadingMore}
+                  onClick={() => void handleLoadMore()}
+                >
+                  {loadingMore ? '加载中…' : `加载更多（每次 ${PAGE_SIZE} 条）`}
+                </button>
+              )}
+            </div>
+          </>
         )}
       </div>
     </div>

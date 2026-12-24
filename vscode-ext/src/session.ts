@@ -2,7 +2,8 @@ import { FingerCode, getFingerInfo, isPossibleShiftMiss } from './fingerMap';
 import { buildLineView, CharState, LineView } from './layout';
 import { WordbankItem } from './wordbanks';
 
-const IDLE_PAUSE_THRESHOLD_MS = 5000;
+export const IDLE_PAUSE_THRESHOLD_MS = 5000;
+const MAX_BURST_CHARS = 12;
 
 export interface KeystrokeEventData {
   bankId: string;
@@ -23,6 +24,7 @@ export interface KeystrokeEventData {
 
 export interface LineCompleteEventData {
   bankId: string;
+  lineId: string;
   promptText: string;
   targetText: string;
   charCount: number;
@@ -72,6 +74,7 @@ export class TypingSession {
 
   private item: WordbankItem | null = null;
   private lineId = '';
+  private tokenTextByIdx: Array<string | undefined> = [];
   private cursorIndex = 0;
   private typedChars: string[] = [];
   private states: CharState[] = [];
@@ -80,6 +83,7 @@ export class TypingSession {
   private lineKeystrokes = 0;
   private lineErrors = 0;
   private lineActiveMs = 0;
+  private lineFinalized = false;
   private lastKeyTs: number | null = null;
   private inBackspaceStreak = false;
   private lineErrorLags: number[] = [];
@@ -89,6 +93,7 @@ export class TypingSession {
   private sessionKeystrokes = 0;
   private sessionErrors = 0;
   private sessionCorrected = 0;
+  private sessionUnfixedMissed = 0;
 
   constructor(bankId: string, bankName: string, nowFn: () => number = () => Date.now()) {
     this.bankId = bankId;
@@ -99,16 +104,28 @@ export class TypingSession {
   public startLine(item: WordbankItem, lineId: string): void {
     this.item = item;
     this.lineId = lineId;
+    this.tokenTextByIdx = [];
+    for (const tok of item.tokens) {
+      const label = tok.kind === 'space' ? undefined : tok.display;
+      for (let i = 0; i < tok.keys.length; i++) {
+        this.tokenTextByIdx.push(label);
+      }
+    }
     this.cursorIndex = 0;
     this.typedChars = [];
-    this.states = new Array(item.targetText.length).fill('pending');
+    this.states = Array.from({ length: item.targetText.length }, () => 'pending');
     this.missedIndices.clear();
     this.lineKeystrokes = 0;
     this.lineErrors = 0;
     this.lineActiveMs = 0;
+    this.lineFinalized = false;
     this.lastKeyTs = null;
     this.inBackspaceStreak = false;
     this.lineErrorLags = [];
+  }
+
+  public pause(): void {
+    this.lastKeyTs = null;
   }
 
   public getCurrentItem(): WordbankItem | null {
@@ -124,24 +141,39 @@ export class TypingSession {
 
   public getLiveCpm(): number {
     let currentCorrect = 0;
-    if (this.item) {
+    if (this.item && !this.lineFinalized) {
       for (let i = 0; i < this.cursorIndex; i++) {
         if (this.typedChars[i] === this.item.targetText[i]) {
           currentCorrect++;
         }
       }
     }
-    const totalChars = this.sessionChars + currentCorrect;
-    const totalMs = this.sessionDurationMs + this.lineActiveMs;
+    const totalChars = this.lineFinalized ? this.sessionChars : this.sessionChars + currentCorrect;
+    const totalMs = this.lineFinalized ? this.sessionDurationMs : this.sessionDurationMs + this.lineActiveMs;
     return calcCpm(totalChars, totalMs);
   }
 
   public handleBackspace(): boolean {
-    if (!this.item || this.cursorIndex <= 0) {
+    if (!this.item || this.lineFinalized || this.cursorIndex <= 0) {
       return false;
     }
+    const now = this.nowFn();
+    if (this.lastKeyTs !== null) {
+      const delta = Math.max(0, now - this.lastKeyTs);
+      if (delta <= IDLE_PAUSE_THRESHOLD_MS) {
+        this.lineActiveMs += delta;
+      }
+    }
+    this.lastKeyTs = now;
+
     if (!this.inBackspaceStreak) {
-      const earliestErr = this.states.slice(0, this.cursorIndex).indexOf('error');
+      let earliestErr = -1;
+      for (let i = 0; i < this.cursorIndex; i++) {
+        if (this.states[i] === 'error') {
+          earliestErr = i;
+          break;
+        }
+      }
       if (earliestErr !== -1) {
         this.lineErrorLags.push(this.cursorIndex - earliestErr);
       }
@@ -154,6 +186,12 @@ export class TypingSession {
   }
 
   public handleTextBurst(text: string): KeystrokeOutcome[] {
+    if (text.length === 0) {
+      return [];
+    }
+    if (text.length > MAX_BURST_CHARS || /[\r\n]/.test(text)) {
+      return [{ accepted: false, ignored: true, lineCompleted: false }];
+    }
     const outcomes: KeystrokeOutcome[] = [];
     for (const ch of text) {
       const outcome = this.handleInput(ch);
@@ -165,23 +203,8 @@ export class TypingSession {
     return outcomes;
   }
 
-  private findTokenText(keyIdx: number): string | undefined {
-    if (!this.item) {
-      return undefined;
-    }
-    let offset = 0;
-    for (const tok of this.item.tokens) {
-      const end = offset + tok.keys.length;
-      if (keyIdx >= offset && keyIdx < end) {
-        return tok.kind === 'space' ? undefined : tok.display;
-      }
-      offset = end;
-    }
-    return undefined;
-  }
-
   public handleInput(ch: string): KeystrokeOutcome {
-    if (!this.item || this.cursorIndex >= this.item.targetText.length) {
+    if (!this.item || this.lineFinalized || this.cursorIndex >= this.item.targetText.length) {
       return { accepted: false, ignored: true, lineCompleted: false };
     }
     if (ch.length !== 1) {
@@ -214,7 +237,7 @@ export class TypingSession {
       expected !== ' ' &&
       getFingerInfo(prevExpected).finger === fingerInfo.finger;
     const idx = this.cursorIndex;
-    const tokenText = this.findTokenText(idx);
+    const tokenText = this.tokenTextByIdx[idx];
     this.lineKeystrokes++;
 
     // Record actual typed char and advance cursor (user backspaces manually to fix errors)
@@ -260,6 +283,7 @@ export class TypingSession {
 
         const completedLine: LineCompleteEventData = {
           bankId: this.bankId,
+          lineId: this.lineId,
           promptText: this.item.promptText,
           targetText: this.item.targetText,
           charCount,
@@ -280,6 +304,13 @@ export class TypingSession {
         this.sessionKeystrokes += this.lineKeystrokes;
         this.sessionErrors += this.lineErrors;
         this.sessionCorrected += correctedCount;
+
+        // Clear line accumulators so subsequent getLiveCpm() / finishSession() never double-counts
+        this.lineKeystrokes = 0;
+        this.lineErrors = 0;
+        this.lineActiveMs = 0;
+        this.missedIndices.clear();
+        this.lineFinalized = true;
 
         return {
           accepted: true,
@@ -319,7 +350,7 @@ export class TypingSession {
   }
 
   public finishSession(): SessionSummaryData {
-    if (this.item && (this.cursorIndex > 0 || this.lineKeystrokes > 0) && this.cursorIndex < this.item.targetText.length) {
+    if (this.item && !this.lineFinalized && (this.cursorIndex > 0 || this.lineKeystrokes > 0)) {
       let partialCorrect = 0;
       let partialCorrected = 0;
       for (let i = 0; i < this.cursorIndex; i++) {
@@ -330,17 +361,33 @@ export class TypingSession {
           }
         }
       }
+      let unfixedMissed = 0;
+      for (const missedIdx of this.missedIndices) {
+        if (this.states[missedIdx] !== 'corrected') {
+          unfixedMissed++;
+        }
+      }
       this.sessionDurationMs += this.lineActiveMs;
       this.sessionChars += partialCorrect;
       this.sessionKeystrokes += this.lineKeystrokes;
       this.sessionErrors += this.lineErrors;
       this.sessionCorrected += partialCorrected;
+      this.sessionUnfixedMissed += unfixedMissed;
+
+      this.lineKeystrokes = 0;
+      this.lineErrors = 0;
+      this.lineActiveMs = 0;
+      this.missedIndices.clear();
+      this.lineFinalized = true;
     }
 
     const avgCpm = calcCpm(this.sessionChars, this.sessionDurationMs);
     const avgWpm = Math.round((avgCpm / 5) * 10) / 10;
+    const attemptedDistinct = this.sessionChars + this.sessionUnfixedMissed;
     const firstTry = Math.max(0, this.sessionChars - this.sessionCorrected);
-    const accuracy = this.sessionChars > 0 ? firstTry / this.sessionChars : 1;
+    const accuracy = attemptedDistinct > 0
+      ? firstTry / attemptedDistinct
+      : (this.sessionErrors > 0 ? 0 : 1);
     const keystrokeAccuracy = this.sessionKeystrokes > 0
       ? this.sessionChars / this.sessionKeystrokes
       : 1;

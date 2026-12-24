@@ -1,0 +1,565 @@
+import type {
+  AppSettings,
+  DailyPoint,
+  KeyStat,
+  OverviewStats,
+  PrescriptionStep,
+  SpeedUnit,
+  TypingEventPayload
+} from '../types';
+
+export const DAILY_GOAL_CHARS_MIN = 100;
+export const DAILY_GOAL_CHARS_MAX = 500_000;
+export const DAILY_GOAL_MINUTES_MIN = 1;
+export const DAILY_GOAL_MINUTES_MAX = 1440;
+
+export const THEME_STORAGE_KEY = 'stealthtype.resolvedTheme.v1';
+export const PRACTICE_PREFS_STORAGE_KEY = 'stealthtype.practicePrefs.v1';
+export const AUTO_COACH_STORAGE_KEY = 'stealthtype.autoCoach.v1';
+export const SPEED_UNIT_EVENT = 'stealthtype:speed-unit';
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'system',
+  dailyGoalChars: 1500,
+  dailyGoalMinutes: 15,
+  closeToTray: true,
+  autostart: false
+};
+
+export function safeFinite(value: number, fallback = 0): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+export function clampInt(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+export function clampDailyGoalChars(value: number): number {
+  return clampInt(value, DAILY_GOAL_CHARS_MIN, DAILY_GOAL_CHARS_MAX, DEFAULT_SETTINGS.dailyGoalChars);
+}
+
+export function clampDailyGoalMinutes(value: number): number {
+  return clampInt(value, DAILY_GOAL_MINUTES_MIN, DAILY_GOAL_MINUTES_MAX, DEFAULT_SETTINGS.dailyGoalMinutes);
+}
+
+export function sanitizeTheme(value: unknown): AppSettings['theme'] {
+  if (value === 'light' || value === 'dark' || value === 'system') {
+    return value;
+  }
+  return 'system';
+}
+
+export function resolveTheme(theme: AppSettings['theme'], prefersDark: boolean): 'light' | 'dark' {
+  if (theme === 'light' || theme === 'dark') {
+    return theme;
+  }
+  return prefersDark ? 'dark' : 'light';
+}
+
+export function sanitizeSettings(
+  raw: Partial<AppSettings> | null | undefined,
+  fallback: AppSettings = DEFAULT_SETTINGS
+): AppSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...fallback };
+  }
+  return {
+    theme: sanitizeTheme(raw.theme ?? fallback.theme),
+    dailyGoalChars: clampDailyGoalChars(
+      typeof raw.dailyGoalChars === 'number' ? raw.dailyGoalChars : fallback.dailyGoalChars
+    ),
+    dailyGoalMinutes: clampDailyGoalMinutes(
+      typeof raw.dailyGoalMinutes === 'number' ? raw.dailyGoalMinutes : fallback.dailyGoalMinutes
+    ),
+    closeToTray: typeof raw.closeToTray === 'boolean' ? raw.closeToTray : fallback.closeToTray,
+    autostart: typeof raw.autostart === 'boolean' ? raw.autostart : fallback.autostart
+  };
+}
+
+export function sanitizeLocalEvents(
+  events: ReadonlyArray<TypingEventPayload>
+): Array<Record<string, unknown>> {
+  return events.map((ev) => {
+    const { epoch: _epoch, ...rest } = ev;
+    return rest;
+  });
+}
+
+export function readCachedResolvedTheme(): 'light' | 'dark' | null {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return null;
+    }
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    return raw === 'light' || raw === 'dark' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedResolvedTheme(resolved: 'light' | 'dark'): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(THEME_STORAGE_KEY, resolved);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+export function readStoredSpeedUnit(): SpeedUnit {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return 'cpm';
+    }
+    const raw = localStorage.getItem(PRACTICE_PREFS_STORAGE_KEY);
+    if (!raw) {
+      return 'cpm';
+    }
+    const parsed = JSON.parse(raw) as { speedUnit?: unknown };
+    return parsed.speedUnit === 'wpm' ? 'wpm' : 'cpm';
+  } catch {
+    return 'cpm';
+  }
+}
+
+export function writeStoredSpeedUnit(unit: SpeedUnit): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(PRACTICE_PREFS_STORAGE_KEY);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      const next = typeof parsed === 'object' && parsed !== null ? { ...parsed, speedUnit: unit } : { speedUnit: unit };
+      localStorage.setItem(PRACTICE_PREFS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<SpeedUnit>(SPEED_UNIT_EVENT, { detail: unit }));
+  }
+}
+
+export function clearStoredAutoCoach(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(AUTO_COACH_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+export function formatFixed(value: number, digits = 1): string {
+  const safe = safeFinite(value, 0);
+  return safe.toFixed(digits);
+}
+
+export function formatPercent(ratio: number, digits = 1): string {
+  const safe = Math.min(1, Math.max(0, safeFinite(ratio, 0)));
+  return `${(safe * 100).toFixed(digits)}%`;
+}
+
+export function formatDateTime(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) {
+    return '--';
+  }
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) {
+    return '--';
+  }
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}`;
+}
+
+export function formatLastPracticed(ts: number | null, nowYear = new Date().getFullYear()): string {
+  if (!ts || !Number.isFinite(ts) || ts <= 0) {
+    return '尚未练习';
+  }
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) {
+    return '尚未练习';
+  }
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  if (yyyy !== nowYear) {
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+export function formatDuration(ms: number): string {
+  const safe = Math.max(0, safeFinite(ms, 0));
+  const secs = Math.round(safe / 1000);
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return m > 0 ? `${m}分${s}秒` : `${s}秒`;
+}
+
+export function classifySessionSource(languageId: string): 'desktop' | 'vscode' {
+  return languageId === 'stealthtype-studio' ? 'desktop' : 'vscode';
+}
+
+export interface ActivityRingProgress {
+  rawCharPct: number;
+  ringCharPct: number;
+  displayCharPct: number;
+  ringMinPct: number;
+}
+
+export function computeActivityRingProgress(
+  charsDone: number,
+  charsGoal: number,
+  minutesDone: number,
+  minutesGoal: number
+): ActivityRingProgress {
+  const safeChars = Math.max(0, safeFinite(charsDone, 0));
+  const safeCharsGoal = Math.max(0, safeFinite(charsGoal, 0));
+  const safeMins = Math.max(0, safeFinite(minutesDone, 0));
+  const safeMinsGoal = Math.max(0, safeFinite(minutesGoal, 0));
+
+  const rawCharPct = safeCharsGoal > 0 ? safeChars / safeCharsGoal : 0;
+  const rawMinPct = safeMinsGoal > 0 ? safeMins / safeMinsGoal : 0;
+  return {
+    rawCharPct,
+    ringCharPct: Math.min(1, Math.max(0, rawCharPct)),
+    displayCharPct: Math.round(rawCharPct * 100),
+    ringMinPct: Math.min(1, Math.max(0, rawMinPct))
+  };
+}
+
+export function isDailyPointActive(point: DailyPoint): boolean {
+  return safeFinite(point.durationMs) > 0 || safeFinite(point.avgCpm) > 0;
+}
+
+export function hasDailyPractice(point: DailyPoint): boolean {
+  return safeFinite(point.keystrokes) > 0 || isDailyPointActive(point);
+}
+
+export function hasOverviewRangeActivity(data: OverviewStats | null): boolean {
+  if (!data) {
+    return false;
+  }
+  return safeFinite(data.avgCpm) > 0 || data.trendSeries.some(isDailyPointActive);
+}
+
+export function resolvePrescriptionTargetBank(step: PrescriptionStep): string | undefined {
+  if (step.targetBankId && step.targetBankId.trim().length > 0) {
+    return step.targetBankId.trim();
+  }
+  const sc = step.shortcut.trim().toLowerCase();
+  if (sc === 'alt+w') {
+    return 'weak-drill';
+  }
+  if (sc === 'alt+t') {
+    return 'mixed-all';
+  }
+  return undefined;
+}
+
+export interface ChartPoint {
+  x: number;
+  y: number;
+}
+
+export function buildSmoothPath(points: ReadonlyArray<ChartPoint>): string {
+  if (points.length === 0) {
+    return '';
+  }
+  if (points.length === 1) {
+    return `M ${points[0].x} ${points[0].y}`;
+  }
+  let d = `M ${points[0].x} ${points[0].y}`;
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const cx = (prev.x + curr.x) / 2;
+    d += ` C ${cx} ${prev.y}, ${cx} ${curr.y}, ${curr.x} ${curr.y}`;
+  }
+  return d;
+}
+
+export interface SegmentedChartPaths {
+  paths: string[];
+  isolatedPoints: ChartPoint[];
+}
+
+export function buildSegmentedSmoothPaths(
+  points: ReadonlyArray<ChartPoint | null>
+): SegmentedChartPaths {
+  const paths: string[] = [];
+  const isolatedPoints: ChartPoint[] = [];
+  let segment: ChartPoint[] = [];
+
+  const flush = () => {
+    if (segment.length === 1) {
+      isolatedPoints.push(segment[0]);
+    } else if (segment.length > 1) {
+      paths.push(buildSmoothPath(segment));
+    }
+    segment = [];
+  };
+
+  for (const pt of points) {
+    if (pt === null) {
+      flush();
+    } else {
+      segment.push(pt);
+    }
+  }
+  flush();
+
+  return { paths, isolatedPoints };
+}
+
+export function shouldShowXAxisLabel(index: number, total: number, step: number): boolean {
+  if (total <= 1) {
+    return true;
+  }
+  if (index === 0 || index === total - 1) {
+    return true;
+  }
+  if (step <= 0 || index % step !== 0) {
+    return false;
+  }
+  return total - 1 - index >= Math.max(1, Math.ceil(step * 0.6));
+}
+
+export function parseIsoLocalDate(iso: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) {
+    return null;
+  }
+  const year = Number.parseInt(m[1], 10);
+  const month = Number.parseInt(m[2], 10);
+  const day = Number.parseInt(m[3], 10);
+  const d = new Date(year, month - 1, day);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) {
+    return null;
+  }
+  return d;
+}
+
+export interface CalendarGrid {
+  columns: Array<Array<DailyPoint | null>>;
+  monthLabels: Array<{ colIndex: number; label: string }>;
+}
+
+export function buildCalendarColumns(data: ReadonlyArray<DailyPoint>): CalendarGrid {
+  if (data.length === 0) {
+    return { columns: [], monthLabels: [] };
+  }
+  const firstDate = parseIsoLocalDate(data[0].date);
+  const startWeekday = firstDate ? firstDate.getDay() : 0; // 0 = Sun .. 6 = Sat
+
+  const padded: Array<DailyPoint | null> = [];
+  for (let i = 0; i < startWeekday; i += 1) {
+    padded.push(null);
+  }
+  for (const item of data) {
+    padded.push(item);
+  }
+  while (padded.length % 7 !== 0) {
+    padded.push(null);
+  }
+
+  const columns: Array<Array<DailyPoint | null>> = [];
+  for (let i = 0; i < padded.length; i += 7) {
+    columns.push(padded.slice(i, i + 7));
+  }
+
+  const monthLabels: Array<{ colIndex: number; label: string }> = [];
+  let lastMonth = -1;
+  let lastLabelCol = -4;
+  for (let ci = 0; ci < columns.length; ci += 1) {
+    const firstNonNull = columns[ci].find((cell): cell is DailyPoint => cell !== null);
+    if (!firstNonNull) {
+      continue;
+    }
+    const d = parseIsoLocalDate(firstNonNull.date);
+    if (!d) {
+      continue;
+    }
+    const month = d.getMonth() + 1;
+    if (month !== lastMonth) {
+      if (ci - lastLabelCol >= 3) {
+        monthLabels.push({ colIndex: ci, label: `${month}月` });
+        lastLabelCol = ci;
+      }
+      lastMonth = month;
+    }
+  }
+
+  return { columns, monthLabels };
+}
+
+export function getHeatmapLevel(count: number, maxVal: number): 0 | 1 | 2 | 3 | 4 {
+  const safeCount = safeFinite(count, 0);
+  if (safeCount <= 0) {
+    return 0;
+  }
+  const denom = Math.max(1, safeFinite(maxVal, 1));
+  const ratio = safeCount / denom;
+  if (ratio < 0.25) return 1;
+  if (ratio < 0.5) return 2;
+  if (ratio < 0.78) return 3;
+  return 4;
+}
+
+export interface AnsiHeatmapKeyDef {
+  id: string;
+  label: string;
+  sub?: string;
+  match?: readonly string[];
+  finger?: string;
+  u: number;
+  decorative?: boolean;
+}
+
+export const ANSI_HEATMAP_ROWS: ReadonlyArray<ReadonlyArray<AnsiHeatmapKeyDef>> = [
+  [
+    { id: '`', label: '`', sub: '~', match: ['`', '~'], finger: '左1', u: 1 },
+    { id: '1', label: '1', sub: '!', match: ['1', '!'], finger: '左1', u: 1 },
+    { id: '2', label: '2', sub: '@', match: ['2', '@'], finger: '左2', u: 1 },
+    { id: '3', label: '3', sub: '#', match: ['3', '#'], finger: '左3', u: 1 },
+    { id: '4', label: '4', sub: '$', match: ['4', '$'], finger: '左4', u: 1 },
+    { id: '5', label: '5', sub: '%', match: ['5', '%'], finger: '左4', u: 1 },
+    { id: '6', label: '6', sub: '^', match: ['6', '^'], finger: '右2', u: 1 },
+    { id: '7', label: '7', sub: '&', match: ['7', '&'], finger: '右2', u: 1 },
+    { id: '8', label: '8', sub: '*', match: ['8', '*'], finger: '右3', u: 1 },
+    { id: '9', label: '9', sub: '(', match: ['9', '('], finger: '右4', u: 1 },
+    { id: '0', label: '0', sub: ')', match: ['0', ')'], finger: '右5', u: 1 },
+    { id: '-', label: '-', sub: '_', match: ['-', '_'], finger: '右5', u: 1 },
+    { id: '=', label: '=', sub: '+', match: ['=', '+'], finger: '右5', u: 1 },
+    { id: 'backspace', label: '⌫', u: 2, decorative: true }
+  ],
+  [
+    { id: 'tab', label: 'Tab', u: 1.5, decorative: true },
+    { id: 'q', label: 'Q', match: ['q', 'Q'], finger: '左1', u: 1 },
+    { id: 'w', label: 'W', match: ['w', 'W'], finger: '左2', u: 1 },
+    { id: 'e', label: 'E', match: ['e', 'E'], finger: '左3', u: 1 },
+    { id: 'r', label: 'R', match: ['r', 'R'], finger: '左4', u: 1 },
+    { id: 't', label: 'T', match: ['t', 'T'], finger: '左4', u: 1 },
+    { id: 'y', label: 'Y', match: ['y', 'Y'], finger: '右2', u: 1 },
+    { id: 'u', label: 'U', match: ['u', 'U'], finger: '右2', u: 1 },
+    { id: 'i', label: 'I', match: ['i', 'I'], finger: '右3', u: 1 },
+    { id: 'o', label: 'O', match: ['o', 'O'], finger: '右4', u: 1 },
+    { id: 'p', label: 'P', match: ['p', 'P'], finger: '右5', u: 1 },
+    { id: '[', label: '[', sub: '{', match: ['[', '{'], finger: '右5', u: 1 },
+    { id: ']', label: ']', sub: '}', match: [']', '}'], finger: '右5', u: 1 },
+    { id: '\\', label: '\\', sub: '|', match: ['\\', '|'], finger: '右5', u: 1.5 }
+  ],
+  [
+    { id: 'caps', label: 'Caps', u: 1.75, decorative: true },
+    { id: 'a', label: 'A', match: ['a', 'A'], finger: '左1', u: 1 },
+    { id: 's', label: 'S', match: ['s', 'S'], finger: '左2', u: 1 },
+    { id: 'd', label: 'D', match: ['d', 'D'], finger: '左3', u: 1 },
+    { id: 'f', label: 'F', match: ['f', 'F'], finger: '左4', u: 1 },
+    { id: 'g', label: 'G', match: ['g', 'G'], finger: '左4', u: 1 },
+    { id: 'h', label: 'H', match: ['h', 'H'], finger: '右2', u: 1 },
+    { id: 'j', label: 'J', match: ['j', 'J'], finger: '右2', u: 1 },
+    { id: 'k', label: 'K', match: ['k', 'K'], finger: '右3', u: 1 },
+    { id: 'l', label: 'L', match: ['l', 'L'], finger: '右4', u: 1 },
+    { id: ';', label: ';', sub: ':', match: [';', ':'], finger: '右5', u: 1 },
+    { id: "'", label: "'", sub: '"', match: ["'", '"'], finger: '右5', u: 1 },
+    { id: 'enter', label: 'Enter', u: 2.25, decorative: true }
+  ],
+  [
+    { id: 'shift-left', label: 'Shift', u: 2.25, decorative: true },
+    { id: 'z', label: 'Z', match: ['z', 'Z'], finger: '左1', u: 1 },
+    { id: 'x', label: 'X', match: ['x', 'X'], finger: '左2', u: 1 },
+    { id: 'c', label: 'C', match: ['c', 'C'], finger: '左3', u: 1 },
+    { id: 'v', label: 'V', match: ['v', 'V'], finger: '左4', u: 1 },
+    { id: 'b', label: 'B', match: ['b', 'B'], finger: '左4', u: 1 },
+    { id: 'n', label: 'N', match: ['n', 'N'], finger: '右2', u: 1 },
+    { id: 'm', label: 'M', match: ['m', 'M'], finger: '右2', u: 1 },
+    { id: ',', label: ',', sub: '<', match: [',', '<'], finger: '右3', u: 1 },
+    { id: '.', label: '.', sub: '>', match: ['.', '>'], finger: '右4', u: 1 },
+    { id: '/', label: '/', sub: '?', match: ['/', '?'], finger: '右5', u: 1 },
+    { id: 'shift-right', label: 'Shift', u: 2.75, decorative: true }
+  ],
+  [
+    { id: 'ctrl-l', label: 'Ctrl', u: 1.25, decorative: true },
+    { id: 'win-l', label: 'Win', u: 1.25, decorative: true },
+    { id: 'alt-l', label: 'Alt', u: 1.25, decorative: true },
+    { id: 'space', label: 'Space', match: [' '], finger: '右1', u: 6.25 },
+    { id: 'alt-r', label: 'Alt', u: 1.25, decorative: true },
+    { id: 'fn', label: 'Fn', u: 1.25, decorative: true },
+    { id: 'menu', label: 'Menu', u: 1.25, decorative: true },
+    { id: 'ctrl-r', label: 'Ctrl', u: 1.25, decorative: true }
+  ]
+];
+
+export interface MergedKeyStat {
+  count: number;
+  err: number;
+  errRate: number;
+  lat: number;
+  hasLatency: boolean;
+}
+
+export function mergeKeyStats(
+  matchChars: ReadonlyArray<string>,
+  byKey: ReadonlyMap<string, KeyStat>
+): MergedKeyStat {
+  let count = 0;
+  let err = 0;
+  let latSum = 0;
+  let latCount = 0;
+  for (const ch of matchChars) {
+    const st = byKey.get(ch);
+    if (!st) {
+      continue;
+    }
+    const c = Math.max(0, safeFinite(st.count, 0));
+    const e = Math.max(0, safeFinite(st.errorCount, 0));
+    const l = safeFinite(st.avgLatencyMs, 0);
+    count += c;
+    err += e;
+    if (l > 0 && c > 0) {
+      latSum += l * c;
+      latCount += c;
+    }
+  }
+  const lat = latCount > 0 ? latSum / latCount : 0;
+  return {
+    count,
+    err,
+    errRate: count > 0 ? err / count : 0,
+    lat,
+    hasLatency: latCount > 0 && lat > 0
+  };
+}
+
+export type KeyHeatTier = 'empty' | 'good' | 'info' | 'warn' | 'bad' | 'severe';
+
+export function getKeyHeatTier(
+  stat: MergedKeyStat,
+  metric: 'errorRate' | 'latency'
+): KeyHeatTier {
+  if (stat.count <= 0) {
+    return 'empty';
+  }
+  if (metric === 'errorRate') {
+    if (stat.errRate === 0) return 'good';
+    if (stat.errRate < 0.06) return 'warn';
+    if (stat.errRate < 0.14) return 'bad';
+    return 'severe';
+  }
+  if (!stat.hasLatency) {
+    return 'empty';
+  }
+  if (stat.lat <= 140) return 'good';
+  if (stat.lat <= 240) return 'info';
+  if (stat.lat <= 380) return 'warn';
+  return 'severe';
+}

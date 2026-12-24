@@ -1,0 +1,419 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  AUTO_COACH_STAGES,
+  AutoCoach,
+  computeDateSeed
+} from '../src/typing/autoCoach';
+import {
+  KEYBOARD_KEYS,
+  KEYBOARD_TOTAL_UNITS,
+  formatFingerInstruction,
+  getFingerInfo,
+  isKnownKeyChar,
+  isOverShiftError,
+  isPossibleShiftMiss,
+  isWrongHandShift,
+  resolvePressedKeyId
+} from '../src/typing/fingerMap';
+import {
+  IDLE_PAUSE_THRESHOLD_MS,
+  SessionEngine
+} from '../src/typing/sessionEngine';
+import { SoundEngine } from '../src/typing/soundEngine';
+import type { WordbankItem } from '../src/types';
+
+function makeItem(text: string): WordbankItem {
+  return {
+    tokens: [{ display: text, keys: text, kind: 'en' }],
+    promptText: text,
+    targetText: text,
+    hanziCount: 0
+  };
+}
+
+describe('SessionEngine', () => {
+  it('tracks clean line completion, lineId parity, combo streak, and speed', () => {
+    let now = 1000;
+    const engine = new SessionEngine('en-tech', '英文工程', {
+      sessionId: 'sess-1',
+      nowFn: () => now
+    });
+    engine.startLine(makeItem('abc'), 'line-1');
+
+    const r1 = engine.handleInput('a');
+    assert.equal(r1.accepted, true);
+    assert.equal(r1.lineCompleted, false);
+    assert.equal(r1.event?.lineId, 'line-1');
+    assert.equal(r1.event?.latencyMs, 0);
+    assert.equal(r1.snapshot.comboStreak, 1);
+
+    now += 250;
+    const r2 = engine.handleInput('b');
+    assert.equal(r2.accepted, true);
+    assert.equal(r2.event?.latencyMs, 250);
+    assert.equal(r2.event?.bigram, 'ab');
+
+    now += 250;
+    const r3 = engine.handleInput('c');
+    assert.equal(r3.accepted, true);
+    assert.equal(r3.lineCompleted, true);
+    assert.equal(r3.completedLine?.lineId, 'line-1');
+    assert.equal(r3.completedLine?.durationMs, 500);
+    assert.equal(r3.completedLine?.accuracy, 1);
+    assert.equal(r3.completedLine?.keystrokeAccuracy, 1);
+    assert.equal(r3.completedLine?.cpm, 360);
+    assert.equal(r3.snapshot.maxStreak, 3);
+  });
+
+  it('sets needsBackspace when parked at line end with an unfixed error and flushes on finishSession()', () => {
+    let now = 2000;
+    const engine = new SessionEngine('num-pure', '纯数字', {
+      sessionId: 'sess-unfixed-end',
+      nowFn: () => now
+    });
+    engine.startLine(makeItem('1234'), 'line-err');
+
+    engine.handleInput('1');
+    now += 200;
+    engine.handleInput('9'); // error at idx 1
+    now += 200;
+    engine.handleInput('3');
+    now += 200;
+    const last = engine.handleInput('4');
+
+    assert.equal(last.lineCompleted, false);
+    assert.equal(last.snapshot.cursorIndex, 4);
+    assert.equal(last.snapshot.hasUnfixedErrors, true);
+    assert.equal(last.snapshot.needsBackspace, true);
+    assert.equal(last.snapshot.expectedChar, null);
+    assert.equal(last.snapshot.accuracy, 0.75);
+
+    // P0 regression: finishSession() must NOT drop full-length unfixed lines!
+    const { summary } = engine.finishSession();
+    assert.equal(summary.totalChars, 3);
+    assert.equal(summary.totalKeystrokes, 4);
+    assert.equal(summary.errorCount, 1);
+    assert.equal(summary.durationMs, 600);
+    assert.equal(summary.accuracy, 0.75);
+
+    // Repeated finishSession() must be idempotent (never double-count)
+    const { summary: again } = engine.finishSession();
+    assert.equal(again.totalChars, 3);
+    assert.equal(again.totalKeystrokes, 4);
+    assert.equal(again.accuracy, 0.75);
+  });
+
+  it('never returns 100% accuracy on all-error sessions and aligns partial accuracy with snapshot', () => {
+    let now = 5000;
+    const engine = new SessionEngine('sym-pure', '纯符号', { nowFn: () => now });
+    engine.startLine(makeItem('[]{}'));
+
+    engine.handleInput('a');
+    now += 150;
+    engine.handleInput('b');
+    now += 150;
+    const snap = engine.handleInput('c').snapshot;
+    assert.equal(snap.accuracy, 0);
+
+    const { summary } = engine.finishSession();
+    assert.equal(summary.totalChars, 0);
+    assert.equal(summary.errorCount, 3);
+    assert.equal(summary.accuracy, 0);
+    assert.equal(summary.keystrokeAccuracy, 0);
+  });
+
+  it('excludes explicit pause() time and updates lastKeyTs on handleBackspace()', () => {
+    let now = 10000;
+    const engine = new SessionEngine('en-common', '英文高频', { nowFn: () => now });
+    engine.startLine(makeItem('abcd'));
+
+    engine.handleInput('a');
+    // Explicit Esc/blur pause for 3000ms (< IDLE_PAUSE_THRESHOLD_MS)
+    engine.pause();
+    now += 3000;
+    const afterPause = engine.handleInput('x'); // error at idx 1
+    assert.equal(afterPause.event?.latencyMs, 0);
+    assert.equal(afterPause.snapshot.sessionDurationMs, 0);
+
+    // Wait 1200ms then Backspace, then wait 180ms and type 'b'
+    now += 1200;
+    const bs = engine.handleBackspace();
+    assert.ok(bs);
+    now += 180;
+    const fixed = engine.handleInput('b');
+    assert.equal(fixed.accepted, true);
+    assert.equal(fixed.event?.wasCorrected, true);
+    // Latency reflects only post-backspace delay (180ms), not the 1380ms combined gap
+    assert.equal(fixed.event?.latencyMs, 180);
+    assert.equal(fixed.snapshot.avgErrorLagChars, 1);
+
+    // Idle > threshold must not inflate duration or latency
+    now += IDLE_PAUSE_THRESHOLD_MS + 1000;
+    const afterIdle = engine.handleInput('c');
+    assert.equal(afterIdle.event?.latencyMs, 0);
+  });
+});
+
+describe('AutoCoach', () => {
+  it('uses canonical Stage 2 bankPool and rotates multi-bank stages deterministically across days', () => {
+    assert.equal(AUTO_COACH_STAGES.length, 7);
+    assert.deepEqual(AUTO_COACH_STAGES[1].bankPool, ['sym-pure', 'pinky-symbols']);
+
+    const dayA = new AutoCoach('2026-12-24');
+    const dayASecond = new AutoCoach('2026-12-24');
+    const dayB = new AutoCoach('2026-12-25');
+
+    assert.equal(computeDateSeed('2026-12-24') + 1, computeDateSeed('2026-12-25'));
+    assert.equal(dayA.getCurrentStage().bankId, dayASecond.getCurrentStage().bankId);
+    // Stage 0 has 2 banks ('num-pure', 'num-ladder') -> consecutive days rotate cleanly
+    assert.notEqual(dayA.getCurrentStage().bankId, dayB.getCurrentStage().bankId);
+
+    // Exact parity with vscode-ext: bankPool[(seed + cycleCount) % bankPool.length] across all stages
+    const seedA = computeDateSeed('2026-12-24');
+    const parityCoach = new AutoCoach('2026-12-24');
+    for (let i = 0; i < AUTO_COACH_STAGES.length; i += 1) {
+      const st = parityCoach.getCurrentStage();
+      const expectedPool = AUTO_COACH_STAGES[i].bankPool;
+      assert.equal(st.bankId, expectedPool[seedA % expectedPool.length]);
+      parityCoach.advanceStage('2026-12-24');
+    }
+  });
+
+  it('completes all 7 daily stages, enters loop pool, and resets cleanly on midnight rollover', () => {
+    const coach = new AutoCoach('2026-12-24');
+    let roundDone = false;
+    let totalLines = 0;
+
+    for (const st of AUTO_COACH_STAGES) {
+      for (let i = 0; i < st.targetLines; i += 1) {
+        const res = coach.recordLineComplete('2026-12-24');
+        totalLines += 1;
+        if (res.dailyRoundCompleted) {
+          roundDone = true;
+        }
+      }
+    }
+
+    assert.equal(totalLines, 23);
+    assert.equal(roundDone, true);
+    assert.equal(coach.getCurrentStage().roundCompleted, true);
+    assert.equal(coach.getCurrentStage().bankId, 'weak-drill');
+
+    // Midnight rollover resets to Stage 0 line 0
+    assert.equal(coach.ensureDate('2026-12-25'), true);
+    const nextDay = coach.getCurrentStage();
+    assert.equal(nextDay.stageIndex, 0);
+    assert.equal(nextDay.lineInStage, 0);
+    assert.equal(nextDay.roundCompleted, false);
+  });
+
+  it('clamps corrupted or out-of-range snapshots safely', () => {
+    const coach = AutoCoach.fromSnapshot(
+      {
+        date: '2026-12-24',
+        stageIndex: 99,
+        lineInStage: 42,
+        roundCompleted: false,
+        cycleCount: -5
+      },
+      '2026-12-24'
+    );
+    const st = coach.getCurrentStage();
+    assert.ok(st.stageIndex >= 0 && st.stageIndex < AUTO_COACH_STAGES.length);
+    assert.ok(st.lineInStage >= 0 && st.lineInStage < st.targetLines);
+    assert.equal(coach.getSnapshot().cycleCount, 0);
+
+    // Stale date snapshot is ignored
+    const stale = AutoCoach.fromSnapshot(
+      {
+        date: '2026-12-20',
+        stageIndex: 4,
+        lineInStage: 2,
+        roundCompleted: true,
+        cycleCount: 3
+      },
+      '2026-12-24'
+    );
+    assert.equal(stale.getCurrentStage().stageIndex, 0);
+    assert.equal(stale.getCurrentStage().roundCompleted, false);
+  });
+});
+
+describe('fingerMap', () => {
+  it('covers all 95 printable ASCII characters and rejects unknown control/non-ASCII chars', () => {
+    const keyIds = new Set(KEYBOARD_KEYS.map((k) => k.id));
+    for (let code = 0x20; code <= 0x7e; code += 1) {
+      const ch = String.fromCharCode(code);
+      assert.equal(isKnownKeyChar(ch), true, `Expected ASCII 0x${code.toString(16)} to be known`);
+      const info = getFingerInfo(ch);
+      assert.equal(info.known, true);
+      assert.ok(keyIds.has(info.baseKey), `Missing baseKey '${info.baseKey}' in KEYBOARD_KEYS`);
+      if (info.shifted) {
+        const expectedShift = info.finger.startsWith('左') ? '右5' : '左1';
+        assert.equal(info.shiftFinger, expectedShift);
+      }
+    }
+
+    assert.equal(isKnownKeyChar('\t'), false);
+    assert.equal(isKnownKeyChar('中'), false);
+    assert.equal(getFingerInfo('\u0007').known, false);
+    assert.equal(formatFingerInstruction('\u0007'), '');
+  });
+
+  it('uses exact 15u ANSI row widths including standard 60% Row 4 (6.25u spacebar)', () => {
+    for (let row = 0; row <= 4; row += 1) {
+      const keys = KEYBOARD_KEYS.filter((k) => k.row === row);
+      const sum = keys.reduce((acc, k) => acc + k.w, 0);
+      assert.equal(sum, KEYBOARD_TOTAL_UNITS, `Row ${row} width mismatch: ${sum}`);
+    }
+    const space = KEYBOARD_KEYS.find((k) => k.id === ' ');
+    assert.equal(space?.w, 6.25);
+  });
+
+  it('resolves Left/Right modifiers via KeyboardEvent.code and includes reach arrows on shifted keys', () => {
+    assert.equal(resolvePressedKeyId('Shift', 'ShiftLeft'), 'shift-left');
+    assert.equal(resolvePressedKeyId('Shift', 'ShiftRight'), 'shift-right');
+    assert.equal(resolvePressedKeyId('Control', 'ControlRight'), 'ctrl-right');
+    assert.equal(resolvePressedKeyId('Alt', 'AltRight'), 'alt-right');
+    assert.equal(resolvePressedKeyId('Backspace', 'Backspace'), 'backspace');
+
+    const bang = formatFingerInstruction('!');
+    assert.ok(bang.includes('↑2'), `Expected reach arrow in shifted caption, got: ${bang}`);
+    const pipe = formatFingerInstruction('|');
+    assert.ok(pipe.includes('↗3'), `Expected reach arrow in shifted caption, got: ${pipe}`);
+
+    assert.equal(isPossibleShiftMiss('!', '1'), true);
+    assert.equal(isPossibleShiftMiss('a', 'A'), false);
+    assert.equal(isOverShiftError('a', 'A'), true);
+    assert.equal(isWrongHandShift('!', 'shift-left').wrong, true);
+    assert.equal(isWrongHandShift('!', 'shift-right').wrong, false);
+    assert.equal(isWrongHandShift('?', 'shift-right').wrong, true);
+    assert.equal(isWrongHandShift('?', 'shift-left').wrong, false);
+  });
+});
+
+describe('SoundEngine', () => {
+  it('handles settings, headless safety, suspended guard, and suspend-on-mute cleanly', () => {
+    const engine = new SoundEngine(false, 2.5, 'click');
+    assert.equal(engine.isEnabled(), false);
+    assert.equal(engine.getVolume(), 1);
+    assert.equal(engine.getProfile(), 'click');
+
+    engine.setVolume(Number.NaN);
+    assert.equal(engine.getVolume(), 0.75);
+
+    // Safe no-op in headless Node without window (throws fail the test)
+    engine.unlock();
+    engine.playKeyClick(false);
+    engine.playBackspace();
+    engine.playErrorThud();
+    engine.playLineComplete();
+    engine.dispose();
+
+    // Test AudioContext lifecycle with a lightweight mock
+    let resumeCalls = 0;
+    let suspendCalls = 0;
+    let closeCalls = 0;
+    let oscStarts = 0;
+    let ctxState: AudioContextState = 'suspended';
+
+    const makeParam = () => ({
+      setValueAtTime() {},
+      linearRampToValueAtTime() {},
+      exponentialRampToValueAtTime() {},
+      setTargetAtTime() {}
+    });
+
+    class MockAudioContext {
+      public sampleRate = 44100;
+      public currentTime = 1.0;
+      public destination = {};
+      public get state(): AudioContextState {
+        return ctxState;
+      }
+      public createGain() {
+        return { gain: makeParam(), connect() {}, disconnect() {} };
+      }
+      public createDynamicsCompressor() {
+        return {
+          threshold: makeParam(),
+          knee: makeParam(),
+          ratio: makeParam(),
+          attack: makeParam(),
+          release: makeParam(),
+          connect() {},
+          disconnect() {}
+        };
+      }
+      public createBuffer(_ch: number, len: number) {
+        const arr = new Float32Array(len);
+        return { getChannelData: () => arr };
+      }
+      public createBufferSource() {
+        return { buffer: null, connect() {}, start() {}, stop() {} };
+      }
+      public createBiquadFilter() {
+        return { type: 'bandpass', frequency: makeParam(), Q: makeParam(), connect() {} };
+      }
+      public createOscillator() {
+        return {
+          type: 'triangle',
+          frequency: makeParam(),
+          connect() {},
+          start() {
+            oscStarts += 1;
+          },
+          stop() {}
+        };
+      }
+      public resume() {
+        resumeCalls += 1;
+        return Promise.resolve();
+      }
+      public suspend() {
+        suspendCalls += 1;
+        ctxState = 'suspended';
+        return Promise.resolve();
+      }
+      public close() {
+        closeCalls += 1;
+        ctxState = 'closed';
+        return Promise.resolve();
+      }
+    }
+
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    (globalThis as unknown as { window: unknown }).window = { AudioContext: MockAudioContext };
+    try {
+      const mockEngine = new SoundEngine(false, 0.8, 'thock');
+      mockEngine.setEnabled(true);
+      assert.equal(resumeCalls, 1);
+
+      // While suspended, playKeyClick must NOT schedule into frozen timeline
+      mockEngine.playKeyClick(false);
+      assert.equal(oscStarts, 0);
+
+      // Once running, synthesis fires cleanly
+      ctxState = 'running';
+      mockEngine.playKeyClick(false);
+      mockEngine.playBackspace();
+      mockEngine.playErrorThud();
+      mockEngine.playLineComplete();
+      assert.equal(oscStarts, 5); // 1 click + 1 backspace + 1 error + 2 chime notes
+
+      // Disabling suspends the active AudioContext
+      mockEngine.setEnabled(false);
+      assert.equal(suspendCalls, 1);
+
+      mockEngine.dispose();
+      assert.equal(closeCalls, 1);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window: unknown }).window = prevWindow;
+      }
+    }
+  });
+});

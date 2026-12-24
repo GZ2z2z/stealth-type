@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { FingerCode, getFingerInfo } from './fingerMap';
-import { PromptToken, Wordbank, WordbankItem } from './wordbanks';
+import { MAX_ITEM_TARGET_LENGTH, MAX_ITEM_TOKENS, PromptToken, Wordbank, WordbankItem } from './wordbanks';
 
 export interface WeakWordStat {
   text: string;
@@ -23,6 +23,7 @@ export interface WeaknessProfile {
 interface RawEvent {
   epoch?: number;
   type?: string;
+  sessionId?: string;
   lineId?: string;
   idx?: number;
   expected?: string;
@@ -35,20 +36,124 @@ interface RawEvent {
   latencyMs?: number;
 }
 
+interface ActiveWordOccurrence {
+  sessionId: string;
+  lineId: string;
+  token: string;
+  hadError: boolean;
+  errorCount: number;
+  hadCorrected: boolean;
+  lastIdx: number | undefined;
+}
+
+interface CacheEntry {
+  size: number;
+  mtimeMs: number;
+  epoch: number;
+  profile: WeaknessProfile;
+}
+
 const DEFAULT_WEAK_FINGERS: FingerCode[] = ['左1', '左2', '右5'];
 const MAX_EVENTS_TO_SCAN = 10000;
 const SRS_GRADUATE_STREAK = 3;
+const TAIL_CHUNK_BYTES = 256 * 1024;
+const MAX_TAIL_BYTES = 8 * 1024 * 1024;
+
+const profileCache = new Map<string, CacheEntry>();
+
+export function clearWeaknessCache(): void {
+  profileCache.clear();
+}
 
 function readEpoch(dataDir: string): number {
   const epochPath = path.join(dataDir, 'reset-epoch');
   try {
-    if (!fs.existsSync(epochPath)) {
-      return 0;
-    }
-    const n = Number.parseInt(fs.readFileSync(epochPath, 'utf8').trim(), 10);
+    const raw = fs.readFileSync(epochPath, 'utf8').trim();
+    const n = Number.parseInt(raw, 10);
     return Number.isFinite(n) && n >= 0 ? n : 0;
   } catch {
     return 0;
+  }
+}
+
+export function readRecentJsonlLines(
+  filePath: string,
+  maxLines: number = MAX_EVENTS_TO_SCAN,
+  maxTailBytes: number = MAX_TAIL_BYTES
+): string[] {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size === 0) {
+      return [];
+    }
+
+    const chunks: Buffer[] = [];
+    let pos = stat.size;
+    let totalRead = 0;
+    let newlineCount = 0;
+    const minPos = Math.max(0, stat.size - maxTailBytes);
+
+    while (pos > minPos && newlineCount <= maxLines + 1) {
+      const toRead = Math.min(TAIL_CHUNK_BYTES, pos - minPos);
+      pos -= toRead;
+      const buf = Buffer.allocUnsafe(toRead);
+      let bytesRead = 0;
+      while (bytesRead < toRead) {
+        const n = fs.readSync(fd, buf, bytesRead, toRead - bytesRead, pos + bytesRead);
+        if (n <= 0) {
+          break;
+        }
+        bytesRead += n;
+      }
+      if (bytesRead === 0) {
+        break;
+      }
+      const slice = bytesRead === toRead ? buf : buf.subarray(0, bytesRead);
+      for (let i = 0; i < slice.length; i++) {
+        if (slice[i] === 0x0a) {
+          newlineCount++;
+        }
+      }
+      chunks.push(slice);
+      totalRead += bytesRead;
+      if (totalRead >= maxTailBytes) {
+        break;
+      }
+    }
+
+    if (chunks.length === 0) {
+      return [];
+    }
+
+    chunks.reverse();
+    let combined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+
+    // If we started mid-file, discard bytes up through the first newline so we never slice UTF-8 or JSON mid-line
+    if (pos > 0) {
+      const firstNl = combined.indexOf(0x0a);
+      if (firstNl === -1) {
+        return [];
+      }
+      combined = combined.subarray(firstNl + 1);
+    }
+
+    const lines = combined.toString('utf8').split('\n');
+    if (lines.length > maxLines) {
+      return lines.slice(lines.length - maxLines);
+    }
+    return lines;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
   }
 }
 
@@ -63,14 +168,38 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
 
   let lastLineId = '';
   let lastExpected = '';
+  let lastIdx: number | undefined;
+  let activeOcc: ActiveWordOccurrence | null = null;
+
+  const commitOccurrence = (): void => {
+    if (!activeOcc) {
+      return;
+    }
+    const rec = wordSrs.get(activeOcc.token) ?? { missCount: 0, cleanStreak: 0, everMissed: false };
+    if (activeOcc.hadError) {
+      rec.everMissed = true;
+      rec.missCount += activeOcc.errorCount;
+      rec.cleanStreak = 0;
+    } else if (!activeOcc.hadCorrected && rec.everMissed) {
+      rec.cleanStreak++;
+    }
+    wordSrs.set(activeOcc.token, rec);
+    activeOcc = null;
+  };
 
   for (const ev of events) {
-    if (ev.type !== 'keystroke' || typeof ev.expected !== 'string' || ev.expected.length === 0) {
+    if (ev.type !== 'keystroke') {
+      if (ev.type === 'line_complete' || ev.type === 'session_end' || ev.type === 'session_start') {
+        commitOccurrence();
+      }
+      continue;
+    }
+    if (typeof ev.expected !== 'string' || ev.expected.length === 0) {
       continue;
     }
     totalKeystrokes++;
     const isErr = ev.correct === false;
-    const isClean = ev.correct === true && ev.wasCorrected !== true;
+    const isCorrected = ev.wasCorrected === true;
     if (isErr) {
       totalErrors++;
     }
@@ -90,9 +219,12 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
     }
     keyMap.set(ev.expected, ksRec);
 
-    // Bigram stats (use explicit bigram field, else infer from consecutive events on same lineId)
+    const evIdx = typeof ev.idx === 'number' && Number.isFinite(ev.idx) ? ev.idx : undefined;
+
+    // Bigram stats (use explicit bigram field, else infer from consecutive indices on same lineId)
     let pair = typeof ev.bigram === 'string' && ev.bigram.length === 2 ? ev.bigram : '';
-    if (!pair && ev.lineId && ev.lineId === lastLineId && lastExpected.length === 1) {
+    const adjacentIdx = evIdx === undefined || lastIdx === undefined || evIdx === lastIdx + 1;
+    if (!pair && ev.lineId && ev.lineId === lastLineId && lastExpected.length === 1 && adjacentIdx) {
       pair = `${lastExpected}${ev.expected}`;
     }
     if (pair.length === 2) {
@@ -116,23 +248,55 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
       lastLineId = ev.lineId;
     }
     lastExpected = ev.expected;
+    lastIdx = evIdx;
 
-    // SRS mastery tracking per missed token/word
-    if (typeof ev.tokenText === 'string') {
-      const tok = ev.tokenText.trim();
-      if (tok.length > 0) {
-        const rec = wordSrs.get(tok) ?? { missCount: 0, cleanStreak: 0, everMissed: false };
-        if (isErr) {
-          rec.everMissed = true;
-          rec.missCount++;
-          rec.cleanStreak = 0;
-        } else if (isClean && rec.everMissed) {
-          rec.cleanStreak++;
+    // Per-word-occurrence SRS mastery tracking
+    const tok = typeof ev.tokenText === 'string' ? ev.tokenText.trim() : '';
+    if (tok.length === 0) {
+      commitOccurrence();
+    } else {
+      const evSession = typeof ev.sessionId === 'string' ? ev.sessionId : '';
+      const evLine = typeof ev.lineId === 'string' ? ev.lineId : '';
+      let sameOcc =
+        activeOcc !== null &&
+        activeOcc.token === tok &&
+        activeOcc.sessionId === evSession &&
+        activeOcc.lineId === evLine;
+
+      if (sameOcc && activeOcc !== null && evLine === '') {
+        // Synthetic events without lineId: treat sequential increasing idx or error/correction retry as one occurrence
+        if (evIdx === undefined || activeOcc.lastIdx === undefined) {
+          sameOcc = false;
+        } else {
+          sameOcc = evIdx > activeOcc.lastIdx || isErr || isCorrected;
         }
-        wordSrs.set(tok, rec);
+      }
+
+      if (!sameOcc) {
+        commitOccurrence();
+        activeOcc = {
+          sessionId: evSession,
+          lineId: evLine,
+          token: tok,
+          hadError: isErr,
+          errorCount: isErr ? 1 : 0,
+          hadCorrected: isCorrected,
+          lastIdx: evIdx
+        };
+      } else if (activeOcc !== null) {
+        if (isErr) {
+          activeOcc.hadError = true;
+          activeOcc.errorCount++;
+        }
+        if (isCorrected) {
+          activeOcc.hadCorrected = true;
+        }
+        activeOcc.lastIdx = evIdx;
       }
     }
   }
+
+  commitOccurrence();
 
   const weakFingers = Array.from(fingerMap.entries())
     .filter(([, st]) => st.total >= 2 && st.errors > 0)
@@ -217,36 +381,57 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
 export function analyzeWeaknesses(dataDir: string): WeaknessProfile {
   const epoch = readEpoch(dataDir);
   const eventsPath = path.join(dataDir, 'events.jsonl');
-  if (!fs.existsSync(eventsPath)) {
-    return analyzeWeaknessesFromEvents([]);
-  }
+  let stat: fs.Stats;
   try {
-    const raw = fs.readFileSync(eventsPath, 'utf8');
-    const lines = raw.split('\n');
-    const start = Math.max(0, lines.length - MAX_EVENTS_TO_SCAN);
-    const events: RawEvent[] = [];
-    for (let i = start; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) {
-        continue;
-      }
-      try {
-        const parsed = JSON.parse(line) as RawEvent;
-        if ((parsed.epoch ?? 0) >= epoch) {
-          events.push(parsed);
-        }
-      } catch {
-        // Ignore malformed/partial line
-      }
+    stat = fs.statSync(eventsPath);
+    if (!stat.isFile()) {
+      profileCache.delete(eventsPath);
+      return analyzeWeaknessesFromEvents([]);
     }
-    return analyzeWeaknessesFromEvents(events);
   } catch {
+    profileCache.delete(eventsPath);
     return analyzeWeaknessesFromEvents([]);
   }
+
+  const cached = profileCache.get(eventsPath);
+  if (
+    cached &&
+    cached.size === stat.size &&
+    cached.mtimeMs === stat.mtimeMs &&
+    cached.epoch === epoch
+  ) {
+    return cached.profile;
+  }
+
+  const lines = readRecentJsonlLines(eventsPath, MAX_EVENTS_TO_SCAN, MAX_TAIL_BYTES);
+  const events: RawEvent[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(line) as RawEvent;
+      if ((parsed.epoch ?? 0) >= epoch) {
+        events.push(parsed);
+      }
+    } catch {
+      // Ignore malformed/partial line
+    }
+  }
+
+  const profile = analyzeWeaknessesFromEvents(events);
+  profileCache.set(eventsPath, {
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    epoch,
+    profile
+  });
+  return profile;
 }
 
 function makeDrillItemFromTokens(tokens: PromptToken[]): WordbankItem | null {
-  if (tokens.length === 0) {
+  if (tokens.length === 0 || tokens.length > MAX_ITEM_TOKENS) {
     return null;
   }
   let promptText = '';
@@ -264,13 +449,17 @@ function makeDrillItemFromTokens(tokens: PromptToken[]): WordbankItem | null {
       }
     }
   }
+  if (targetText.length === 0 || targetText.length > MAX_ITEM_TARGET_LENGTH) {
+    return null;
+  }
   return { tokens, promptText, targetText, hanziCount };
 }
 
 function buildComboLinesFromTokens(
   tokenPool: PromptToken[],
   maxLines: number,
-  chunkSize: number
+  chunkSize: number,
+  separatorMode: 'zh' | 'space'
 ): WordbankItem[] {
   const out: WordbankItem[] = [];
   if (tokenPool.length === 0) {
@@ -286,7 +475,7 @@ function buildComboLinesFromTokens(
       const tok = slice[j];
       tokens.push(tok);
       if (j + 1 < slice.length) {
-        if (tok.kind === 'zh' || tok.kind === 'punct') {
+        if (separatorMode === 'zh') {
           tokens.push({ display: '，', keys: ',', kind: 'punct' });
         } else {
           tokens.push({ display: ' ', keys: ' ', kind: 'space' });
@@ -350,7 +539,8 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
         if (mw) {
           score += 28 * mw;
         }
-        if (!tokenScores.has(tok.display)) {
+        const tokenKey = `${tok.display}\0${tok.keys}`;
+        if (!tokenScores.has(tokenKey)) {
           let tScore = mw ? 42 * mw : 0;
           for (let i = 0; i < tok.keys.length; i++) {
             const ch = tok.keys[i];
@@ -370,7 +560,7 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
             }
           }
           if (tScore > 0) {
-            tokenScores.set(tok.display, {
+            tokenScores.set(tokenKey, {
               token: tok,
               score: tScore / Math.sqrt(Math.max(1, tok.keys.length))
             });
@@ -388,7 +578,7 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
   scoredItems.sort((a, b) => b.score - a.score);
   const topTokens = Array.from(tokenScores.values())
     .sort((a, b) => b.score - a.score)
-    .slice(0, 80)
+    .slice(0, 90)
     .map((x) => x.token);
 
   const selected: WordbankItem[] = [];
@@ -403,10 +593,14 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
 
   const zhTokens = topTokens.filter((t) => t.kind === 'zh');
   const enTokens = topTokens.filter((t) => t.kind === 'en' || t.kind === 'num');
-  for (const it of buildComboLinesFromTokens(zhTokens, 10, 5)) {
+  const punctTokens = topTokens.filter((t) => t.kind === 'punct');
+  for (const it of buildComboLinesFromTokens(zhTokens, 10, 5, 'zh')) {
     addUnique(it);
   }
-  for (const it of buildComboLinesFromTokens(enTokens, 10, 5)) {
+  for (const it of buildComboLinesFromTokens(enTokens, 10, 5, 'space')) {
+    addUnique(it);
+  }
+  for (const it of buildComboLinesFromTokens(punctTokens, 5, 6, 'space')) {
     addUnique(it);
   }
 

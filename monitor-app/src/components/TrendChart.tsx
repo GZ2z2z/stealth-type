@@ -1,25 +1,23 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { DailyPoint } from '../types';
+import {
+  buildSegmentedSmoothPaths,
+  buildSmoothPath,
+  formatPercent,
+  hasDailyPractice,
+  isDailyPointActive,
+  safeFinite,
+  shouldShowXAxisLabel
+} from '../utils/dashboard';
 
 interface TrendChartProps {
   data: DailyPoint[];
 }
 
-function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-  let d = `M ${points[0].x} ${points[0].y}`;
-  for (let i = 1; i < points.length; i++) {
-    const prev = points[i - 1];
-    const curr = points[i];
-    const cx = (prev.x + curr.x) / 2;
-    d += ` C ${cx} ${prev.y}, ${cx} ${curr.y}, ${curr.x} ${curr.y}`;
-  }
-  return d;
-}
-
 export function TrendChart({ data }: TrendChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const gradId = `cpmGrad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
   const w = 640;
   const h = 216;
   const padL = 42;
@@ -29,68 +27,83 @@ export function TrendChart({ data }: TrendChartProps) {
   const innerW = w - padL - padR;
   const innerH = h - padT - padB;
 
-  const hasData = data.some((p) => p.avgCpm > 0 || p.keystrokes > 0);
+  const hasData = data.some(hasDailyPractice);
   if (!hasData) {
     return (
-      <div className="empty-state" style={{ padding: '56px 16px' }}>
-        暂无该周期趋势数据，在 VS Code 中按 Alt+R 开始练习即可自动记录。
+      <div className="empty-state" style={{ padding: '52px 16px' }}>
+        暂无该周期趋势数据，可在「练习」页开始或于 VS Code 中按 Alt+R 自动记录。
       </div>
     );
   }
 
-  const maxCpm = Math.max(100, ...data.map((p) => p.avgCpm)) * 1.15;
+  const maxCpm = Math.max(100, ...data.map((p) => safeFinite(p.avgCpm, 0))) * 1.15;
   const stepX = data.length > 1 ? innerW / (data.length - 1) : 0;
+  const xFor = (i: number) => (data.length === 1 ? padL + innerW / 2 : padL + i * stepX);
 
   const cpmPts = data.map((p, i) => ({
-    x: padL + i * stepX,
-    y: padT + innerH - (p.avgCpm / maxCpm) * innerH
+    x: xFor(i),
+    y: padT + innerH - (Math.max(0, safeFinite(p.avgCpm, 0)) / maxCpm) * innerH
   }));
 
-  const accPts = data.map((p, i) => {
-    const pct = p.keystrokes > 0 ? p.accuracy : 1;
-    const clamped = Math.max(0.5, Math.min(1, pct));
+  const accPtsNullable = data.map((p, i) => {
+    if (!isDailyPointActive(p)) {
+      return null;
+    }
+    const clamped = Math.max(0.5, Math.min(1, safeFinite(p.accuracy, 1)));
     return {
-      x: padL + i * stepX,
+      x: xFor(i),
       y: padT + innerH - ((clamped - 0.5) / 0.5) * innerH
     };
   });
 
   const cpmPath = buildSmoothPath(cpmPts);
-  const accPath = buildSmoothPath(accPts);
-  const areaPath = cpmPts.length > 1
-    ? `${cpmPath} L ${cpmPts[cpmPts.length - 1].x} ${padT + innerH} L ${cpmPts[0].x} ${padT + innerH} Z`
-    : '';
+  const areaPath =
+    cpmPts.length > 1
+      ? `${cpmPath} L ${cpmPts[cpmPts.length - 1].x} ${padT + innerH} L ${cpmPts[0].x} ${padT + innerH} Z`
+      : '';
+  const { paths: accPaths, isolatedPoints: accIsolated } = buildSegmentedSmoothPaths(accPtsNullable);
 
-  const hovered = hoverIdx !== null ? data[hoverIdx] : null;
+  const hovered = hoverIdx !== null && hoverIdx < data.length ? data[hoverIdx] : null;
+  const hoveredAccPt = hoverIdx !== null && hoverIdx < accPtsNullable.length ? accPtsNullable[hoverIdx] : null;
   const xLabelStep = Math.max(1, Math.ceil(data.length / 6));
+
+  const formatHoverSummary = (point: DailyPoint): string => {
+    if (!hasDailyPractice(point)) {
+      return `${point.date} · 无练习记录`;
+    }
+    if (!isDailyPointActive(point)) {
+      return `${point.date} · ${point.keystrokes.toLocaleString()} 键（无完整行）`;
+    }
+    return `${point.date} · ${Math.round(safeFinite(point.avgCpm))} CPM · ${formatPercent(point.accuracy)} · ${point.keystrokes.toLocaleString()} 键`;
+  };
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, fontSize: 13 }}>
-        <div style={{ display: 'flex', gap: 16, color: 'var(--text-secondary)' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 10, height: 3, borderRadius: 2, background: 'var(--accent)' }} />
+      <div className="trend-header">
+        <div className="trend-legend">
+          <span className="trend-legend-item">
+            <span className="trend-swatch" style={{ background: 'var(--accent)' }} aria-hidden="true" />
             速度 (CPM)
           </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 10, height: 3, borderRadius: 2, background: 'var(--green)' }} />
+          <span className="trend-legend-item">
+            <span className="trend-swatch" style={{ background: 'var(--green)' }} aria-hidden="true" />
             一次准确率 (%)
           </span>
         </div>
-        <div className="tabular" style={{ color: 'var(--text-muted)', minHeight: 18 }}>
-          {hovered
-            ? `${hovered.date} · ${hovered.avgCpm.toFixed(0)} CPM · ${(hovered.accuracy * 100).toFixed(1)}% · ${hovered.keystrokes} 键`
-            : '悬停查看每日明细'}
+        <div className="trend-readout tabular" aria-live="polite">
+          {hovered ? formatHoverSummary(hovered) : '悬停或聚焦查看每日明细'}
         </div>
       </div>
 
       <svg
         viewBox={`0 0 ${w} ${h}`}
-        style={{ width: '100%', height: 'auto', display: 'block' }}
+        className="trend-svg"
+        role="img"
+        aria-label="速度与一次准确率趋势折线图"
         onMouseLeave={() => setHoverIdx(null)}
       >
         <defs>
-          <linearGradient id="cpmGrad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
             <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
           </linearGradient>
@@ -111,13 +124,41 @@ export function TrendChart({ data }: TrendChartProps) {
           );
         })}
 
-        {areaPath && <path d={areaPath} fill="url(#cpmGrad)" />}
-        <path d={cpmPath} fill="none" stroke="var(--accent)" strokeWidth={2.4} strokeLinecap="round" />
-        <path d={accPath} fill="none" stroke="var(--green)" strokeWidth={2} strokeLinecap="round" opacity={0.9} />
+        {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
+        {cpmPts.length > 1 && (
+          <path d={cpmPath} fill="none" stroke="var(--accent)" strokeWidth={2.4} strokeLinecap="round" />
+        )}
+        {cpmPts.length === 1 && (
+          <circle cx={cpmPts[0].x} cy={cpmPts[0].y} r={4.5} fill="var(--accent)" stroke="var(--bg-card-solid)" strokeWidth={2} />
+        )}
+
+        {accPaths.map((d, idx) => (
+          <path
+            key={`acc-seg-${idx}`}
+            d={d}
+            fill="none"
+            stroke="var(--green)"
+            strokeWidth={2}
+            strokeLinecap="round"
+            opacity={0.92}
+          />
+        ))}
+        {accIsolated.map((pt, idx) => (
+          <circle
+            key={`acc-dot-${idx}`}
+            cx={pt.x}
+            cy={pt.y}
+            r={3.5}
+            fill="var(--green)"
+            stroke="var(--bg-card-solid)"
+            strokeWidth={1.6}
+          />
+        ))}
 
         {data.map((p, i) => {
-          const showLabel = i === 0 || i === data.length - 1 || i % xLabelStep === 0;
-          const x = padL + i * stepX;
+          const showLabel = shouldShowXAxisLabel(i, data.length, xLabelStep);
+          const x = xFor(i);
+          const hitW = data.length === 1 ? innerW : Math.max(12, stepX);
           return (
             <g key={p.date}>
               {showLabel && (
@@ -126,18 +167,23 @@ export function TrendChart({ data }: TrendChartProps) {
                 </text>
               )}
               <rect
-                x={x - Math.max(8, stepX / 2)}
+                x={Math.max(padL, x - hitW / 2)}
                 y={padT}
-                width={Math.max(16, stepX)}
+                width={hitW}
                 height={innerH}
                 fill="transparent"
+                tabIndex={0}
+                role="button"
+                aria-label={formatHoverSummary(p)}
                 onMouseEnter={() => setHoverIdx(i)}
+                onFocus={() => setHoverIdx(i)}
+                onBlur={() => setHoverIdx((curr) => (curr === i ? null : curr))}
               />
             </g>
           );
         })}
 
-        {hoverIdx !== null && (
+        {hoverIdx !== null && hoverIdx < cpmPts.length && (
           <g pointerEvents="none">
             <line
               x1={cpmPts[hoverIdx].x}
@@ -146,8 +192,24 @@ export function TrendChart({ data }: TrendChartProps) {
               y2={padT + innerH}
               stroke="var(--border-strong)"
             />
-            <circle cx={cpmPts[hoverIdx].x} cy={cpmPts[hoverIdx].y} r={4.5} fill="var(--accent)" stroke="var(--bg-card-solid)" strokeWidth={2} />
-            <circle cx={accPts[hoverIdx].x} cy={accPts[hoverIdx].y} r={4} fill="var(--green)" stroke="var(--bg-card-solid)" strokeWidth={2} />
+            <circle
+              cx={cpmPts[hoverIdx].x}
+              cy={cpmPts[hoverIdx].y}
+              r={4.5}
+              fill="var(--accent)"
+              stroke="var(--bg-card-solid)"
+              strokeWidth={2}
+            />
+            {hoveredAccPt && (
+              <circle
+                cx={hoveredAccPt.x}
+                cy={hoveredAccPt.y}
+                r={4}
+                fill="var(--green)"
+                stroke="var(--bg-card-solid)"
+                strokeWidth={2}
+              />
+            )}
           </g>
         )}
       </svg>

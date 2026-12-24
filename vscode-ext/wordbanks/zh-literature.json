@@ -2692,7 +2692,7 @@
         },
         {
           "display": "还",
-          "keys": "huan",
+          "keys": "hai",
           "kind": "zh"
         },
         {
@@ -5786,7 +5786,7 @@
         },
         {
           "display": "气",
-          "keys": "yi",
+          "keys": "qi",
           "kind": "zh"
         },
         {
@@ -6102,7 +6102,7 @@
         },
         {
           "display": "难",
-          "keys": "cai",
+          "keys": "nan",
           "kind": "zh"
         },
         {
@@ -9994,7 +9994,7 @@
         },
         {
           "display": "身",
-          "keys": "sheng",
+          "keys": "shen",
           "kind": "zh"
         },
         {
@@ -11163,7 +11163,7 @@
         },
         {
           "display": "报",
-          "keys": "boo",
+          "keys": "bao",
           "kind": "zh"
         },
         {
@@ -13186,7 +13186,7 @@
         },
         {
           "display": "德",
-          "keys": "yu",
+          "keys": "de",
           "kind": "zh"
         },
         {
@@ -14552,7 +14552,7 @@
       "tokens": [
         {
           "display": "斯",
-          "keys": "i",
+          "keys": "si",
           "kind": "zh"
         },
         {
@@ -17937,7 +17937,7 @@
         },
         {
           "display": "身",
-          "keys": "sheng",
+          "keys": "shen",
           "kind": "zh"
         },
         {
@@ -18978,7 +18978,7 @@
         },
         {
           "display": "了",
-          "keys": "le",
+          "keys": "liao",
           "kind": "zh"
         },
         {
@@ -25169,7 +25169,7 @@
         },
         {
           "display": "当",
-          "keys": "huo",
+          "keys": "dang",
           "kind": "zh"
         },
         {
@@ -26383,7 +26383,7 @@
         },
         {
           "display": "进",
-          "keys": "lian",
+          "keys": "jin",
           "kind": "zh"
         }
       ]

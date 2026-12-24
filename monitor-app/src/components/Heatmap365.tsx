@@ -1,64 +1,118 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DailyPoint } from '../types';
+import { buildCalendarColumns, getHeatmapLevel, safeFinite } from '../utils/dashboard';
 
 interface Heatmap365Props {
   data: DailyPoint[];
 }
 
+const WEEKDAY_LABELS = ['', '一', '', '三', '', '五', ''];
+const LEVEL_VARS = [
+  'var(--heat-0)',
+  'var(--heat-1)',
+  'var(--heat-2)',
+  'var(--heat-3)',
+  'var(--heat-4)'
+] as const;
+
 export function Heatmap365({ data }: Heatmap365Props) {
   const [hover, setHover] = useState<DailyPoint | null>(null);
-  const maxVal = Math.max(1, ...data.map((d) => d.keystrokes));
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const levelColor = (count: number) => {
-    if (count <= 0) return 'var(--heat-0)';
-    const ratio = count / maxVal;
-    if (ratio < 0.25) return 'var(--heat-1)';
-    if (ratio < 0.5) return 'var(--heat-2)';
-    if (ratio < 0.78) return 'var(--heat-3)';
-    return 'var(--heat-4)';
-  };
+  const maxVal = useMemo(
+    () => Math.max(1, ...data.map((d) => safeFinite(d.keystrokes, 0))),
+    [data]
+  );
 
-  // Group into 7-row columns (Sunday -> Saturday alignment approximation from trailing 365 days)
-  const columns: DailyPoint[][] = [];
-  for (let i = 0; i < data.length; i += 7) {
-    columns.push(data.slice(i, i + 7));
+  const { columns, monthLabels } = useMemo(() => buildCalendarColumns(data), [data]);
+
+  const monthByCol = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const m of monthLabels) {
+      map.set(m.colIndex, m.label);
+    }
+    return map;
+  }, [monthLabels]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollWidth > el.clientWidth) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, [columns.length]);
+
+  if (data.length === 0) {
+    return (
+      <div className="empty-state" style={{ padding: '24px 12px' }}>
+        暂无年度练习热力图数据
+      </div>
+    );
   }
 
   return (
     <div>
-      <div style={{ overflowX: 'auto', paddingBottom: 4 }}>
-        <div style={{ display: 'flex', gap: 3, minWidth: 740 }}>
-          {columns.map((col, ci) => (
-            <div key={ci} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-              {col.map((day) => (
-                <div
-                  key={day.date}
-                  onMouseEnter={() => setHover(day)}
-                  onMouseLeave={() => setHover(null)}
-                  style={{
-                    width: 11,
-                    height: 11,
-                    borderRadius: 3,
-                    background: levelColor(day.keystrokes),
-                    cursor: 'default'
-                  }}
-                />
-              ))}
-            </div>
-          ))}
+      <div className="hm-scroll" ref={scrollRef}>
+        <div className="hm-grid-shell">
+          <div className="hm-weekdays" aria-hidden="true">
+            <div className="hm-month-spacer" />
+            {WEEKDAY_LABELS.map((lbl, idx) => (
+              <span key={idx} className="hm-weekday-label">
+                {lbl}
+              </span>
+            ))}
+          </div>
+
+          <div className="hm-columns">
+            {columns.map((col, ci) => {
+              const monthLabel = monthByCol.get(ci);
+              return (
+                <div key={ci} className="hm-col">
+                  <div className="hm-month-slot" aria-hidden="true">
+                    {monthLabel ?? ''}
+                  </div>
+                  {col.map((day, ri) => {
+                    if (!day) {
+                      return <div key={`empty-${ci}-${ri}`} className="hm-cell is-empty" aria-hidden="true" />;
+                    }
+                    const level = getHeatmapLevel(day.keystrokes, maxVal);
+                    const detail =
+                      day.keystrokes > 0
+                        ? `${day.date} · ${day.keystrokes.toLocaleString()} 键${day.avgCpm > 0 ? ` · ${Math.round(day.avgCpm)} CPM` : ''}`
+                        : `${day.date} · 无练习记录`;
+                    return (
+                      <button
+                        key={day.date}
+                        type="button"
+                        className="hm-cell"
+                        style={{ background: LEVEL_VARS[level] }}
+                        aria-label={detail}
+                        title={detail}
+                        onMouseEnter={() => setHover(day)}
+                        onMouseLeave={() => setHover((curr) => (curr?.date === day.date ? null : curr))}
+                        onFocus={() => setHover(day)}
+                        onBlur={() => setHover((curr) => (curr?.date === day.date ? null : curr))}
+                      />
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, fontSize: 13, color: 'var(--text-muted)' }}>
-        <span className="tabular">
+      <div className="hm-footer">
+        <span className="tabular" aria-live="polite">
           {hover
-            ? `${hover.date} · ${hover.keystrokes} 键${hover.avgCpm > 0 ? ` · ${hover.avgCpm.toFixed(0)} CPM` : ''}`
-            : '最近 365 天练习热力图'}
+            ? hover.keystrokes > 0
+              ? `${hover.date} · ${hover.keystrokes.toLocaleString()} 键${hover.avgCpm > 0 ? ` · ${Math.round(hover.avgCpm)} CPM` : ''}`
+              : `${hover.date} · 无练习记录`
+            : '最近 365 天练习热力图（周日 → 周六对齐）'}
         </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+        <span className="hm-legend" aria-hidden="true">
           <span>少</span>
-          {['var(--heat-0)', 'var(--heat-1)', 'var(--heat-2)', 'var(--heat-3)', 'var(--heat-4)'].map((c, idx) => (
-            <span key={idx} style={{ width: 10, height: 10, borderRadius: 2.5, background: c, display: 'inline-block' }} />
+          {LEVEL_VARS.map((c, idx) => (
+            <span key={idx} className="hm-legend-swatch" style={{ background: c }} />
           ))}
           <span>多</span>
         </span>

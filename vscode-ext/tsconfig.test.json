@@ -11,5 +11,5 @@
     "resolveJsonModule": true
   },
   "include": ["src/**/*.ts", "test/**/*.ts"],
-  "exclude": ["src/extension.ts", "src/renderer.ts", "src/keyCapture.ts"]
+  "exclude": ["src/extension.ts"]
 }

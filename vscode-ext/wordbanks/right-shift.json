@@ -39,12 +39,12 @@
     { "text": "East Easy Edge Edit Else Even" },
     { "text": "Game Gate Gift Girl Give Good" },
     { "text": "Area Back Base Call Card Care" },
-    { "text": "GET SET ADD DEL PUT REQ RES" },
-    { "text": "ADC DAC DMA SPI PWM CRC RST" },
-    { "text": "ERR WARN DEBUG TRACE FATAL" },
-    { "text": "CSS HTML SVG XML API TCP UDP" },
+    { "text": "GET SET ADD DEF REQ RES VEC" },
+    { "text": "ADC DAC CRC CFG RST DRV GFX" },
+    { "text": "CSS SVG CSV TEX XSD AES RSA" },
+    { "text": "~a ~x ~z ~1! ~2@ ~3# ~4$ ~5%" },
     { "text": "Abc Def Efg Fad Gad Bag Cab" },
-    { "text": "Web App Dev Ops Src Bin Cfg" },
+    { "text": "Web App Dev Zip Box Src Cfg" },
     { "text": "Raw Byte Bit Word Dword Flag" },
     { "text": "True False Void Enum Char" },
     { "text": "Const Class Async Await Else" },
@@ -60,8 +60,8 @@
     { "text": "Save Data, Clear Flag, Reset" },
     { "text": "Check Ref, Build App, Run Test" },
     { "text": "We Are Ready To Start Writing" },
-    { "text": "Calm Hands Type Very Accurately" },
+    { "text": "Xray Zero Quiz Verb Fast Calm" },
     { "text": "Good Focus Builds Steady Speed" },
-    { "text": "Right Shift For Every Left Key" }
+    { "text": "Right Shift Drives Exact Fast Work" }
   ]
 }

@@ -4,7 +4,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  isValidItem,
   loadWordbanks,
+  MAX_ITEM_TARGET_LENGTH,
+  MAX_ITEM_TOKENS,
   pickRandomBank,
   pickRandomItem,
   mapZhPunctuation,
@@ -221,6 +224,59 @@ test('loadWordbanks merges custom user dir and ignores malformed JSON', () => {
     );
     const banks = loadWordbanks(BUILTIN_DIR, tmp);
     assert.ok(banks.some((b) => b.id === 'user-custom'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('loadWordbanks rejects reserved user bank ids, directories, control chars, and oversized items', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'st-banks-val-'));
+  try {
+    const warnings: string[] = [];
+    // Directory masquerading as .json
+    fs.mkdirSync(path.join(tmp, 'dir.json'));
+    // Attempt to hijack reserved weak-drill id
+    fs.writeFileSync(
+      path.join(tmp, 'hijack.json'),
+      JSON.stringify({ id: 'weak-drill', name: 'Fake', mode: 'en', items: [{ text: 'abc' }] }),
+      'utf8'
+    );
+    // Control chars in display and oversized items are filtered out
+    fs.writeFileSync(
+      path.join(tmp, 'mixed-valid.json'),
+      JSON.stringify({
+        id: 'user-filtered',
+        name: 'Filtered',
+        mode: 'en',
+        items: [
+          { tokens: [{ display: 'bad\nline', keys: 'bad', kind: 'en' }] },
+          { text: 'a'.repeat(MAX_ITEM_TARGET_LENGTH + 5) },
+          { text: 'clean item' }
+        ]
+      }),
+      'utf8'
+    );
+
+    const banks = loadWordbanks(BUILTIN_DIR, tmp, (w) => warnings.push(w));
+    assert.equal(banks.some((b) => b.id === 'weak-drill'), false);
+    assert.ok(warnings.some((w) => w.includes('reserved id')));
+
+    const filtered = banks.find((b) => b.id === 'user-filtered');
+    assert.ok(filtered);
+    assert.equal(filtered.items.length, 1);
+    assert.equal(filtered.items[0].targetText, 'clean item');
+
+    const tooManyTokens = normalizeItem(
+      { tokens: Array.from({ length: MAX_ITEM_TOKENS + 1 }, () => ({ display: 'a', keys: 'a', kind: 'en' as const })) },
+      'en'
+    );
+    assert.equal(isValidItem(tooManyTokens), false);
+
+    // RNG clamp safety
+    assert.ok(pickRandomBank(banks, null, () => -5));
+    assert.ok(pickRandomBank(banks, null, () => 1));
+    assert.ok(pickRandomBank(banks, null, () => Number.NaN));
+    assert.ok(pickRandomItem(filtered, -1, () => 1));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

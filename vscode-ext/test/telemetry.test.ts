@@ -131,3 +131,86 @@ test('concurrent flushes never lose or interleave events', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('HTTP failures and non-2xx responses trigger exponential backoff and reset when daemon.json updates', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-tel-backoff-'));
+  try {
+    const daemonPath = path.join(dir, 'daemon.json');
+    fs.writeFileSync(daemonPath, JSON.stringify({ port: 45679, token: 'tok-1' }), 'utf8');
+
+    let now = 10_000;
+    let fetchCalls = 0;
+    let shouldFail = true;
+
+    const client = new TelemetryClient({
+      dataDir: dir,
+      flushIntervalMs: 10_000,
+      backoffBaseMs: 2000,
+      maxBackoffMs: 16000,
+      nowFn: () => now,
+      fetchImpl: async () => {
+        fetchCalls++;
+        if (shouldFail) {
+          return new Response('unauthorized', { status: 401 });
+        }
+        return new Response('ok', { status: 200 });
+      }
+    });
+
+    // 1st flush -> fails with 401 -> backoff 2000ms (until 12000)
+    client.enqueue(makeEvent('b-1', 0));
+    await client.flush();
+    assert.equal(fetchCalls, 1);
+
+    // 2nd flush during backoff window -> skips HTTP push completely, still persists JSONL
+    now += 500;
+    client.enqueue(makeEvent('b-2', 0));
+    await client.flush();
+    assert.equal(fetchCalls, 1);
+
+    // After backoff expires -> retries HTTP push (still failing -> backoff doubles to 4000ms)
+    now += 2000;
+    client.enqueue(makeEvent('b-3', 0));
+    await client.flush();
+    assert.equal(fetchCalls, 2);
+
+    // Updating daemon.json with new token immediately resets backoff!
+    shouldFail = false;
+    fs.writeFileSync(daemonPath, JSON.stringify({ port: 45680, token: 'tok-2' }), 'utf8');
+    now += 100;
+    client.enqueue(makeEvent('b-4', 0));
+    await client.flush();
+    assert.equal(fetchCalls, 3);
+
+    const lines = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(lines.length, 4);
+
+    await client.dispose();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('transient appendFile failure retains buffered events and succeeds on subsequent flush', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-tel-retry-'));
+  try {
+    // Block events.jsonl temporarily by placing a directory at the same path
+    const eventsPath = path.join(dir, 'events.jsonl');
+    fs.mkdirSync(eventsPath);
+
+    const client = new TelemetryClient({ dataDir: dir, flushIntervalMs: 10_000 });
+    client.enqueue(makeEvent('r-1', 0));
+    await client.flush();
+
+    // Remove the blocking directory and flush again -> preserved event must now land on disk
+    fs.rmdirSync(eventsPath);
+    await client.flush();
+    const lines = fs.readFileSync(eventsPath, 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]).id, 'r-1');
+
+    await client.dispose();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -37,7 +37,7 @@
     { "text": "const cfg = { a: 1, b: 2 };" },
     { "text": "let path = 'a/b/c.txt';" },
     { "text": "let win = \"C:\\\\dir\\\\file\";" },
-    { "text": "fn(x, y) -> [x + y, x - y];" },
+    { "text": "map[k] = val ? 'ok' : \"err\";" },
     { "text": "user_name = 'dev'; max_len = 8;" },
     { "text": "read-only, utf-8, well-known;" },
     { "text": "port: 8080, host: 'localhost';" },

@@ -1,4 +1,4 @@
-import * as vscode from 'vscode';
+import type * as vscode from 'vscode';
 
 export interface KeyCaptureHandlers {
   shouldIntercept: () => boolean;
@@ -6,47 +6,87 @@ export interface KeyCaptureHandlers {
   onBackspace: () => void;
 }
 
-export function registerKeyCapture(
-  context: vscode.ExtensionContext,
-  handlers: KeyCaptureHandlers
-): void {
-  context.subscriptions.push(
-    vscode.commands.registerCommand('type', (args: { text?: string }) => {
+export interface BlockKeyArgs {
+  fallback?: string;
+  fallbackArgs?: unknown;
+}
+
+export interface KeyCaptureCommandsApi {
+  registerCommand: (command: string, callback: (...args: any[]) => any) => vscode.Disposable;
+  executeCommand: (command: string, ...rest: any[]) => Thenable<unknown>;
+}
+
+function getDefaultCommandsApi(): KeyCaptureCommandsApi {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const vs = require('vscode') as typeof vscode;
+  return vs.commands;
+}
+
+export function registerStaticKeyCapture(
+  handlers: Pick<KeyCaptureHandlers, 'shouldIntercept' | 'onBackspace'>,
+  commandsApi: KeyCaptureCommandsApi = getDefaultCommandsApi()
+): vscode.Disposable {
+  const subs: vscode.Disposable[] = [
+    commandsApi.registerCommand('stealthType.backspace', () => {
       if (!handlers.shouldIntercept()) {
-        return vscode.commands.executeCommand('default:type', args);
+        return commandsApi.executeCommand('deleteLeft');
+      }
+      handlers.onBackspace();
+      return undefined;
+    }),
+    commandsApi.registerCommand('stealthType.blockKey', (args?: BlockKeyArgs) => {
+      if (!handlers.shouldIntercept()) {
+        if (args && typeof args.fallback === 'string' && args.fallback.length > 0) {
+          if (args.fallbackArgs !== undefined) {
+            return commandsApi.executeCommand(args.fallback, args.fallbackArgs);
+          }
+          return commandsApi.executeCommand(args.fallback);
+        }
+        return undefined;
+      }
+      // Swallow Delete/Enter/Tab/clipboard destructive edit keys while cursor is on inputLine
+      return undefined;
+    })
+  ];
+
+  return {
+    dispose: () => {
+      for (const s of subs) {
+        s.dispose();
+      }
+    }
+  };
+}
+
+export function registerSessionKeyCapture(
+  handlers: Pick<KeyCaptureHandlers, 'shouldIntercept' | 'onText'>,
+  commandsApi: KeyCaptureCommandsApi = getDefaultCommandsApi()
+): vscode.Disposable {
+  const subs: vscode.Disposable[] = [
+    commandsApi.registerCommand('type', (args: { text?: string }) => {
+      if (!handlers.shouldIntercept()) {
+        return commandsApi.executeCommand('default:type', args);
       }
       const text = typeof args?.text === 'string' ? args.text : '';
       if (text.length > 0) {
         handlers.onText(text);
       }
       return undefined;
-    })
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('replacePreviousChar', (args: { text?: string; replaceCharCnt?: number }) => {
+    }),
+    commandsApi.registerCommand('replacePreviousChar', (args: { text?: string; replaceCharCnt?: number }) => {
       if (!handlers.shouldIntercept()) {
-        return vscode.commands.executeCommand('default:replacePreviousChar', args);
+        return commandsApi.executeCommand('default:replacePreviousChar', args);
       }
       // Swallow stray IME composition updates while practicing so code stays untouched
       return undefined;
     })
-  );
+  ];
 
-  context.subscriptions.push(
-    vscode.commands.registerCommand('stealthType.backspace', () => {
-      if (!handlers.shouldIntercept()) {
-        return vscode.commands.executeCommand('deleteLeft');
+  return {
+    dispose: () => {
+      for (const s of subs) {
+        s.dispose();
       }
-      handlers.onBackspace();
-      return undefined;
-    })
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('stealthType.blockKey', () => {
-      // Swallow Delete/Enter/Tab/modified destructive edit keys while cursor is on Line inputLine
-      return undefined;
-    })
-  );
+    }
+  };
 }

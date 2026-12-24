@@ -23,6 +23,12 @@ export interface Wordbank {
   items: WordbankItem[];
 }
 
+export const MAX_BANK_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_ITEM_TOKENS = 120;
+export const MAX_ITEM_TARGET_LENGTH = 200;
+
+const RESERVED_USER_BANK_IDS = new Set(['weak-drill', '__auto__']);
+
 interface RawToken {
   display: string;
   keys?: string;
@@ -72,6 +78,16 @@ const ZH_PUNCT_MAP: Record<string, string> = {
 };
 
 const CJK_RE = /[\u4e00-\u9fff]/;
+
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function mapZhPunctuation(ch: string): string {
   return Object.prototype.hasOwnProperty.call(ZH_PUNCT_MAP, ch)
@@ -150,44 +166,78 @@ export function normalizeItem(raw: RawItem, mode: 'zh' | 'en' | 'mixed'): Wordba
   return { tokens, promptText, targetText, hanziCount };
 }
 
-function isValidItem(item: WordbankItem): boolean {
-  if (item.tokens.length === 0 || item.targetText.length === 0) {
+export function isValidItem(item: WordbankItem): boolean {
+  if (
+    item.tokens.length === 0 ||
+    item.tokens.length > MAX_ITEM_TOKENS ||
+    item.targetText.length === 0 ||
+    item.targetText.length > MAX_ITEM_TARGET_LENGTH
+  ) {
     return false;
   }
-  return item.tokens.every((t) => t.display.length > 0 && /^[\x20-\x7E]+$/.test(t.keys));
+  return item.tokens.every(
+    (t) =>
+      t.display.length > 0 &&
+      !hasControlChar(t.display) &&
+      /^[\x20-\x7E]+$/.test(t.keys)
+  );
 }
 
-function readBankFile(filePath: string): Wordbank | null {
+function readBankFile(
+  filePath: string,
+  isUserDir: boolean,
+  onWarning?: (msg: string) => void
+): Wordbank | null {
   try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
+      return null;
+    }
+    if (stat.size > MAX_BANK_FILE_BYTES) {
+      onWarning?.(`Skipped oversized wordbank ${path.basename(filePath)} (${stat.size} bytes)`);
+      return null;
+    }
     const rawText = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(rawText) as RawWordbank;
     if (!parsed || typeof parsed.id !== 'string' || !parsed.id.trim()) {
+      onWarning?.(`Skipped wordbank without id: ${path.basename(filePath)}`);
+      return null;
+    }
+    const id = parsed.id.trim();
+    if (isUserDir && RESERVED_USER_BANK_IDS.has(id)) {
+      onWarning?.(`Skipped user wordbank with reserved id "${id}": ${path.basename(filePath)}`);
       return null;
     }
     const mode: 'zh' | 'en' | 'mixed' =
       parsed.mode === 'zh' || parsed.mode === 'mixed' ? parsed.mode : 'en';
     const name = typeof parsed.name === 'string' && parsed.name.trim()
       ? parsed.name.trim()
-      : parsed.id.trim();
+      : id;
     const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
     const items = rawItems
       .map((it) => normalizeItem(it, mode))
       .filter(isValidItem);
     if (items.length === 0) {
+      onWarning?.(`Skipped empty/invalid wordbank: ${path.basename(filePath)}`);
       return null;
     }
     return {
-      id: parsed.id.trim(),
+      id,
       name,
       mode,
       items
     };
-  } catch {
+  } catch (err) {
+    onWarning?.(`Failed to parse wordbank ${path.basename(filePath)}: ${String(err)}`);
     return null;
   }
 }
 
-function loadDirBanks(dirPath: string): Wordbank[] {
+function loadDirBanks(
+  dirPath: string,
+  isUserDir: boolean,
+  onWarning?: (msg: string) => void
+): Wordbank[] {
   if (!dirPath || !fs.existsSync(dirPath)) {
     return [];
   }
@@ -201,7 +251,7 @@ function loadDirBanks(dirPath: string): Wordbank[] {
   }
   const banks: Wordbank[] = [];
   for (const name of entries) {
-    const bank = readBankFile(path.join(dirPath, name));
+    const bank = readBankFile(path.join(dirPath, name), isUserDir, onWarning);
     if (bank) {
       banks.push(bank);
     }
@@ -209,17 +259,31 @@ function loadDirBanks(dirPath: string): Wordbank[] {
   return banks;
 }
 
-export function loadWordbanks(builtinDir: string, userDir?: string): Wordbank[] {
+export function loadWordbanks(
+  builtinDir: string,
+  userDir?: string,
+  onWarning?: (msg: string) => void
+): Wordbank[] {
   const byId = new Map<string, Wordbank>();
-  for (const bank of loadDirBanks(builtinDir)) {
+  for (const bank of loadDirBanks(builtinDir, false, onWarning)) {
     byId.set(bank.id, bank);
   }
   if (userDir) {
-    for (const bank of loadDirBanks(userDir)) {
+    for (const bank of loadDirBanks(userDir, true, onWarning)) {
       byId.set(bank.id, bank);
     }
   }
   return Array.from(byId.values());
+}
+
+function clampUnitRandom(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return 0;
+  }
+  if (raw >= 1) {
+    return 0.999999999999;
+  }
+  return raw;
 }
 
 export function pickRandomBank(
@@ -237,7 +301,7 @@ export function pickRandomBank(
     ? banks.filter((b) => b.id !== currentId)
     : banks;
   const pool = candidates.length > 0 ? candidates : banks;
-  const idx = Math.min(pool.length - 1, Math.floor(rng() * pool.length));
+  const idx = Math.floor(clampUnitRandom(rng()) * pool.length);
   return pool[idx];
 }
 
@@ -252,7 +316,7 @@ export function pickRandomItem(
   if (bank.items.length === 1) {
     return { item: bank.items[0], index: 0 };
   }
-  let idx = Math.min(bank.items.length - 1, Math.floor(rng() * bank.items.length));
+  let idx = Math.floor(clampUnitRandom(rng()) * bank.items.length);
   if (idx === lastIndex) {
     idx = (idx + 1) % bank.items.length;
   }

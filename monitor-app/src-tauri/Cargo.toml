@@ -1,12 +1,12 @@
 [package]
 name = "stealth-type-monitor"
-version = "0.4.2"
+version = "0.5.0"
 edition = "2021"
 description = "StealthType desktop typing telemetry monitor"
 
 [lib]
 name = "stealth_type_monitor_lib"
-crate-type = ["lib", "cdylib", "staticlib"]
+crate-type = ["lib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -20,5 +20,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
 uuid = { version = "1", features = ["v4"] }
-chrono = { version = "0.4", features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "5"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "s"

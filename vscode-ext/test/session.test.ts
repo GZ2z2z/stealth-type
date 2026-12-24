@@ -251,5 +251,83 @@ test('tracks bigram transitions, sameFinger flag, and error detection lag on bac
   now += 150;
   const done = session.handleInput('f');
   assert.equal(done.lineCompleted, true);
+  assert.equal(done.completedLine?.lineId, 'l1');
   assert.equal(done.completedLine?.avgErrorLagChars, 2);
+});
+
+test('finishSession preserves full-length lines with unfixed errors, fixes accuracy denominator, and is idempotent', () => {
+  let now = 1000;
+  const session = new TypingSession('en-common', '英文常用', () => now);
+  session.startLine(normalizeItem({ text: 'ab' }, 'en'), 'l1');
+
+  // Cursor reaches end of line (cursorIndex === 2) with 1 correct + 1 unfixed error
+  session.handleInput('a');
+  now += 250;
+  const wrongEnd = session.handleInput('x');
+  assert.equal(wrongEnd.lineCompleted, false);
+
+  const summary = session.finishSession();
+  assert.equal(summary.totalChars, 1);
+  assert.equal(summary.totalKeystrokes, 2);
+  assert.equal(summary.errorCount, 1);
+  assert.equal(summary.durationMs, 250);
+  // 1 first-try correct out of 2 distinct attempted positions -> 50% (NOT 100%!)
+  assert.equal(summary.accuracy, 0.5);
+  assert.equal(summary.keystrokeAccuracy, 0.5);
+
+  // Calling finishSession() a second time is idempotent (no double-count)
+  assert.deepEqual(session.finishSession(), summary);
+
+  // All-error partial session must report 0% accuracy (NOT 100%)
+  const badSess = new TypingSession('en-common', '英文常用', () => now);
+  badSess.startLine(normalizeItem({ text: 'abc' }, 'en'), 'l2');
+  badSess.handleInput('z');
+  now += 200;
+  badSess.handleInput('y');
+  const badSummary = badSess.finishSession();
+  assert.equal(badSummary.totalChars, 0);
+  assert.equal(badSummary.errorCount, 2);
+  assert.equal(badSummary.accuracy, 0);
+  assert.equal(badSummary.keystrokeAccuracy, 0);
+});
+
+test('getLiveCpm does not double-count completed line, backspace updates lastKeyTs, pause excludes blur, and burst rejects paste', () => {
+  let now = 1000;
+  const session = new TypingSession('en-common', '英文常用', () => now);
+  session.startLine(normalizeItem({ text: 'ab' }, 'en'), 'l1');
+
+  session.handleInput('a');
+  now += 500;
+  session.handleInput('x'); // error
+  now += 2000;
+  session.handleBackspace(); // updates lastKeyTs -> 2000ms active
+  now += 3500;
+  // Without backspace updating lastKeyTs, delta from 'x' would be 5500ms (>5000ms idle!) and dropped.
+  // With fix: backspace->'b' delta is 3500ms (active!), latencyMs on 'b' is 3500ms (not 5500ms).
+  const done = session.handleInput('b');
+  assert.equal(done.lineCompleted, true);
+  assert.equal(done.event?.latencyMs, 3500);
+  assert.equal(done.completedLine?.durationMs, 6000);
+
+  // Right after line completion, getLiveCpm must match line CPM (no double-counting!)
+  assert.equal(session.getLiveCpm(), done.completedLine?.cpm);
+
+  // pause() resets lastKeyTs so blur duration is excluded
+  session.startLine(normalizeItem({ text: 'cd' }, 'en'), 'l2');
+  session.handleInput('c');
+  session.pause();
+  now += 3000;
+  const afterBlur = session.handleInput('d');
+  assert.equal(afterBlur.event?.latencyMs, 0);
+
+  // Large or multi-line paste burst is rejected safely
+  session.startLine(normalizeItem({ text: 'hello world today' }, 'en'), 'l3');
+  const pasteLarge = session.handleTextBurst('hello world today');
+  assert.equal(pasteLarge.length, 1);
+  assert.equal(pasteLarge[0].ignored, true);
+  assert.equal(session.getView()?.cursorIndex, 0);
+
+  const pasteMultiline = session.handleTextBurst('hi\nthere');
+  assert.equal(pasteMultiline.length, 1);
+  assert.equal(pasteMultiline[0].ignored, true);
 });

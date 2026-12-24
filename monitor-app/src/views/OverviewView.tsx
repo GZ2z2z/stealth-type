@@ -1,38 +1,60 @@
-import { useState } from 'react';
+import { ArrowRight, Play } from 'lucide-react';
 import { ActivityRing } from '../components/ActivityRing';
 import { Heatmap365 } from '../components/Heatmap365';
 import { TrendChart } from '../components/TrendChart';
-import type { OverviewStats } from '../types';
+import type { OverviewStats, SpeedUnit } from '../types';
+import {
+  formatFixed,
+  formatPercent,
+  hasOverviewRangeActivity,
+  resolvePrescriptionTargetBank,
+  safeFinite
+} from '../utils/dashboard';
 
 interface OverviewViewProps {
   data: OverviewStats | null;
+  loading: boolean;
+  error: string | null;
   rangeDays: number;
+  speedUnit: SpeedUnit;
+  onSpeedUnitChange: (unit: SpeedUnit) => void;
   onRangeChange: (days: number) => void;
+  onRetry: () => void;
+  onStartPractice: (bankId?: string) => void;
 }
 
-export function OverviewView({ data, rangeDays, onRangeChange }: OverviewViewProps) {
-  const [unit, setUnit] = useState<'cpm' | 'wpm'>('cpm');
-
-  const todayMin = data ? data.todayDurationMs / 60000 : 0;
-  const speedVal = data ? (unit === 'cpm' ? data.avgCpm : data.avgWpm) : 0;
-  const altSpeedVal = data ? (unit === 'cpm' ? data.avgWpm : data.avgCpm) : 0;
-  const hasRangeActivity = !!data && data.trendSeries.some((p) => p.avgCpm > 0);
+export function OverviewView({
+  data,
+  loading,
+  error,
+  rangeDays,
+  speedUnit,
+  onSpeedUnitChange,
+  onRangeChange,
+  onRetry,
+  onStartPractice
+}: OverviewViewProps) {
+  const todayMin = data ? safeFinite(data.todayDurationMs) / 60000 : 0;
+  const speedVal = data ? safeFinite(speedUnit === 'cpm' ? data.avgCpm : data.avgWpm) : 0;
+  const altSpeedVal = data ? safeFinite(speedUnit === 'cpm' ? data.avgWpm : data.avgCpm) : 0;
+  const hasRangeActivity = hasOverviewRangeActivity(data);
   const prescription = data?.prescription ?? [];
+  const totalPlanMinutes = prescription.reduce((acc, s) => acc + Math.max(0, safeFinite(s.minutes)), 0);
 
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">总览</h1>
-          <p className="page-sub">长期追踪每一次指法训练的速度、准确率与习惯曲线</p>
+          <p className="page-sub">长期追踪桌面练习与 VS Code 隐蔽训练的速度、准确率与习惯曲线</p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div className="page-header-actions">
           <span className={`status-inline tabular ${data?.activeSession ? 'active' : ''}`}>
-            <span className="status-dot" />
+            <span className="status-dot" aria-hidden="true" />
             {data?.activeSession
-              ? `练习中 · ${data.activeSession.bankName} · ${Math.round(data.activeSession.recentCpm)} CPM`
-              : '待机中 · VS Code 按 Alt+R 开始'}
+              ? `练习中 · ${data.activeSession.bankName} · ${Math.round(safeFinite(data.activeSession.recentCpm))} CPM`
+              : '待机中 · 可直接开始练习或在 VS Code 按 Alt+R'}
           </span>
 
           <div className="segmented" role="tablist" aria-label="时间范围">
@@ -49,46 +71,62 @@ export function OverviewView({ data, rangeDays, onRangeChange }: OverviewViewPro
               </button>
             ))}
           </div>
+
+          <button type="button" className="btn-primary" onClick={() => onStartPractice()}>
+            <Play size={14} aria-hidden="true" />
+            开始练习
+          </button>
         </div>
       </div>
+
+      {error && (
+        <div className="inline-alert is-error" role="alert">
+          <span>数据加载失败：{error}</span>
+          <button type="button" className="btn-secondary" onClick={onRetry}>
+            重试
+          </button>
+        </div>
+      )}
 
       <div className="kpi-grid">
         <div className="card">
           <div className="kpi-label">今日击键</div>
-          <div className="kpi-value">{(data?.todayKeystrokes ?? 0).toLocaleString()}</div>
-          <div className="kpi-detail">时长 {todayMin.toFixed(1)} 分钟</div>
+          <div className="kpi-value">
+            {loading && !data ? '--' : (data?.todayKeystrokes ?? 0).toLocaleString()}
+          </div>
+          <div className="kpi-detail">时长 {formatFixed(todayMin)} 分钟</div>
         </div>
 
-        <div
-          className="card"
-          style={{ cursor: 'pointer' }}
-          title="点击切换 CPM / WPM"
-          onClick={() => setUnit((u) => (u === 'cpm' ? 'wpm' : 'cpm'))}
+        <button
+          type="button"
+          className="card card-interactive"
+          aria-label={`当前平均速度单位 ${speedUnit.toUpperCase()}，点击切换为 ${speedUnit === 'cpm' ? 'WPM' : 'CPM'}`}
+          onClick={() => onSpeedUnitChange(speedUnit === 'cpm' ? 'wpm' : 'cpm')}
         >
-          <div className="kpi-label">平均速度（{unit.toUpperCase()}）</div>
-          <div className="kpi-value">{speedVal > 0 ? speedVal.toFixed(1) : '--'}</div>
+          <div className="kpi-label">平均速度（{speedUnit.toUpperCase()}）</div>
+          <div className="kpi-value">{speedVal > 0 ? formatFixed(speedVal) : '--'}</div>
           <div className="kpi-detail">
             {altSpeedVal > 0
-              ? `约 ${altSpeedVal.toFixed(1)} ${unit === 'cpm' ? 'WPM' : 'CPM'}`
+              ? `约 ${formatFixed(altSpeedVal)} ${speedUnit === 'cpm' ? 'WPM' : 'CPM'} · 点击切换`
               : '点击切换 CPM / WPM'}
           </div>
-        </div>
+        </button>
 
         <div className="card">
           <div className="kpi-label">一次准确率</div>
           <div className="kpi-value">
-            {hasRangeActivity ? `${(data!.accuracy * 100).toFixed(1)}%` : '--'}
+            {hasRangeActivity && data ? formatPercent(data.accuracy) : '--'}
           </div>
           <div className="kpi-detail">
-            {data && data.avgErrorLag > 0
-              ? `平均滞后 ${data.avgErrorLag.toFixed(1)} 键退格`
+            {data && safeFinite(data.avgErrorLag) > 0
+              ? `平均滞后 ${formatFixed(data.avgErrorLag)} 键退格`
               : `近 ${rangeDays} 天完成字符`}
           </div>
         </div>
 
         <div className="card">
           <div className="kpi-label">连续打卡</div>
-          <div className="kpi-value">{data?.streakDays ?? 0} 天</div>
+          <div className="kpi-value">{loading && !data ? '--' : `${data?.streakDays ?? 0} 天`}</div>
           <div className="kpi-detail">累计 {(data?.totalKeystrokes ?? 0).toLocaleString()} 键</div>
         </div>
       </div>
@@ -99,7 +137,7 @@ export function OverviewView({ data, rangeDays, onRangeChange }: OverviewViewPro
           <TrendChart data={data?.trendSeries ?? []} />
         </div>
 
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        <div className="card ring-card">
           <h2 className="card-title" style={{ marginBottom: 6 }}>今日目标</h2>
           <ActivityRing
             charsDone={data?.todayKeystrokes ?? 0}
@@ -117,30 +155,36 @@ export function OverviewView({ data, rangeDays, onRangeChange }: OverviewViewPro
 
       {prescription.length > 0 && (
         <div className="card">
-          <h2 className="card-title">今日 18 分钟训练处方</h2>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {prescription.map((step, idx) => (
-              <div
-                key={idx}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 16,
-                  padding: '12px 0',
-                  borderBottom: idx < prescription.length - 1 ? '1px solid var(--border-hairline)' : 'none'
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>{step.title}</div>
-                  <div style={{ marginTop: 3, fontSize: 13, color: 'var(--text-muted)' }}>{step.detail}</div>
-                </div>
-                <div style={{ textAlign: 'right', flexShrink: 0 }} className="tabular">
-                  <div style={{ fontSize: 15, fontWeight: 650, color: 'var(--accent)' }}>{step.minutes} 分钟</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{step.shortcut}</div>
-                </div>
-              </div>
-            ))}
+          <div className="card-header-row">
+            <h2 className="card-title" style={{ marginBottom: 0 }}>
+              今日 {totalPlanMinutes > 0 ? `${totalPlanMinutes} 分钟` : ''}训练处方
+            </h2>
+            <span className="card-header-hint">点击任意阶段立即开始练习</span>
+          </div>
+          <div className="prescription-list">
+            {prescription.map((step, idx) => {
+              const targetBank = resolvePrescriptionTargetBank(step);
+              return (
+                <button
+                  key={`${step.title}-${idx}`}
+                  type="button"
+                  className="prescription-row"
+                  onClick={() => onStartPractice(targetBank)}
+                >
+                  <div className="prescription-copy">
+                    <div className="prescription-title">{step.title}</div>
+                    <div className="prescription-detail">{step.detail}</div>
+                  </div>
+                  <div className="prescription-meta tabular">
+                    <div className="prescription-mins">{step.minutes} 分钟</div>
+                    <div className="prescription-shortcut">
+                      <span>{step.shortcut}</span>
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

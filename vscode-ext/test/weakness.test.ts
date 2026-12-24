@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { analyzeWeaknesses, analyzeWeaknessesFromEvents, buildWeakDrillBank } from '../src/weakness';
+import {
+  analyzeWeaknesses,
+  analyzeWeaknessesFromEvents,
+  buildWeakDrillBank,
+  clearWeaknessCache,
+  readRecentJsonlLines
+} from '../src/weakness';
 import { loadWordbanks } from '../src/wordbanks';
 
 const BUILTIN_DIR = path.resolve(__dirname, '..', '..', 'wordbanks');
@@ -95,4 +101,93 @@ test('weakness analyzer extracts weak bigrams and applies SRS graduation after 3
   assert.equal(profile.graduatedCount, 1);
   assert.equal(profile.weakWords.some((w) => w.text === 'cat'), false);
   assert.ok(profile.weakWords.some((w) => w.text === 'from'));
+});
+
+test('SRS word mastery tracks per-word occurrence (multi-letter word cannot graduate mid-word on its own miss)', () => {
+  const makeWord = (lineId: string, word: string, missFirst: boolean) => {
+    const out: any[] = [];
+    let idx = 0;
+    if (missFirst) {
+      out.push({ type: 'keystroke', sessionId: 's1', lineId, idx: 0, expected: word[0], correct: false, wasCorrected: false, finger: '左2', tokenText: word, latencyMs: 180 });
+      out.push({ type: 'keystroke', sessionId: 's1', lineId, idx: 0, expected: word[0], correct: true, wasCorrected: true, finger: '左2', tokenText: word, latencyMs: 140 });
+      idx = 1;
+    }
+    for (; idx < word.length; idx++) {
+      out.push({ type: 'keystroke', sessionId: 's1', lineId, idx, expected: word[idx], correct: true, wasCorrected: false, finger: '右4', tokenText: word, latencyMs: 120 });
+    }
+    return out;
+  };
+
+  // Mistype char 0 of 5-letter 'world', fix it, then cleanly type 'o','r','l','d' (4 clean chars in SAME word)
+  const missedOnce = makeWord('l1', 'world', true);
+  const p1 = analyzeWeaknessesFromEvents(missedOnce);
+  assert.equal(p1.graduatedCount, 0);
+  assert.equal(p1.weakWords.some((w) => w.text === 'world' && w.cleanStreak === 0), true);
+
+  // Two clean word occurrences -> streak 2, still NOT graduated
+  const twoClean = [...missedOnce, ...makeWord('l2', 'world', false), ...makeWord('l3', 'world', false)];
+  const p2 = analyzeWeaknessesFromEvents(twoClean);
+  assert.equal(p2.graduatedCount, 0);
+  assert.equal(p2.weakWords.some((w) => w.text === 'world' && w.cleanStreak === 2), true);
+
+  // Third clean word occurrence -> graduates!
+  const threeClean = [...twoClean, ...makeWord('l4', 'world', false)];
+  const p3 = analyzeWeaknessesFromEvents(threeClean);
+  assert.equal(p3.graduatedCount, 1);
+  assert.equal(p3.weakWords.some((w) => w.text === 'world'), false);
+});
+
+test('readRecentJsonlLines tails large UTF-8 JSONL safely and analyzeWeaknesses caches by stat+epoch', () => {
+  clearWeaknessCache();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-weak-tail-'));
+  try {
+    const eventsPath = path.join(dir, 'events.jsonl');
+    // Write >600 KB of multi-byte UTF-8 JSONL lines spanning multiple 256 KB tail chunks
+    const lines: string[] = [];
+    for (let i = 0; i < 3200; i++) {
+      const isRecent = i >= 3190;
+      lines.push(
+        JSON.stringify({
+          id: `ev-${i}`,
+          ts: 1700000000000 + i,
+          sessionId: 's1',
+          epoch: 0,
+          type: 'keystroke',
+          lineId: `l-${i}`,
+          idx: 0,
+          expected: isRecent ? 'q' : 'a',
+          actual: isRecent ? 'w' : 'a',
+          correct: !isRecent,
+          wasCorrected: false,
+          finger: '左1',
+          tokenText: isRecent ? '测试弱词' : '日常占位中文文本数据'
+        })
+      );
+    }
+    fs.writeFileSync(eventsPath, lines.join('\n') + '\n', 'utf8');
+
+    // Limit tail bytes below file size so pos > 0 and chunk boundary slicing is exercised!
+    const tailed = readRecentJsonlLines(eventsPath, 50, 32 * 1024);
+    assert.ok(tailed.length > 0 && tailed.length <= 50);
+    for (const l of tailed) {
+      if (l.trim()) {
+        assert.doesNotThrow(() => JSON.parse(l));
+      }
+    }
+
+    const p1 = analyzeWeaknesses(dir);
+    assert.equal(p1.hasData, true);
+    assert.equal(p1.weakKeys[0], 'q');
+
+    // Second call with unchanged file returns exact cached reference
+    const p2 = analyzeWeaknesses(dir);
+    assert.strictEqual(p2, p1);
+
+    // Bumping reset-epoch invalidates cache immediately
+    fs.writeFileSync(path.join(dir, 'reset-epoch'), '1', 'utf8');
+    const p3 = analyzeWeaknesses(dir);
+    assert.equal(p3.hasData, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

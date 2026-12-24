@@ -71,3 +71,51 @@ test('AutoCoach keeps rotating cleanly after daily round completes', () => {
   assert.ok(coach.getCurrentStage().bankId.length > 0);
   assert.ok(coach.getStatusLabel().includes('循环'));
 });
+
+test('AutoCoach uses canonical Stage 2 bankPool and rotates multi-bank stages deterministically across days', () => {
+  assert.deepEqual(AUTO_COACH_STAGES[1].bankPool, ['sym-pure', 'pinky-symbols']);
+
+  const dayA = new AutoCoach('2026-12-23');
+  const dayB = new AutoCoach('2026-12-24');
+  const dayC = new AutoCoach('2026-12-25');
+
+  // Stage 0 alternates num-pure <-> num-ladder across consecutive days
+  assert.notEqual(dayA.getCurrentStage().bankId, dayB.getCurrentStage().bankId);
+  assert.equal(dayA.getCurrentStage().bankId, dayC.getCurrentStage().bankId);
+
+  // Stage 1 alternates sym-pure <-> pinky-symbols across consecutive days
+  dayA.advanceStage('2026-12-23');
+  dayB.advanceStage('2026-12-24');
+  assert.notEqual(dayA.getCurrentStage().bankId, dayB.getCurrentStage().bankId);
+});
+
+test('AutoCoach.fromSnapshot clamps corrupted out-of-range and NaN values safely', () => {
+  const restored = AutoCoach.fromSnapshot(
+    {
+      date: '2026-12-23',
+      stageIndex: 999,
+      lineInStage: 500,
+      roundCompleted: false,
+      cycleCount: Number.NaN
+    },
+    '2026-12-23'
+  );
+  const st = restored.getCurrentStage();
+  assert.equal(st.stageIndex, AUTO_COACH_STAGES.length - 1);
+  assert.equal(st.lineInStage, st.targetLines - 1);
+  assert.equal(restored.getSnapshot().cycleCount, 0);
+
+  const neg = AutoCoach.fromSnapshot(
+    {
+      date: '2026-12-23',
+      stageIndex: -5,
+      lineInStage: -2,
+      roundCompleted: false,
+      cycleCount: -10
+    },
+    '2026-12-23'
+  );
+  assert.equal(neg.getSnapshot().stageIndex, 0);
+  assert.equal(neg.getSnapshot().lineInStage, 0);
+  assert.equal(neg.getSnapshot().cycleCount, 0);
+});
