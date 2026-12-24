@@ -713,6 +713,795 @@
     },
     {
       "text": "0x09DB 8A:73:06:42:4A:82 #09DB87"
+    },
+    {
+      "text": "[::1]:8080 [2001:db8::1]:443 [fe80::1]:53"
+    },
+    {
+      "text": "2001:0db8:85a3::8a2e:0370:7334/64"
+    },
+    {
+      "text": "fe80::1ff:fe23:4567:890a%eth0"
+    },
+    {
+      "text": "10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
+    },
+    {
+      "text": "100.64.0.0/10 169.254.0.0/16 127.0.0.0/8"
+    },
+    {
+      "text": "1.1.1.1:53 8.8.8.8:853 9.9.9.9:443"
+    },
+    {
+      "text": "bind=0.0.0.0:8443 backlog=1024 keepalive=60s"
+    },
+    {
+      "text": "listen [::]:443 ssl http2; port=80 -> 443"
+    },
+    {
+      "text": "192.168.10.1-192.168.10.254 gw=192.168.10.1"
+    },
+    {
+      "text": "10.244.0.0/16 svc=10.96.0.1:443 dns=10.96.0.10"
+    },
+    {
+      "text": "nat: 203.0.113.45:51820 <-> 10.8.0.2:51820"
+    },
+    {
+      "text": "198.51.100.14:2222 -> 127.0.0.1:5432"
+    },
+    {
+      "text": "udp://239.255.0.1:5004 ttl=16 mtu=1500"
+    },
+    {
+      "text": "tcp://10.10.20.30:9092,10.10.20.31:9092"
+    },
+    {
+      "text": "socks5://127.0.0.1:1080 http://127.0.0.1:7890"
+    },
+    {
+      "text": "ports: 21, 22, 25, 53, 80, 123, 443, 587, 993"
+    },
+    {
+      "text": "ephemeral: 49152-65535; nodeport: 30000-32767"
+    },
+    {
+      "text": "vlan=104 ip=172.20.104.25/25 mask=255.255.255.128"
+    },
+    {
+      "text": "subnet=/26 hosts=62; /27 hosts=30; /29 hosts=6"
+    },
+    {
+      "text": "192.0.2.10:9100/metrics 192.0.2.11:9100/metrics"
+    },
+    {
+      "text": "redis://10.0.3.12:6379/0?timeout=2500ms"
+    },
+    {
+      "text": "ws://127.0.0.1:9222/devtools/page/4F8A19"
+    },
+    {
+      "text": "240e:3b7:3272:d8d0::1/128 hop=12 rtt=14.2ms"
+    },
+    {
+      "text": "eth0: 192.168.50.8/24 brd 192.168.50.255"
+    },
+    {
+      "text": "wg0: 10.66.66.1/24 peer=10.66.66.2/32 :51820"
+    },
+    {
+      "text": "bgp: AS64512 -> AS65001 prefix=198.51.100.0/24"
+    },
+    {
+      "text": "00:1A:2B:3C:4D:5E dc-a6-32-19-8b-04"
+    },
+    {
+      "text": "001b.6384.45e6 a483.e729.10cf ff:ff:ff:ff:ff:ff"
+    },
+    {
+      "text": "vid=0x0483 pid=0x5740 bcd=0x0200 rev=0x01"
+    },
+    {
+      "text": "pci=0000:01:00.0 irq=138 bar0=0xF6000000"
+    },
+    {
+      "text": "usb 1-4.2: idVendor=1d6b idProduct=0003"
+    },
+    {
+      "text": "uuid=550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "text": "ulid=01J9Z4K8M2P6Q8R0S3T5V7W9X1"
+    },
+    {
+      "text": "sku=ST-2026-0419-BLK lot=26W48 qty=250"
+    },
+    {
+      "text": "imei=358240-05-111111-0 iccid=8986-0070-1922"
+    },
+    {
+      "text": "pcb=REV_C3 bom=v2.04 panel=2x4 thk=1.6mm"
+    },
+    {
+      "text": "nvme0n1p2: 512GB serial=S64GNX0T418922"
+    },
+    {
+      "text": "can0: id=0x18FF50E5 dlc=8 data=01 2A 00 FF"
+    },
+    {
+      "text": "i2c-1: addr=0x3C, 0x48, 0x68, 0x76 @400kHz"
+    },
+    {
+      "text": "spi0.0: mode=3 bits=8 speed=12000000Hz"
+    },
+    {
+      "text": "2026-08-15T09:30:45.125Z"
+    },
+    {
+      "text": "2026-11-03T18:20:00+08:00"
+    },
+    {
+      "text": "2027-01-19T06:00:00-05:00"
+    },
+    {
+      "text": "2026-03-29T01:59:59+01:00 -> 03:00:00+02:00"
+    },
+    {
+      "text": "2025-12-31T23:59:59.999Z / 2026-01-01T00:00:00Z"
+    },
+    {
+      "text": "2026-W52-4 2026-365 2027-W01-1"
+    },
+    {
+      "text": "P1Y2M10DT2H30M PT45M30S P7D P30D"
+    },
+    {
+      "text": "ts=1735027200 ms=1735027200450 ns=1735027200000000"
+    },
+    {
+      "text": "utc-08:00 utc+00:00 utc+05:30 utc+09:00"
+    },
+    {
+      "text": "06:15:00 - 14:45:30 = 08h30m30s"
+    },
+    {
+      "text": "ttl=86400s max_age=604800s grace=300s"
+    },
+    {
+      "text": "window=5m step=15s lookback=24h retention=90d"
+    },
+    {
+      "text": "sla: 99.9% = 43.8m/mo; 99.99% = 4.38m/mo"
+    },
+    {
+      "text": "2026.04.01-2026.06.30 (91 days, Q2)"
+    },
+    {
+      "text": "Mon 09:00-12:00; Tue-Fri 13:30-18:00 (+08:00)"
+    },
+    {
+      "text": "uptime: 142d 07h 38m 19s load=0.42, 0.38, 0.35"
+    },
+    {
+      "text": "epoch=0 (1970-01-01T00:00:00Z) y2k38=2147483647"
+    },
+    {
+      "text": "2026-07-04T14:05:12.008+00:00 [INFO] ready"
+    },
+    {
+      "text": "delay=125us jitter=18us drift=+0.4ppm"
+    },
+    {
+      "text": "fps=60 (16.67ms) fps=120 (8.33ms) fps=144 (6.94ms)"
+    },
+    {
+      "text": "2026-02-28 -> 2026-03-01; 2028-02-29 (leap)"
+    },
+    {
+      "text": "exp=1767225599 iat=1767139199 nbf=1767139199"
+    },
+    {
+      "text": "00:05:12.400 --> 00:05:16.850"
+    },
+    {
+      "text": "start=08:00 end=17:30 break=01:00 net=8.5h"
+    },
+    {
+      "text": "^2.14.3 ~1.8.0 >=3.10.0 <4.0.0"
+    },
+    {
+      "text": "v2.4.0-rc.2+build.189 v3.0.0-alpha.7+20261224"
+    },
+    {
+      "text": "commit 9f3c2a1..d4e8b70 (+148 -63, 7 files)"
+    },
+    {
+      "text": "PR #418 fixes #1024, #1089; refs #992"
+    },
+    {
+      "text": "sha256:9f86d081884c7d659a2feaa0c55ad015"
+    },
+    {
+      "text": "md5:d41d8cd98f00b204e9800998ecf8427e"
+    },
+    {
+      "text": "tag/v1.12.0 -> tag/v1.13.0-beta.1"
+    },
+    {
+      "text": "node>=20.11.0 rustc>=1.82.0 python>=3.11.4"
+    },
+    {
+      "text": "pkg@4.2.1 -> pkg@4.3.0 (minor: +3 APIs, 0 breaks)"
+    },
+    {
+      "text": "HEAD~3 HEAD^2 origin/release-2.6@{1}"
+    },
+    {
+      "text": "CVE-2026-10482 CVSS:8.1 fixed>=1.14.6"
+    },
+    {
+      "text": "jira: CORE-4821, PLAT-907, SEC-115"
+    },
+    {
+      "text": "build #2049 passed in 3m42s (184/184 tests)"
+    },
+    {
+      "text": "diff: 12 files, +419 insertions(+), -187 deletions(-)"
+    },
+    {
+      "text": "v0.9.4 || v1.0.0-rc.1 || >=1.2.0 <2.0.0"
+    },
+    {
+      "text": "artifact: app-2.5.1-win64-x86_64.msi (42.8MB)"
+    },
+    {
+      "text": "docker.io/library/postgres:16.4-alpine3.20"
+    },
+    {
+      "text": "ghcr.io/org/api:v1.9.3-sha.7c4e12a"
+    },
+    {
+      "text": "cargo: serde=1.0.210 tokio=1.40.0 clap=4.5.18"
+    },
+    {
+      "text": "pip: numpy==2.1.1 pydantic>=2.9,<3.0"
+    },
+    {
+      "text": "npm: react@^18.3.1 vite@~5.4.8 typescript@5.6.2"
+    },
+    {
+      "text": "release/2026.12.24-hotfix.2 (rev 8a1f3d9)"
+    },
+    {
+      "text": "0 2 * * 0 /usr/local/bin/backup.sh"
+    },
+    {
+      "text": "*/5 * * * * /opt/check_health.sh"
+    },
+    {
+      "text": "30 8-18/2 * * 1-5 /srv/sync_jobs.py"
+    },
+    {
+      "text": "15 4 1,15 * * /etc/cron.d/cert_renew"
+    },
+    {
+      "text": "0 0 1 1 * /opt/archive_year.sh"
+    },
+    {
+      "text": "*/10 0-6 * * 6,0 /opt/vacuum_db.sh"
+    },
+    {
+      "text": "45 23 * * 1-5 /srv/eod_report.sh"
+    },
+    {
+      "text": "0 */4 * * * /usr/bin/logrotate -f"
+    },
+    {
+      "text": "5,25,45 * * * * /opt/poll_queue.py"
+    },
+    {
+      "text": "0 9 * * 1 /opt/weekly_digest.py --send"
+    },
+    {
+      "text": "59 23 28-31 * * /opt/month_end.sh"
+    },
+    {
+      "text": "0 3 * * 2,4,6 /opt/reindex.sh --fast"
+    },
+    {
+      "text": "*/30 9-17 * * 1-5 /opt/fetch_rates.py"
+    },
+    {
+      "text": "20 1 * * * /opt/prune_cache.sh --days=14"
+    },
+    {
+      "text": "0 6,18 * * * /opt/snapshot.sh --compress"
+    },
+    {
+      "text": "10 */6 * * * /opt/metrics_rollup.py"
+    },
+    {
+      "text": "0 0 * * 0,3 /opt/trim_logs.sh --max=500M"
+    },
+    {
+      "text": "3 0 1 */3 * /opt/quarterly_audit.sh"
+    },
+    {
+      "text": "V = I * R; 5.0V = 0.020A * 250Ohm"
+    },
+    {
+      "text": "P = U * I = 12.0V * 2.5A = 30.0W (eff=92%)"
+    },
+    {
+      "text": "f_c = 1 / (2 * pi * R * C) = 1.59kHz"
+    },
+    {
+      "text": "R_eq = (R1 * R2) / (R1 + R2) = 3.33kOhm"
+    },
+    {
+      "text": "4.7kOhm 10kOhm 47kOhm 100kOhm 1.0MOhm +/-1%"
+    },
+    {
+      "text": "100pF 10nF 0.1uF 10uF/25V 470uF/16V ESR=25mOhm"
+    },
+    {
+      "text": "gain=+12.0dB attn=-6.0dB snr=68.4dB thd=0.02%"
+    },
+    {
+      "text": "dBm: +20dBm = 100mW; 0dBm = 1mW; -30dBm = 1uW"
+    },
+    {
+      "text": "adc: 12-bit = 4096; 3.300V / 4095 = 0.806mV/LSB"
+    },
+    {
+      "text": "pwm: 20kHz period=50us duty=37.5% on=18.75us"
+    },
+    {
+      "text": "uart: 115200bps -> 8.68us/bit, 86.8us/byte"
+    },
+    {
+      "text": "batt: 3S 11.1V 5000mAh = 55.5Wh (max 12.6V)"
+    },
+    {
+      "text": "led: (5.0V - 2.1V) / 15mA = 193.3Ohm -> 200Ohm"
+    },
+    {
+      "text": "mean=42.60 median=41.50 std=3.14 var=9.86"
+    },
+    {
+      "text": "p50=12.4ms p90=31.8ms p95=48.2ms p99=135.6ms"
+    },
+    {
+      "text": "n=10000 ci95=[0.842, 0.858] p=0.0014 R^2=0.984"
+    },
+    {
+      "text": "F1 = 2*(P*R)/(P+R) = 2*(0.92*0.88)/1.80 = 0.90"
+    },
+    {
+      "text": "y = 2.45*x + 1.30; rmse=0.042 mae=0.031"
+    },
+    {
+      "text": "sqrt(2)=1.41421 sqrt(3)=1.73205 sqrt(5)=2.23607"
+    },
+    {
+      "text": "ln(2)=0.69315 log10(2)=0.30103 log2(10)=3.32193"
+    },
+    {
+      "text": "sin(30)=0.500 cos(30)=0.866 tan(45)=1.000"
+    },
+    {
+      "text": "e^(i*pi) + 1 = 0; phi = (1 + sqrt(5)) / 2"
+    },
+    {
+      "text": "g = 9.80665 m/s^2; c = 2.9979e8 m/s"
+    },
+    {
+      "text": "k_B = 1.3806e-23 J/K; N_A = 6.0221e23 /mol"
+    },
+    {
+      "text": "T(K) = T(C) + 273.15; 25.0C = 298.15K = 77.0F"
+    },
+    {
+      "text": "1 atm = 101.325 kPa = 760 mmHg = 14.696 psi"
+    },
+    {
+      "text": "E = 0.5 * m * v^2 = 0.5 * 4kg * (5m/s)^2 = 50J"
+    },
+    {
+      "text": "F = m * a; 150N / 25kg = 6.0 m/s^2"
+    },
+    {
+      "text": "C(10, 3) = 120; P(10, 3) = 720; 7! = 5040"
+    },
+    {
+      "text": "sum(1..100) = 5050; 2^20 = 1048576; 2^32 = 4.29G"
+    },
+    {
+      "text": "det([[4, 2], [1, 3]]) = 4*3 - 2*1 = 10"
+    },
+    {
+      "text": "dot([3, -2, 5], [1, 4, 2]) = 3 - 8 + 10 = 5"
+    },
+    {
+      "text": "3 x $14.90 = $44.70; tax 8.25% = $3.69"
+    },
+    {
+      "text": "subtotal=$240.00 -15% ($36.00) = $204.00"
+    },
+    {
+      "text": "EUR 128.50 + EUR 41.25 = EUR 169.75 (VAT 19%)"
+    },
+    {
+      "text": "GBP 89.99 -> -20% = GBP 71.99 (save GBP 18.00)"
+    },
+    {
+      "text": "CNY 1,299.00 - CNY 150.00 = CNY 1,149.00"
+    },
+    {
+      "text": "JPY 14,800 x 1.10 (tax) = JPY 16,280"
+    },
+    {
+      "text": "FX: 1 USD = 7.2450 CNY = 0.9185 EUR = 152.40 JPY"
+    },
+    {
+      "text": "AAPL +2.45% ($228.40) MSFT -0.83% ($419.15)"
+    },
+    {
+      "text": "P/E=18.4 P/B=3.2 ROE=21.5% yield=1.85%"
+    },
+    {
+      "text": "ARR=$1.42M MRR=$118.3K churn=1.4%/mo NRR=116%"
+    },
+    {
+      "text": "Q1:$420K Q2:$485K Q3:$530K Q4:$615K (+46.4% YoY)"
+    },
+    {
+      "text": "gross=68.5% opex=41.2% net=27.3% ebitda=$89.4K"
+    },
+    {
+      "text": "apr=4.75% term=36mo pmt=$684.20 total=$24,631.20"
+    },
+    {
+      "text": "coupon=SAVE20 min=$100.00 cap=$50.00 exp=12/31"
+    },
+    {
+      "text": "unit=$0.0045/req x 1,200,000 req = $5,400.00"
+    },
+    {
+      "text": "storage: $0.023/GB-mo x 4,500GB = $103.50/mo"
+    },
+    {
+      "text": "egress: $0.09/GB x 820GB = $73.80 (+13% VAT)"
+    },
+    {
+      "text": "inv #2026-0842: net=30 due=$3,850.00 paid=$0.00"
+    },
+    {
+      "text": "bal: $12,450.80 - $1,920.35 + $640.00 = $11,170.45"
+    },
+    {
+      "text": "split: $186.40 / 4 = $46.60 (+15% tip = $53.59)"
+    },
+    {
+      "text": "buy 250 @ $32.40 = $8,100.00; fee=$4.05 (0.05%)"
+    },
+    {
+      "text": "bid=64,210.50 ask=64,212.00 spread=1.50 (0.002%)"
+    },
+    {
+      "text": "budget=$50,000 spent=$37,420 rem=$12,580 (74.8%)"
+    },
+    {
+      "text": "roi = ($14,800 - $9,500) / $9,500 = +55.79%"
+    },
+    {
+      "text": "0x0800_0000..0x080F_FFFF (1024KB Flash)"
+    },
+    {
+      "text": "0x2000_0000..0x2001_FFFF (128KB SRAM)"
+    },
+    {
+      "text": "0x1FFF_0000..0x1FFF_77FF (30KB Bootloader)"
+    },
+    {
+      "text": "0x4002_0000 + 0x14 = 0x4002_0014 (GPIOA_ODR)"
+    },
+    {
+      "text": "reg |= (1U << 5); reg &= ~(3U << 10);"
+    },
+    {
+      "text": "mask = 0x00FF_0000; val = (word & mask) >> 16;"
+    },
+    {
+      "text": "0b1010_0110 ^ 0b1111_0000 = 0b0101_0110 (0x56)"
+    },
+    {
+      "text": "0b1100_1001 & 0b0000_1111 = 0b0000_1001 (0x09)"
+    },
+    {
+      "text": "0xCAFE_BABE 0xFEED_FACE 0x8BAD_F00D 0x0000_FFFF"
+    },
+    {
+      "text": "crc32=0xCBF43926 crc16=0x29B1 xor=0xA5"
+    },
+    {
+      "text": "align4: (addr + 3) & ~3; page: addr & ~0xFFF"
+    },
+    {
+      "text": "chmod: 0644 (-rw-r--r--) 0755 (-rwxr-xr-x) 0600"
+    },
+    {
+      "text": "umask=0022 sticky=01777 setuid=04755"
+    },
+    {
+      "text": "rgb(15, 23, 42) -> #0F172A; hsl(222, 47%, 11%)"
+    },
+    {
+      "text": "rgba(59, 130, 246, 0.85) #3B82F6D9"
+    },
+    {
+      "text": "utf8: U+0041='A' U+4E2D=E4 B8 AD U+20AC=E2 82 AC"
+    },
+    {
+      "text": "endian: 0x12345678 -> LE: 78 56 34 12; BE: 12 34 56 78"
+    },
+    {
+      "text": "stack: sp=0x2001_FF80 lr=0x0800_1A4D pc=0x0800_21C0"
+    },
+    {
+      "text": "dma: src=0x2000_0400 dst=0x4001_1004 len=512"
+    },
+    {
+      "text": "irq: nvic_prio=5 sub=1 vector=0x0000_00D4"
+    },
+    {
+      "text": "i32: -2147483648..2147483647; u16: 0..65535"
+    },
+    {
+      "text": "f32: 0x3F800000 = 1.0; 0x40490FDB = 3.14159"
+    },
+    {
+      "text": "flags=0x001D (RD=1 WR=0 SYNC=1 TRUNC=1 APPEND=1)"
+    },
+    {
+      "text": "sector=0x000400 size=4096B (0x1000) blocks=16"
+    },
+    {
+      "text": "--port=8080 --workers=4 --max-conn=1024"
+    },
+    {
+      "text": "-j8 -O2 -Wall -Wextra -Werror -std=c11"
+    },
+    {
+      "text": "-o /tmp/fw_v2.bin --format=elf --strip-all"
+    },
+    {
+      "text": "--timeout=30s --retry=5 --backoff=250ms"
+    },
+    {
+      "text": "ssh -p 2222 -L 8080:127.0.0.1:5432 ops@10.0.1.9"
+    },
+    {
+      "text": "curl -fsSL --max-time 10 -w '%{http_code}\\n'"
+    },
+    {
+      "text": "--memory=2g --cpus=1.5 --pids-limit=256"
+    },
+    {
+      "text": "tar -czf backup-2026-12-24.tar.gz --exclude=.git"
+    },
+    {
+      "text": "rsync -avz --bwlimit=5000 --delete ./dist/ /srv/"
+    },
+    {
+      "text": "rg -n -C 2 --glob '*.rs' '0x[0-9a-fA-F]+' src/"
+    },
+    {
+      "text": "ffmpeg -i in.mp4 -crf 22 -b:a 192k -r 60 out.mp4"
+    },
+    {
+      "text": "ab -n 5000 -c 50 -t 30 http://127.0.0.1:8080/"
+    },
+    {
+      "text": "wrk -t4 -c100 -d30s --latency http://10.0.0.5/"
+    },
+    {
+      "text": "pytest -q -n 4 --maxfail=3 --tb=short tests/"
+    },
+    {
+      "text": "cargo test --release -- --nocapture --test-threads=1"
+    },
+    {
+      "text": "go test -race -count=3 -timeout=45s ./..."
+    },
+    {
+      "text": "sqlite3 stats.db -cmd '.timeout 5000' 'PRAGMA wal;'"
+    },
+    {
+      "text": "openssl req -newkey rsa:4096 -days 365 -nodes"
+    },
+    {
+      "text": "iperf3 -c 192.168.1.50 -p 5201 -P 4 -t 20"
+    },
+    {
+      "text": "ping -c 10 -i 0.2 -W 1 192.168.1.1"
+    },
+    {
+      "text": "dd if=/dev/zero of=test.img bs=1M count=256"
+    },
+    {
+      "text": "git log --oneline -n 15 --since='2026-12-01'"
+    },
+    {
+      "text": "HTTP/2 201 Created; Location: /api/v2/items/409"
+    },
+    {
+      "text": "HTTP/1.1 204 No Content; X-Request-Id: req_94a8"
+    },
+    {
+      "text": "HTTP/2 301 -> 200; 304 Not Modified (ETag=\"v14\")"
+    },
+    {
+      "text": "400 Bad Request; 401 Unauth; 403 Forbidden; 409"
+    },
+    {
+      "text": "429 Too Many Requests; Retry-After: 120"
+    },
+    {
+      "text": "502 Bad Gateway; 503 Unavailable; 504 Timeout"
+    },
+    {
+      "text": "Cache-Control: public, max-age=3600, s-maxage=86400"
+    },
+    {
+      "text": "Content-Length: 4096; Content-Encoding: br, gzip"
+    },
+    {
+      "text": "X-RateLimit-Limit: 1000; X-RateLimit-Remaining: 942"
+    },
+    {
+      "text": "Range: bytes=0-1048575; Content-Range: 0-1048575/*"
+    },
+    {
+      "text": "qps=4,820 err=0.04% p95=24ms p99=68ms"
+    },
+    {
+      "text": "rps=1250/s in=18.4MB/s out=64.2MB/s conn=842"
+    },
+    {
+      "text": "cache_hit=96.8% miss=3.2% evict=12/min"
+    },
+    {
+      "text": "pool: active=18 idle=14 wait=0 max=32 (56.2%)"
+    },
+    {
+      "text": "queue: depth=142 ack=99.4% dlq=3 lag=450ms"
+    },
+    {
+      "text": "gc: pause=2.4ms heap=412MB/1024MB (40.2%)"
+    },
+    {
+      "text": "disk: iops=12400 r=480MB/s w=310MB/s util=34%"
+    },
+    {
+      "text": "tls: TLSv1.3 cipher=AES_256_GCM_SHA384 0-RTT=off"
+    },
+    {
+      "text": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    {
+      "text": "^[A-Za-z0-9_]{3,16}$ | ^[0-9]{6,8}$"
+    },
+    {
+      "text": "^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    },
+    {
+      "text": "(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}"
+    },
+    {
+      "text": "^\\+?[1-9]\\d{1,14}$ # E.164 phone"
+    },
+    {
+      "text": "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+    },
+    {
+      "text": "\\b(?:25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\b"
+    },
+    {
+      "text": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,10}$"
+    },
+    {
+      "text": "slice: buf[0:64] buf[64:128] buf[-16:] buf[::2]"
+    },
+    {
+      "text": "range: [0, 100) [1, 65535] (-inf, 0] [0.0, 1.0]"
+    },
+    {
+      "text": "rust: 0..10 0..=255 ..64 16.. (0..100).step_by(5)"
+    },
+    {
+      "text": "seq: 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024"
+    },
+    {
+      "text": "fib: 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144"
+    },
+    {
+      "text": "primes: 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37"
+    },
+    {
+      "text": "glob: log-2026-[01][0-9]-[0-3][0-9].{gz,zst}"
+    },
+    {
+      "text": "cron-range: 0-59, 0-23, 1-31, 1-12, 0-6 (*/n)"
+    },
+    {
+      "text": "aspect: 16:9 16:10 21:9 4:3 3:2 1:1 9:16"
+    },
+    {
+      "text": "res: 1280x720 1920x1080 2560x1600 5120x2880"
+    },
+    {
+      "text": "print: A4=210x297mm A3=297x420mm @300dpi"
+    },
+    {
+      "text": "box: 120mm x 85mm x 32mm; weight=340g +/-5g"
+    },
+    {
+      "text": "scale: 1:50 1:100 1:250 1:1000 1:25000"
+    },
+    {
+      "text": "gps: 35.6762N, 139.6503E; 51.5074N, 0.1278W"
+    },
+    {
+      "text": "gps: 37.7749N, 122.4194W; 22.5431N, 114.0579E"
+    },
+    {
+      "text": "css: padding: 12px 16px; gap: 8px; radius: 10px;"
+    },
+    {
+      "text": "grid: repeat(12, 1fr); min-w: 320px; max-w: 1280px;"
+    },
+    {
+      "text": "font: 14px/1.6; h1: 2.25rem; z-index: 1050;"
+    },
+    {
+      "text": "anim: 200ms cubic-bezier(0.22, 1, 0.36, 1);"
+    },
+    {
+      "text": "csv: 1042,sensor_a,24.85,51.2,OK,2026-12-24"
+    },
+    {
+      "text": "csv: 2091,motor_03,1480rpm,3.42A,46.5C,WARN"
+    },
+    {
+      "text": "row: id=8819 | score=94.75 | rank=3/250 | 98.8%"
+    },
+    {
+      "text": "DB_POOL_MIN=4 DB_POOL_MAX=32 DB_IDLE_MS=15000"
+    },
+    {
+      "text": "RATE_LIMIT=120/min BURST=20 BLOCK_SEC=600"
+    },
+    {
+      "text": "MAX_UPLOAD_MB=50 CHUNK_KB=512 CONCURRENCY=6"
+    },
+    {
+      "text": "LOG_LEVEL=info MAX_FILES=10 MAX_SIZE=100MB"
+    },
+    {
+      "text": "thresholds: warn=75% high=85% crit=95% hys=5%"
+    },
+    {
+      "text": "photo: 35mm f/1.8 1/500s ISO-400 +0.3EV"
+    },
+    {
+      "text": "audio: 48kHz 24-bit stereo 2304kbps -14.0LUFS"
+    },
+    {
+      "text": "video: 3840x2160 60fps 10-bit 4:2:0 45Mbps"
+    },
+    {
+      "text": "battery: 82% (4.06V, -420mA, 29.4C, 148 cycles)"
     }
   ]
 }

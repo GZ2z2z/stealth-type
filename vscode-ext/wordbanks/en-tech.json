@@ -329,6 +329,729 @@
     },
     {
       "text": "enforce strict origin checks on local loopback endpoints"
+    },
+    {
+      "text": "const { id, role = 'guest' } = user ?? {};"
+    },
+    {
+      "text": "export async function fetchJson<T>(url: string): Promise<T>"
+    },
+    {
+      "text": "const unique = [...new Set(items.map((x) => x.trim()))];"
+    },
+    {
+      "text": "const [query, setQuery] = useState<string>('');"
+    },
+    {
+      "text": "const total = useMemo(() => rows.reduce((s, r) => s + r.val, 0), []);"
+    },
+    {
+      "text": "const onSave = useCallback(() => submit(formRef.current), [submit]);"
+    },
+    {
+      "text": "const inputRef = useRef<HTMLInputElement | null>(null);"
+    },
+    {
+      "text": "type DeepReadonly<T> = { readonly [K in keyof T]: DeepReadonly<T[K]> };"
+    },
+    {
+      "text": "type KeysOf<T, V> = { [K in keyof T]: T[K] extends V ? K : never };"
+    },
+    {
+      "text": "const res = await fetch(url, { signal: controller.signal });"
+    },
+    {
+      "text": "const map = new Map<string, number>(entries.map(([k, v]) => [k, +v]));"
+    },
+    {
+      "text": "const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v;"
+    },
+    {
+      "text": "const grouped = Object.groupBy(tasks, (t) => t.status);"
+    },
+    {
+      "text": "interface Paginated<T> { items: T[]; nextCursor?: string; }"
+    },
+    {
+      "text": "function assertNever(x: never): never { throw new Error(String(x)); }"
+    },
+    {
+      "text": "const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));"
+    },
+    {
+      "text": "const parsed = z.object({ port: z.number().int().min(1) }).parse(env);"
+    },
+    {
+      "text": "const debounced = useDeferredValue(searchInput);"
+    },
+    {
+      "text": "const [state, dispatch] = useReducer(reducer, initialState);"
+    },
+    {
+      "text": "const theme = useContext(ThemeContext) ?? defaultTheme;"
+    },
+    {
+      "text": "export type EventMap = Record<string, (payload: unknown) => void>;"
+    },
+    {
+      "text": "const clean = Object.entries(obj).filter(([, v]) => Boolean(v));"
+    },
+    {
+      "text": "const isStr = Array.isArray(x) && x.every((s) => typeof s === 'string');"
+    },
+    {
+      "text": "const merged = { ...defaults, ...overrides, updatedAt: Date.now() };"
+    },
+    {
+      "text": "try { await db.commit(); } catch (e) { await db.rollback(); throw e; }"
+    },
+    {
+      "text": "const [a, b, ...rest] = line.split(',').map((s) => s.trim());"
+    },
+    {
+      "text": "const ac = new AbortController(); setTimeout(() => ac.abort(), 5000);"
+    },
+    {
+      "text": "const formatted = new Intl.NumberFormat('en-US').format(amount);"
+    },
+    {
+      "text": "export default function Card({ title, children }: CardProps) {}"
+    },
+    {
+      "text": "const sorted = items.toSorted((a, b) => a.name.localeCompare(b.name));"
+    },
+    {
+      "text": "const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0'));"
+    },
+    {
+      "text": "const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();"
+    },
+    {
+      "text": "fn read_cfg(path: &Path) -> Result<Config, io::Error> {}"
+    },
+    {
+      "text": "let port: u16 = env::var(\"PORT\").ok()?.parse().unwrap_or(8080);"
+    },
+    {
+      "text": "impl<'a> Iterator for ChunkIter<'a> { type Item = &'a [u8]; }"
+    },
+    {
+      "text": "pub trait Codec: Send + Sync { fn encode(&self, out: &mut Vec<u8>); }"
+    },
+    {
+      "text": "let sum: i64 = nums.iter().filter(|&&x| x > 0).sum();"
+    },
+    {
+      "text": "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]"
+    },
+    {
+      "text": "let Some(user) = cache.get(&id) else { return Ok(None); };"
+    },
+    {
+      "text": "let shared = Arc::new(RwLock::new(HashMap::<String, u64>::new()));"
+    },
+    {
+      "text": "match cmd { Cmd::Start(p) => run(p)?, Cmd::Stop => break, }"
+    },
+    {
+      "text": "let lines: Vec<String> = buf.lines().collect::<Result<_, _>>()?;"
+    },
+    {
+      "text": "fn longest<'a>(x: &'a str, y: &'a str) -> &'a str { x.max(y) }"
+    },
+    {
+      "text": "let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(128);"
+    },
+    {
+      "text": "tokio::select! { Some(m) = rx.recv() => run(m), _ = tick.tick() => {} }"
+    },
+    {
+      "text": "let raw = std::fs::read(p).with_context(|| format!(\"read {p:?}\"))?;"
+    },
+    {
+      "text": "#[tauri::command] async fn save(s: State<'_, App>) -> Result<(), String>"
+    },
+    {
+      "text": "pub enum ParseErr { Eof, InvalidUtf8(Utf8Error), BadHeader(u8) }"
+    },
+    {
+      "text": "impl fmt::Display for ParseErr { fn fmt(&self, f: &mut Formatter) {} }"
+    },
+    {
+      "text": "let map: BTreeMap<_, _> = pairs.into_iter().collect();"
+    },
+    {
+      "text": "buf.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap()))"
+    },
+    {
+      "text": "if let Ok(mut guard) = lock.try_lock() { guard.push(item); }"
+    },
+    {
+      "text": "let trimmed = input.strip_prefix(\"0x\").unwrap_or(input);"
+    },
+    {
+      "text": "cargo clippy --all-targets --all-features -- -D warnings"
+    },
+    {
+      "text": "cargo build --release --target x86_64-pc-windows-msvc"
+    },
+    {
+      "text": "cargo fmt --all -- --check && cargo check --workspace"
+    },
+    {
+      "text": "let out = std::mem::take(&mut self.pending);"
+    },
+    {
+      "text": "where T: AsRef<Path>, F: FnMut(&str) -> Result<(), Error>"
+    },
+    {
+      "text": "#[cfg(test)] mod tests { use super::*; #[test] fn roundtrip() {} }"
+    },
+    {
+      "text": "let boxed: Box<dyn Error + Send + Sync> = err.into();"
+    },
+    {
+      "text": "vec.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));"
+    },
+    {
+      "text": "let count = text.chars().filter(|c| !c.is_whitespace()).count();"
+    },
+    {
+      "text": "@dataclass(frozen=True, slots=True)"
+    },
+    {
+      "text": "def load_json(p: Path) -> Any: return json.loads(p.read_text('utf-8'))"
+    },
+    {
+      "text": "counts = Counter(w.lower() for line in lines for w in line.split())"
+    },
+    {
+      "text": "files = sorted(p for p in root.rglob('*.py') if p.name[0] != '_')"
+    },
+    {
+      "text": "by_key = {k: list(g) for k, g in groupby(rows, key=itemgetter('kind'))}"
+    },
+    {
+      "text": "type Handler = Callable[[Request], Awaitable[Response]]"
+    },
+    {
+      "text": "with tempfile.TemporaryDirectory() as tmp: out = Path(tmp) / 'data.bin'"
+    },
+    {
+      "text": "@pytest.mark.parametrize('raw,expected', [('10', 10), ('0', 0)])"
+    },
+    {
+      "text": "assert pytest.approx(result, rel=1e-6) == expected"
+    },
+    {
+      "text": "with pytest.raises(ValueError, match='invalid port'): parse_port(-1)"
+    },
+    {
+      "text": "async with asyncio.TaskGroup() as tg: tg.create_task(fetch_all(urls))"
+    },
+    {
+      "text": "class Record(TypedDict, total=False): id: int; tags: list[str]"
+    },
+    {
+      "text": "def chunked[T](seq: Sequence[T], n: int) -> Iterator[Sequence[T]]:"
+    },
+    {
+      "text": "merged = defaults | overrides | {'debug': False}"
+    },
+    {
+      "text": "match event: case {'type': 'click', 'x': int(x)}: handle_click(x)"
+    },
+    {
+      "text": "p = Path(__file__).resolve().parent / 'config.toml'"
+    },
+    {
+      "text": "rows = [r for r in csv.DictReader(fh) if r['status'] == 'active']"
+    },
+    {
+      "text": "logger.info('synced %d items in %.2fs', count, elapsed)"
+    },
+    {
+      "text": "uv run --with ruff ruff check src/ tests/"
+    },
+    {
+      "text": "uv run pytest -q -k 'not slow' --tb=short"
+    },
+    {
+      "text": "subprocess.run(['git', 'status', '-sb'], check=True, text=True)"
+    },
+    {
+      "text": "next((x for x in items if x.id == target_id), None)"
+    },
+    {
+      "text": "cache: dict[tuple[str, int], bytes] = {}"
+    },
+    {
+      "text": "heapq.nsmallest(5, records, key=lambda r: r.latency_ms)"
+    },
+    {
+      "text": "from functools import lru_cache, partial, wraps"
+    },
+    {
+      "text": "def safe_div(a: float, b: float) -> float: return a / b if b else 0.0"
+    },
+    {
+      "text": "text = unicodedata.normalize('NFC', raw).strip()"
+    },
+    {
+      "text": "parser.add_argument('--timeout', type=float, default=5.0)"
+    },
+    {
+      "text": "REG->CR1 = (REG->CR1 & ~TIM_CR1_CKD_Msk) | TIM_CR1_CEN;"
+    },
+    {
+      "text": "while ((USART1->SR & USART_SR_TXE) == 0u) { __NOP(); }"
+    },
+    {
+      "text": "static volatile uint32_t g_tick_ms = 0u;"
+    },
+    {
+      "text": "void SysTick_Handler(void) { g_tick_ms++; }"
+    },
+    {
+      "text": "static inline uint32_t set_bit(uint32_t v, int n) { return v | 1u<<n; }"
+    },
+    {
+      "text": "static inline bool bit_test(uint32_t v, int n) { return (v >> n) & 1u; }"
+    },
+    {
+      "text": "uint16_t raw = (uint16_t)((buf[0] << 8) | buf[1]);"
+    },
+    {
+      "text": "if (len > sizeof(dst) - 1u) { return -EINVAL; }"
+    },
+    {
+      "text": "memcpy(&hdr, rx_buf, sizeof(hdr));"
+    },
+    {
+      "text": "memset(ring->data, 0, sizeof(ring->data));"
+    },
+    {
+      "text": "HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);"
+    },
+    {
+      "text": "HAL_I2C_Mem_Read(&hi2c1, addr << 1, reg, 1, buf, len, 100);"
+    },
+    {
+      "text": "__attribute__((packed, aligned(4))) struct PacketHdr { uint16_t id; };"
+    },
+    {
+      "text": "#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))"
+    },
+    {
+      "text": "#define CLAMP(x, lo, hi) ((x) < (lo) ? (lo) : ((x) > (hi) ? (hi) : (x)))"
+    },
+    {
+      "text": "template <typename T, size_t N> struct Ring { std::array<T, N> buf; };"
+    },
+    {
+      "text": "std::unique_ptr<Session> ptr = std::make_unique<Session>(fd);"
+    },
+    {
+      "text": "std::span<const uint8_t> slice(frame.data(), frame.size());"
+    },
+    {
+      "text": "for (const auto& [key, val] : metrics) { sum += val; }"
+    },
+    {
+      "text": "std::optional<int> parse_i32(std::string_view sv) noexcept;"
+    },
+    {
+      "text": "static_assert(sizeof(FrameHeader) == 8, \"unexpected padding\");"
+    },
+    {
+      "text": "constexpr uint32_t kBaudRate = 115200u;"
+    },
+    {
+      "text": "std::lock_guard<std::mutex> lk(mu_); queue_.push_back(msg);"
+    },
+    {
+      "text": "auto it = std::lower_bound(vec.begin(), vec.end(), target);"
+    },
+    {
+      "text": "int rc = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));"
+    },
+    {
+      "text": "size_t n = snprintf(out, out_sz, \"%04X:%u\", code, seq);"
+    },
+    {
+      "text": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release"
+    },
+    {
+      "text": "arm-none-eabi-size -A build/firmware.elf"
+    },
+    {
+      "text": "if err != nil { return fmt.Errorf(\"open %s: %w\", path, err) }"
+    },
+    {
+      "text": "ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)"
+    },
+    {
+      "text": "defer cancel()"
+    },
+    {
+      "text": "ch := make(chan Result, runtime.NumCPU())"
+    },
+    {
+      "text": "var wg sync.WaitGroup; wg.Add(1); go func() { defer wg.Done(); run() }()"
+    },
+    {
+      "text": "select { case m := <-ch: run(m); case <-ctx.Done(): return ctx.Err() }"
+    },
+    {
+      "text": "type Store interface { Get(context.Context, string) ([]byte, error) }"
+    },
+    {
+      "text": "defer func() { _ = f.Close() }()"
+    },
+    {
+      "text": "if errors.Is(err, os.ErrNotExist) { return defaultCfg(), nil }"
+    },
+    {
+      "text": "var ae *APIError; if errors.As(err, &ae) { log.Println(ae.Code) }"
+    },
+    {
+      "text": "buf := make([]byte, 0, 4096)"
+    },
+    {
+      "text": "slices.SortFunc(xs, func(a, b int) int { return cmp.Compare(a, b) })"
+    },
+    {
+      "text": "mux.HandleFunc(\"GET /api/v1/items/{id}\", handleGetItem)"
+    },
+    {
+      "text": "enc := json.NewEncoder(w); enc.SetEscapeHTML(false); enc.Encode(resp)"
+    },
+    {
+      "text": "srv := &http.Server{Addr: \":8080\", ReadHeaderTimeout: 3 * time.Second}"
+    },
+    {
+      "text": "for k, v := range headers { req.Header.Set(k, v) }"
+    },
+    {
+      "text": "ticker := time.NewTicker(250 * time.Millisecond); defer ticker.Stop()"
+    },
+    {
+      "text": "var mu sync.RWMutex; mu.RLock(); v := cache[k]; mu.RUnlock()"
+    },
+    {
+      "text": "g, gctx := errgroup.WithContext(ctx)"
+    },
+    {
+      "text": "go test -race -count=1 ./..."
+    },
+    {
+      "text": "go vet ./... && golangci-lint run"
+    },
+    {
+      "text": "b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))"
+    },
+    {
+      "text": "type Pair[K comparable, V any] struct { Key K; Val V }"
+    },
+    {
+      "text": "slog.Info(\"server ready\", \"addr\", addr, \"pid\", os.Getpid())"
+    },
+    {
+      "text": "WITH daily AS (SELECT user_id, SUM(chars) AS c FROM runs GROUP BY 1)"
+    },
+    {
+      "text": "SELECT u.id, p.plan FROM users u LEFT JOIN plans p ON u.id = p.uid;"
+    },
+    {
+      "text": "SELECT id, ROW_NUMBER() OVER (PARTITION BY bank ORDER BY wpm DESC);"
+    },
+    {
+      "text": "SELECT day, AVG(wpm) OVER (ORDER BY day ROWS 6 PRECEDING) FROM stats;"
+    },
+    {
+      "text": "INSERT INTO kv(k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = ?;"
+    },
+    {
+      "text": "CREATE UNIQUE INDEX idx_email ON users (LOWER(email)) WHERE active;"
+    },
+    {
+      "text": "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM events WHERE ts >= $1;"
+    },
+    {
+      "text": "DELETE FROM sessions WHERE expires_at < CURRENT_TIMESTAMP RETURNING id;"
+    },
+    {
+      "text": "SELECT bank, COUNT(*) AS n, ROUND(AVG(acc), 2) FROM runs GROUP BY bank;"
+    },
+    {
+      "text": "UPDATE jobs SET status = 'running' WHERE id = $1 AND status = 'queued';"
+    },
+    {
+      "text": "SELECT * FROM orders WHERE status IN ('paid', 'shipped') LIMIT 20;"
+    },
+    {
+      "text": "BEGIN; UPDATE accounts SET bal = bal - 50 WHERE id = 1; COMMIT;"
+    },
+    {
+      "text": "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ;"
+    },
+    {
+      "text": "CREATE VIEW active_users AS SELECT id, name FROM users WHERE active;"
+    },
+    {
+      "text": "SELECT e.name, m.name AS mgr FROM emp e JOIN emp m ON e.mgr_id = m.id;"
+    },
+    {
+      "text": "SELECT id, LAG(wpm) OVER (ORDER BY ts) AS prev_wpm FROM sessions;"
+    },
+    {
+      "text": "SELECT json_extract(meta, '$.os') AS os, COUNT(*) FROM logs GROUP BY 1;"
+    },
+    {
+      "text": "SELECT tag, COUNT(DISTINCT uid) FROM tags GROUP BY tag ORDER BY 2 DESC;"
+    },
+    {
+      "text": "VACUUM ANALYZE events;"
+    },
+    {
+      "text": "CREATE TABLE metrics (id INT PRIMARY KEY, ts BIGINT NOT NULL, val REAL);"
+    },
+    {
+      "text": "SELECT * FROM items WHERE name ILIKE '%cache%' ORDER BY updated_at DESC;"
+    },
+    {
+      "text": "SELECT dept, PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ms) FROM reqs;"
+    },
+    {
+      "text": "INSERT INTO audit (actor, act) SELECT id, 'archive' FROM users;"
+    },
+    {
+      "text": "DROP INDEX IF EXISTS idx_legacy_lookup;"
+    },
+    {
+      "text": "git switch -c feat/wordbank-expansion origin/main"
+    },
+    {
+      "text": "git log --oneline --graph --decorate -n 20"
+    },
+    {
+      "text": "git diff --stat HEAD~1..HEAD"
+    },
+    {
+      "text": "git stash push -m 'wip: parser refactor' -- src/"
+    },
+    {
+      "text": "git cherry-pick --no-commit a1b2c3d"
+    },
+    {
+      "text": "git bisect start HEAD v1.4.0 && git bisect run pytest -q"
+    },
+    {
+      "text": "git worktree add ../wt-hotfix -b fix/timeout main"
+    },
+    {
+      "text": "git status --porcelain=v1 -b"
+    },
+    {
+      "text": "docker buildx build --platform linux/amd64 -t app:1.2.0 ."
+    },
+    {
+      "text": "docker run --rm -it -p 8080:8080 -v \"$PWD:/app\" node:22-alpine sh"
+    },
+    {
+      "text": "docker ps --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'"
+    },
+    {
+      "text": "docker system prune -af --filter 'until=168h'"
+    },
+    {
+      "text": "kubectl get pods -n prod -l app=api -o wide"
+    },
+    {
+      "text": "kubectl logs -f deploy/worker -n prod --since=15m --tail=200"
+    },
+    {
+      "text": "kubectl rollout status deploy/web -n prod --timeout=120s"
+    },
+    {
+      "text": "kubectl exec -it pod/api-0 -n staging -- /bin/sh"
+    },
+    {
+      "text": "kubectl port-forward svc/postgres 5432:5432 -n dev"
+    },
+    {
+      "text": "curl -fsSL -X POST -H 'Content-Type: application/json' -d '{}' $URL"
+    },
+    {
+      "text": "curl -o /dev/null -s -w '%{http_code} %{time_total}s\\n' https://api.io"
+    },
+    {
+      "text": "jq -r '.items[] | select(.active) | [.id, .name] | @tsv' data.json"
+    },
+    {
+      "text": "jq '[.[] | .latency_ms] | sort | .[length * 95 / 100 | floor]' logs.json"
+    },
+    {
+      "text": "rg -n --hidden --glob '!.git' 'export (type|interface) ' src/"
+    },
+    {
+      "text": "rg -l 'unwrap\\(\\)' src/ | xargs -r wc -l"
+    },
+    {
+      "text": "fd -t f -e json . wordbanks/ | xargs jq -r '.items | length'"
+    },
+    {
+      "text": "rsync -avz --delete --exclude '.git' ./dist/ deploy@10.0.0.5:/srv/web/"
+    },
+    {
+      "text": "ssh-keygen -t ed25519 -C 'dev@workstation' -f ~/.ssh/id_ed25519"
+    },
+    {
+      "text": "lsof -iTCP:8080 -sTCP:LISTEN -nP"
+    },
+    {
+      "text": "journalctl -u nginx.service --since '1 hour ago' -n 100 --no-pager"
+    },
+    {
+      "text": "find /var/log -name '*.gz' -mtime +14 -delete"
+    },
+    {
+      "text": "openssl s_client -connect api.io:443 -servername api.io </dev/null"
+    },
+    {
+      "text": "awk -F',' 'NR>1 {sum+=$3; n++} END {printf \"%.2f\\n\", sum/n}' metrics.csv"
+    },
+    {
+      "text": "sed -n '10,25p' config/production.toml"
+    },
+    {
+      "text": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    {
+      "text": "^\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])$"
+    },
+    {
+      "text": "^(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}$"
+    },
+    {
+      "text": "^v?(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?$"
+    },
+    {
+      "text": "(?<=\\bBearer\\s)[A-Za-z0-9._-]+"
+    },
+    {
+      "text": "(?i)\\b(todo|fixme|hack|xxx):\\s*(.+)$"
+    },
+    {
+      "text": "^rgba?\\(\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d{1,3}(?:\\s*,\\s*[01]?\\.?\\d+)?\\)$"
+    },
+    {
+      "text": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"
+    },
+    {
+      "text": "\\b([a-z]+)\\s+\\1\\b"
+    },
+    {
+      "text": "^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d).{12,}$"
+    },
+    {
+      "text": "\"(?:[^\"\\\\]|\\\\.)*\""
+    },
+    {
+      "text": "https?://[^\\s/$.?#].[^\\s]*"
+    },
+    {
+      "text": "^\\[(\\d{2}:\\d{2}:\\d{2})\\]\\s+(INFO|WARN|ERROR)\\s+(.*)$"
+    },
+    {
+      "text": "(?<year>\\d{4})-(?<month>\\d{2})-(?<day>\\d{2})"
+    },
+    {
+      "text": "grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));"
+    },
+    {
+      "text": "font-size: clamp(1rem, 0.85rem + 1vw, 1.5rem);"
+    },
+    {
+      "text": "background: color-mix(in srgb, var(--accent) 18%, transparent);"
+    },
+    {
+      "text": "@media (prefers-reduced-motion: reduce) { * { animation: none; } }"
+    },
+    {
+      "text": "position: sticky; top: 0; backdrop-filter: blur(12px); z-index: 20;"
+    },
+    {
+      "text": "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+    },
+    {
+      "text": ":root { --surface: #111418; --fg: #e6edf3; --radius: 0.75rem; }"
+    },
+    {
+      "text": "transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);"
+    },
+    {
+      "text": "container-type: inline-size; container-name: card;"
+    },
+    {
+      "text": "@container card (min-width: 420px) { .meta { display: flex; } }"
+    },
+    {
+      "text": "className=\"flex items-center justify-between gap-3 px-4 py-2\""
+    },
+    {
+      "text": "className=\"grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto\""
+    },
+    {
+      "text": "className=\"rounded-xl border border-zinc-800 bg-zinc-900/80 shadow-lg\""
+    },
+    {
+      "text": "className=\"text-sm font-mono tabular-nums text-emerald-400\""
+    },
+    {
+      "text": "className=\"focus-visible:outline-none focus-visible:ring-2 ring-sky-500\""
+    },
+    {
+      "text": "GET /api/v2/sessions?limit=50&cursor=eyJpZCI6NDJ9 HTTP/1.1"
+    },
+    {
+      "text": "HTTP/1.1 200 OK | Cache-Control: public, max-age=300, immutable"
+    },
+    {
+      "text": "Content-Security-Policy: default-src 'self'; img-src 'self' data:"
+    },
+    {
+      "text": "Strict-Transport-Security: max-age=31536000; includeSubDomains"
+    },
+    {
+      "text": "Access-Control-Allow-Origin: https://app.example.com"
+    },
+    {
+      "text": "{\"status\":\"ok\",\"version\":\"1.4.2\",\"uptime_ms\":842190}"
+    },
+    {
+      "text": "{\"error\":{\"code\":\"RATE_LIMITED\",\"retry_after\":30}}"
+    },
+    {
+      "text": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"textDocument/hover\"}"
+    },
+    {
+      "text": "query GetUser($id: ID!) { user(id: $id) { id name roles } }"
+    },
+    {
+      "text": "mutation UpdatePrefs($in: PrefsInput!) { setPrefs(input: $in) { ok } }"
+    },
+    {
+      "text": "DATABASE_URL=postgres://app:secret@127.0.0.1:5432/prod?sslmode=require"
+    },
+    {
+      "text": "RUST_LOG=info,sqlx=warn,hyper=error cargo run --release"
+    },
+    {
+      "text": "retries: 3; backoff_ms: [100, 250, 750]; timeout_ms: 3000"
+    },
+    {
+      "text": "ws://127.0.0.1:9000/stream?token=eyJhbGciOiJIUzI1NiJ9"
     }
   ]
 }

@@ -346,8 +346,12 @@
 }
 
 .st-zh-col.is-space {
-  min-width: 12px;
+  min-width: 14px;
   padding: 2px 2px 5px;
+}
+
+.st-zh-col.is-space .st-zh-pinyin-char {
+  min-width: 0.85ch;
 }
 
 .st-zh-col.col-active,
@@ -524,6 +528,10 @@
   min-width: 0.9ch;
   margin: 0 1px;
   color: var(--st-char-pending);
+}
+
+.st-mono-char.is-space.is-cursor:not(.state-error) {
+  background: var(--st-word-active-bg);
 }
 
 .st-mono-char.state-correct {

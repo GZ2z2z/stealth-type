@@ -476,6 +476,882 @@
     },
     {
       "text": "sleep early tonight so tomorrow feels much lighter"
+    },
+    {
+      "text": "Did you remember to turn off the oven before leaving?"
+    },
+    {
+      "text": "The sourdough loaf cooled slowly on the wooden rack."
+    },
+    {
+      "text": "We should pick up fresh basil and tomatoes at the market."
+    },
+    {
+      "text": "Heavy fog rolled off the harbor just before sunrise."
+    },
+    {
+      "text": "My neighbor left a basket of ripe peaches on the porch."
+    },
+    {
+      "text": "Can you grab an extra umbrella from the hall closet?"
+    },
+    {
+      "text": "The kettle whistled right as the morning news began."
+    },
+    {
+      "text": "Cold rain tapped steadily against the attic skylight."
+    },
+    {
+      "text": "She folded the laundry while listening to a podcast."
+    },
+    {
+      "text": "Our cat always claims the sunniest spot on the rug."
+    },
+    {
+      "text": "Let's roast sweet potatoes with garlic and olive oil tonight."
+    },
+    {
+      "text": "The grocery store on Oak Street closes early on Sundays."
+    },
+    {
+      "text": "He tightened the loose hinge on the pantry door."
+    },
+    {
+      "text": "Crisp autumn air drifted through the open kitchen window."
+    },
+    {
+      "text": "I misplaced my reading glasses somewhere in the living room."
+    },
+    {
+      "text": "Do we still have enough coffee beans for the weekend?"
+    },
+    {
+      "text": "The plumber arrived ten minutes ahead of schedule today."
+    },
+    {
+      "text": "Freshly cut grass filled the whole block with summer scent."
+    },
+    {
+      "text": "Please rinse the thermos so it doesn't taste like soup."
+    },
+    {
+      "text": "We planted rosemary, thyme, and mint along the windowsill."
+    },
+    {
+      "text": "Traffic always slows near the bridge after five o'clock."
+    },
+    {
+      "text": "Her bicycle chain needed oil after riding through puddles."
+    },
+    {
+      "text": "A warm bowl of ginger broth works wonders in winter."
+    },
+    {
+      "text": "Don't forget to bring reusable bags to the farmers market."
+    },
+    {
+      "text": "The porch light flickered once and then went completely dark."
+    },
+    {
+      "text": "He sharpened the chef's knife before slicing the onions."
+    },
+    {
+      "text": "Sunday afternoons feel longer when nobody checks their phone."
+    },
+    {
+      "text": "Snow covered the parked cars in less than two hours."
+    },
+    {
+      "text": "Could you water the ferns while we're out of town?"
+    },
+    {
+      "text": "The bakery ran out of cinnamon rolls before nine."
+    },
+    {
+      "text": "Let's align on priorities before kicking off the sprint."
+    },
+    {
+      "text": "Could you share the slide deck ahead of tomorrow's sync?"
+    },
+    {
+      "text": "Clear agendas keep weekly meetings under thirty minutes."
+    },
+    {
+      "text": "Thanks for flagging that risk before the client call."
+    },
+    {
+      "text": "Who owns the follow-up items from yesterday's workshop?"
+    },
+    {
+      "text": "I'll draft the proposal and circulate it for feedback."
+    },
+    {
+      "text": "Good onboarding documentation saves new hires weeks of pain."
+    },
+    {
+      "text": "We need a quick sanity check on the quarterly budget."
+    },
+    {
+      "text": "Let's park that topic and revisit it after lunch."
+    },
+    {
+      "text": "Her calm summary brought the whole room back on track."
+    },
+    {
+      "text": "Can we reschedule our one-on-one to Thursday afternoon?"
+    },
+    {
+      "text": "Written updates work better than last-minute status calls."
+    },
+    {
+      "text": "Please review the revised timeline and leave inline notes."
+    },
+    {
+      "text": "Honest retrospectives turn rough quarters into better habits."
+    },
+    {
+      "text": "We hit every milestone without burning out the team."
+    },
+    {
+      "text": "Does anyone have context on why this policy changed?"
+    },
+    {
+      "text": "Short Loom videos often replace a dozen long emails."
+    },
+    {
+      "text": "Make sure all stakeholders sign off before the launch."
+    },
+    {
+      "text": "A realistic deadline beats a heroic promise every time."
+    },
+    {
+      "text": "I appreciate how quickly you stepped in to cover."
+    },
+    {
+      "text": "Let's keep the executive summary concise: three bullets max."
+    },
+    {
+      "text": "Cross-functional reviews catch blind spots early in the cycle."
+    },
+    {
+      "text": "She mentored two junior analysts during her first year."
+    },
+    {
+      "text": "Never send an angry email before taking a short walk."
+    },
+    {
+      "text": "Our support queue dropped by half after the help guide."
+    },
+    {
+      "text": "Can you confirm whether legal approved the vendor contract?"
+    },
+    {
+      "text": "Strong teams celebrate quiet maintenance work, not just launches."
+    },
+    {
+      "text": "We documented the handoff steps so nothing falls through."
+    },
+    {
+      "text": "Let's double-check the time zones before inviting Tokyo."
+    },
+    {
+      "text": "Feedback lands best when it's specific, timely, and kind."
+    },
+    {
+      "text": "The kickoff went smoothly once everyone saw the prototype."
+    },
+    {
+      "text": "Please mute your microphone when you aren't speaking."
+    },
+    {
+      "text": "Have you tried reproducing the crash on a clean build?"
+    },
+    {
+      "text": "The logs point to a stale cache after password rotation."
+    },
+    {
+      "text": "Small pull requests get reviewed faster and safer than giants."
+    },
+    {
+      "text": "Let's add a regression test before closing this issue."
+    },
+    {
+      "text": "Why did latency spike right after the midnight deploy?"
+    },
+    {
+      "text": "Never trust a benchmark until you verify the warm-up."
+    },
+    {
+      "text": "Rollback took ninety seconds because migrations were additive."
+    },
+    {
+      "text": "Can we reproduce this race condition under heavy load?"
+    },
+    {
+      "text": "Readable code ages far better than clever one-liners."
+    },
+    {
+      "text": "Check the firewall rules before blaming the upstream API."
+    },
+    {
+      "text": "That subtle off-by-one bug hid in production for months."
+    },
+    {
+      "text": "We cut memory usage in half by streaming the file."
+    },
+    {
+      "text": "Always explain the 'why' in comments, not just the 'what'."
+    },
+    {
+      "text": "The build failed on Windows due to a path separator."
+    },
+    {
+      "text": "Feature flags let us ship dark and enable gradually."
+    },
+    {
+      "text": "Did anyone profile the query plan on realistic data?"
+    },
+    {
+      "text": "A clean stack trace is worth a thousand guesses."
+    },
+    {
+      "text": "We isolated the flaky test to an unseeded random clock."
+    },
+    {
+      "text": "Keep error messages actionable: tell users what to fix."
+    },
+    {
+      "text": "The firmware update requires a stable USB connection."
+    },
+    {
+      "text": "Don't optimize cold paths before measuring the real bottleneck."
+    },
+    {
+      "text": "Staging looked green, yet prod threw timeouts under burst."
+    },
+    {
+      "text": "Pin your transitive lockfile so CI stays reproducible."
+    },
+    {
+      "text": "Let's pair for twenty minutes to untangle this state bug."
+    },
+    {
+      "text": "Good APIs make the common case effortless and safe."
+    },
+    {
+      "text": "We archived the legacy service after zero traffic for weeks."
+    },
+    {
+      "text": "Check whether the certificate expires over the holiday weekend."
+    },
+    {
+      "text": "Structured logs make incident triage dramatically less painful."
+    },
+    {
+      "text": "Every shortcut in schema design charges interest later on."
+    },
+    {
+      "text": "Could we add a dry-run flag before running that script?"
+    },
+    {
+      "text": "Deleting unused code feels better than writing new features."
+    },
+    {
+      "text": "Postmortems should fix broken systems, never blame tired people."
+    },
+    {
+      "text": "Light from the Sun takes roughly eight minutes to arrive."
+    },
+    {
+      "text": "Octopuses solve complex puzzles and unscrew sealed glass jars."
+    },
+    {
+      "text": "Sound travels nearly four times faster underwater than in air."
+    },
+    {
+      "text": "Earth's magnetic field shields our atmosphere from solar wind."
+    },
+    {
+      "text": "Migrating birds sense subtle shifts in planetary magnetism."
+    },
+    {
+      "text": "Water reaches its maximum density at four degrees Celsius."
+    },
+    {
+      "text": "Most of the oxygen we breathe comes from marine plankton."
+    },
+    {
+      "text": "Saturn's rings consist mainly of ice chunks and fine dust."
+    },
+    {
+      "text": "Honey never spoils when sealed away from moisture and air."
+    },
+    {
+      "text": "Glaciers carve deep valleys slowly across thousands of years."
+    },
+    {
+      "text": "Your brain consumes roughly a fifth of your daily energy."
+    },
+    {
+      "text": "Fungi form vast underground networks beneath forest floors."
+    },
+    {
+      "text": "A single lightning bolt heats nearby air hotter than lava."
+    },
+    {
+      "text": "GPS satellites adjust their clocks for relativistic time drift."
+    },
+    {
+      "text": "Coral reefs shelter a quarter of all known ocean species."
+    },
+    {
+      "text": "Glass is an amorphous solid rather than a slow liquid."
+    },
+    {
+      "text": "Volcanic ash enriches nearby farmland with vital minerals."
+    },
+    {
+      "text": "Bats navigate pitch-dark caves using rapid ultrasonic echoes."
+    },
+    {
+      "text": "Venus spins backward compared with most planets in our system."
+    },
+    {
+      "text": "Tides rise and fall as the Moon pulls Earth's oceans."
+    },
+    {
+      "text": "Why does hot water sometimes freeze faster than cold water?"
+    },
+    {
+      "text": "Tree rings record droughts, wildfires, and wet summers alike."
+    },
+    {
+      "text": "Antibiotics target bacterial cells without harming viral particles."
+    },
+    {
+      "text": "Neutron stars pack solar mass into a city-sized sphere."
+    },
+    {
+      "text": "Photosynthesis converts faint sunlight into stored chemical fuel."
+    },
+    {
+      "text": "Deep-sea vents support thriving life without a ray of sun."
+    },
+    {
+      "text": "Prisms split white daylight into a continuous color spectrum."
+    },
+    {
+      "text": "Butterflies taste nectar through tiny sensors on their feet."
+    },
+    {
+      "text": "Earthquakes release stress built up along tectonic fault lines."
+    },
+    {
+      "text": "Curiosity turns ordinary notes into lasting discoveries."
+    },
+    {
+      "text": "Our overnight ferry docked in Bergen just after dawn."
+    },
+    {
+      "text": "Always keep a digital copy of your passport offline."
+    },
+    {
+      "text": "The express train bypassed three small coastal towns."
+    },
+    {
+      "text": "Street food stalls along the alley smelled of roasted spices."
+    },
+    {
+      "text": "We missed the last tram and walked along the canal."
+    },
+    {
+      "text": "How far is the old quarter from the central station?"
+    },
+    {
+      "text": "Window seats offer the best view during mountain landings."
+    },
+    {
+      "text": "Packing cubes keep a carry-on tidy for two full weeks."
+    },
+    {
+      "text": "The museum waives admission fees every first Wednesday."
+    },
+    {
+      "text": "Narrow cobblestone lanes wind upward toward the stone fortress."
+    },
+    {
+      "text": "Check local transit cards before paying for single rides."
+    },
+    {
+      "text": "A quiet courtyard cafe saved us from the midday heat."
+    },
+    {
+      "text": "The night market stayed lively well past midnight."
+    },
+    {
+      "text": "She learned ten polite phrases before boarding the flight."
+    },
+    {
+      "text": "Delayed flights feel shorter with good headphones and snacks."
+    },
+    {
+      "text": "Lanterns reflected softly across the calm lake after dusk."
+    },
+    {
+      "text": "Follow the yellow signs to reach Terminal B on foot."
+    },
+    {
+      "text": "Small independent bookshops reveal the soul of a neighborhood."
+    },
+    {
+      "text": "We rented bicycles to explore the quiet riverfront trail."
+    },
+    {
+      "text": "Jet lag fades faster when you get morning sunlight outside."
+    },
+    {
+      "text": "The mountain pass stayed closed until late May this year."
+    },
+    {
+      "text": "Is tap water safe to drink in this region?"
+    },
+    {
+      "text": "Early trains reward travelers with empty platforms and golden light."
+    },
+    {
+      "text": "Postcards sent from abroad always arrive after you return."
+    },
+    {
+      "text": "A friendly local pointed us toward the hidden noodle bar."
+    },
+    {
+      "text": "The lighthouse stood firm against fierce Atlantic winter gales."
+    },
+    {
+      "text": "Never schedule a tight layover at an unfamiliar hub airport."
+    },
+    {
+      "text": "Maps show the shortest route, not always the prettiest one."
+    },
+    {
+      "text": "Steam rose from the hot spring into the freezing dusk."
+    },
+    {
+      "text": "Traveling slowly lets a foreign city become briefly familiar."
+    },
+    {
+      "text": "Good editing means cutting sentences you were proud to write."
+    },
+    {
+      "text": "Every compelling story begins when ordinary balance breaks down."
+    },
+    {
+      "text": "Active verbs give flat paragraphs sudden momentum and life."
+    },
+    {
+      "text": "Read your draft aloud to catch clunky, breathless phrasing."
+    },
+    {
+      "text": "A well-placed pause says more than a page of explanation."
+    },
+    {
+      "text": "Translating poetry feels like rebuilding music in another key."
+    },
+    {
+      "text": "She kept a pocket notebook for overheard lines on trains."
+    },
+    {
+      "text": "Vague adjectives hide weak details; choose concrete nouns instead."
+    },
+    {
+      "text": "Libraries remain one of the few truly free civic spaces."
+    },
+    {
+      "text": "First drafts exist solely to get clay onto the wheel."
+    },
+    {
+      "text": "Short chapters keep readers turning pages late into the night."
+    },
+    {
+      "text": "Great essays answer questions the reader hadn't yet named."
+    },
+    {
+      "text": "Jargon impresses insiders while shutting everyone else outside."
+    },
+    {
+      "text": "Words shift meaning slowly as new generations reshape them."
+    },
+    {
+      "text": "Keep one idea per paragraph so your argument stays crisp."
+    },
+    {
+      "text": "Marginalia turns a secondhand book into a quiet dialogue."
+    },
+    {
+      "text": "Good headlines promise exactly what the article delivers."
+    },
+    {
+      "text": "Avoid stale cliches: fresh metaphors wake up tired readers."
+    },
+    {
+      "text": "He underlined three passages and closed the hardcover softly."
+    },
+    {
+      "text": "Clear prose is a form of respect for someone's time."
+    },
+    {
+      "text": "Dialogue sounds natural when people interrupt and hesitate."
+    },
+    {
+      "text": "Dictionaries describe how language lives, not how to freeze it."
+    },
+    {
+      "text": "An honest memoir examines flaws without asking for pity."
+    },
+    {
+      "text": "Cut every adverb that merely repeats its verb's meaning."
+    },
+    {
+      "text": "Some novels stay with you decades after the final chapter."
+    },
+    {
+      "text": "Writing clarifies fuzzy thoughts faster than silent brooding."
+    },
+    {
+      "text": "Start in the middle of the scene, not the backstory."
+    },
+    {
+      "text": "Rhythm matters in technical manuals just as much as fiction."
+    },
+    {
+      "text": "Whitespace is an active design element, not wasted screen area."
+    },
+    {
+      "text": "High contrast typography makes small labels effortless to scan."
+    },
+    {
+      "text": "Good interfaces respond within a blink so they feel physical."
+    },
+    {
+      "text": "Test your layout with real messy copy, never Latin filler."
+    },
+    {
+      "text": "Subtle motion guides the eye; loud animation only distracts."
+    },
+    {
+      "text": "Accessibility improvements almost always help every single user."
+    },
+    {
+      "text": "Grid alignment brings quiet order to dense data dashboards."
+    },
+    {
+      "text": "Pick two complementary typefaces and let hierarchy do the work."
+    },
+    {
+      "text": "Sketch ten rough thumbnails before opening any design tool."
+    },
+    {
+      "text": "Color alone should never be the only error indicator."
+    },
+    {
+      "text": "Warm oak grain softens the sharp edges of brushed steel."
+    },
+    {
+      "text": "The cello held a long low note across the hall."
+    },
+    {
+      "text": "Morning sidelight brings out texture in brick and linen."
+    },
+    {
+      "text": "Constraints often spark cleaner ideas than an unlimited canvas."
+    },
+    {
+      "text": "Consistent spacing matters more than decorative drop shadows."
+    },
+    {
+      "text": "A well-weighted fountain pen glides without pressing down."
+    },
+    {
+      "text": "Users rarely read instructions; they scan buttons and headings."
+    },
+    {
+      "text": "Sound design shapes how trustworthy a digital tool feels."
+    },
+    {
+      "text": "Simplicity takes ruthless subtraction, not bare minimalism."
+    },
+    {
+      "text": "Every icon needs a label when its meaning isn't universal."
+    },
+    {
+      "text": "Ceramic glazes shift unpredictably inside a wood-fired kiln."
+    },
+    {
+      "text": "Dark themes require muted grays, never harsh pure black."
+    },
+    {
+      "text": "Let the photograph breathe inside a generous matte frame."
+    },
+    {
+      "text": "Keyboard shortcuts turn daily tools into musical instruments."
+    },
+    {
+      "text": "Watch real people struggle once and your assumptions vanish."
+    },
+    {
+      "text": "Proportion determines whether a room feels cozy or cramped."
+    },
+    {
+      "text": "A clean desk lamp casts focus without glaring off screens."
+    },
+    {
+      "text": "Craftsmanship means finishing the back of the drawer properly."
+    },
+    {
+      "text": "Set a twenty-five-minute timer and ignore every notification."
+    },
+    {
+      "text": "Keep your monitor at eye level to prevent neck strain."
+    },
+    {
+      "text": "Batch shallow errands into one afternoon slot each day."
+    },
+    {
+      "text": "Writing tomorrow's top three tasks tonight clears morning fog."
+    },
+    {
+      "text": "Spaced repetition beats late-night cramming by a wide margin."
+    },
+    {
+      "text": "Slow, deliberate drills wire accuracy faster than frantic speed."
+    },
+    {
+      "text": "Turn off badge counters on apps that don't deserve urgency."
+    },
+    {
+      "text": "A ten-minute tidy at dusk resets your workspace effortlessly."
+    },
+    {
+      "text": "Track lead habits you control, not just lagging outcomes."
+    },
+    {
+      "text": "Teaching a concept to a friend exposes gaps in understanding."
+    },
+    {
+      "text": "Protect your first two waking hours for hardest creative work."
+    },
+    {
+      "text": "Keep your wrists neutral instead of bending them upward."
+    },
+    {
+      "text": "Say no politely to projects that dilute your main goal."
+    },
+    {
+      "text": "Check email twice a day rather than leaving it pinned."
+    },
+    {
+      "text": "Small checklists eliminate careless errors during routine steps."
+    },
+    {
+      "text": "Change scenery when a stubborn problem refuses to budge."
+    },
+    {
+      "text": "Active recall strengthens memory far more than passive highlighting."
+    },
+    {
+      "text": "Review your calendar on Friday to reclaim fragmented blocks."
+    },
+    {
+      "text": "Done cleanly today beats mythical perfection next quarter."
+    },
+    {
+      "text": "Drink a glass of water before reaching for another espresso."
+    },
+    {
+      "text": "Keep one trusted inbox so loose notes don't scatter."
+    },
+    {
+      "text": "Rest is part of training, not a break from it."
+    },
+    {
+      "text": "Reduce friction for good habits and add friction for distractions."
+    },
+    {
+      "text": "Short daily practice compounds faster than weekend marathons."
+    },
+    {
+      "text": "Step away from the screen every hour to refocus far away."
+    },
+    {
+      "text": "Automate repetitive chores once you've done them three times."
+    },
+    {
+      "text": "Finish ugly admin work early so it stops draining willpower."
+    },
+    {
+      "text": "Measure progress week over week instead of judging single days."
+    },
+    {
+      "text": "Keep only three tabs open when writing something important."
+    },
+    {
+      "text": "Consistency feels boring right until the results look sudden."
+    },
+    {
+      "text": "Most worries shrink the moment you write them on paper."
+    },
+    {
+      "text": "True confidence rarely needs to announce itself in a room."
+    },
+    {
+      "text": "Listening without planning your reply is a rare gift."
+    },
+    {
+      "text": "We overestimate a single week and underestimate five steady years."
+    },
+    {
+      "text": "Old friendships pick right back up after silent seasons."
+    },
+    {
+      "text": "You can disagree firmly without turning someone into an enemy."
+    },
+    {
+      "text": "Gratitude shifts focus from what's missing to what's already here."
+    },
+    {
+      "text": "Apologizing plainly heals trust faster than clever excuses."
+    },
+    {
+      "text": "Not every passing thought deserves a reaction or a stage."
+    },
+    {
+      "text": "Quiet routines anchor us when external plans fall apart."
+    },
+    {
+      "text": "Wisdom often looks like asking one more patient question."
+    },
+    {
+      "text": "Generosity with credit costs nothing and multiplies goodwill."
+    },
+    {
+      "text": "Let go of winning arguments that don't change anything."
+    },
+    {
+      "text": "Small unexpected kindnesses linger in memory for years."
+    },
+    {
+      "text": "Comparison steals joy from work you were proud of yesterday."
+    },
+    {
+      "text": "Change feels awkward mostly because growth stretches old habits."
+    },
+    {
+      "text": "Integrity is keeping standards high when nobody is watching."
+    },
+    {
+      "text": "Curiosity fades only when we assume we already know enough."
+    },
+    {
+      "text": "Forgiving mistakes clears space for people to do better."
+    },
+    {
+      "text": "Silence between close friends never feels heavy or awkward."
+    },
+    {
+      "text": "Patience isn't passive waiting; it's calm persistence over time."
+    },
+    {
+      "text": "Judge advice by the results of the person giving it."
+    },
+    {
+      "text": "A sense of humor makes unavoidable delays far easier."
+    },
+    {
+      "text": "Your attention shapes your life more than your intentions do."
+    },
+    {
+      "text": "Kind boundaries protect relationships better than silent resentment."
+    },
+    {
+      "text": "Leave every campsite, kitchen, and codebase cleaner than before."
+    },
+    {
+      "text": "\"Measure twice, cut once,\" my grandfather always reminded us."
+    },
+    {
+      "text": "Wait: did you save a copy before replacing that folder?"
+    },
+    {
+      "text": "\"Start where you are,\" she said, \"not where you wish.\""
+    },
+    {
+      "text": "Would you rather take the scenic highway or the tunnel?"
+    },
+    {
+      "text": "Here's a tip: freeze sliced ginger so it grates cleanly."
+    },
+    {
+      "text": "\"Less, but better,\" remains a timeless motto for builders."
+    },
+    {
+      "text": "How long does it take to walk from here to downtown?"
+    },
+    {
+      "text": "Honestly, I hadn't considered that angle until you mentioned it."
+    },
+    {
+      "text": "Remember: backup drives don't count until you test a restore."
+    },
+    {
+      "text": "\"Keep it simple,\" the mentor laughed, crossing out half the chart."
+    },
+    {
+      "text": "Should we order takeout tonight or cook pasta at home?"
+    },
+    {
+      "text": "Wait a second -- isn't that the same cafe from last spring?"
+    },
+    {
+      "text": "Note to self: pack an adapter before heading to the airport."
+    },
+    {
+      "text": "\"Done is better than stuck,\" he wrote on the sticky note."
+    },
+    {
+      "text": "What book have you recommended most often this year?"
+    },
+    {
+      "text": "Just in case, keep a flashlight and spare batteries handy."
+    },
+    {
+      "text": "\"Slow is smooth, and smooth is fast,\" applies to typing too."
+    },
+    {
+      "text": "Could you double-check whether the gate number changed again?"
+    },
+    {
+      "text": "Rule of thumb: sleep on big decisions before signing anything."
+    },
+    {
+      "text": "\"Ask why five times,\" she advised, \"until the root appears.\""
+    },
+    {
+      "text": "Do you prefer dark roast beans or a lighter fruity blend?"
+    },
+    {
+      "text": "Quick reminder: the dentist appointment got moved to noon."
+    },
+    {
+      "text": "\"Good enough today beats never shipped,\" echoed through the room."
+    },
+    {
+      "text": "Why does the printer always jam right before a deadline?"
+    },
+    {
+      "text": "Pro tip: label every power brick with masking tape."
+    },
+    {
+      "text": "\"Stay hungry, stay curious,\" read the faded poster on the wall."
     }
   ]
 }

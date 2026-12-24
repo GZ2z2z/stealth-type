@@ -201,7 +201,7 @@ const ZhStackedLine = memo(function ZhStackedLine({
                 className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}`}
                 data-active-cursor={isActive ? 'true' : undefined}
               >
-                {isActive ? '·' : st === 'error' ? shownWrong : '\u00a0'}
+                {st === 'error' ? shownWrong : '\u00a0'}
               </span>
             </div>
           );
@@ -323,7 +323,7 @@ const MonoLine = memo(function MonoLine({
                     }`}
                     data-active-cursor={isActive ? 'true' : undefined}
                   >
-                    {isActive ? '·' : st === 'error' ? wrongChar : '\u00a0'}
+                    {st === 'error' ? wrongChar : '\u00a0'}
                   </span>
                 );
               })}

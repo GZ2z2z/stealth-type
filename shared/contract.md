@@ -128,8 +128,8 @@ uv run monitor-app/scripts/sync_wordbanks.py          # validate & sync
 uv run monitor-app/scripts/sync_wordbanks.py --check  # read-only parity & invariant check
 ```
 
-### Canonical Built-in Bank IDs & Names (16 static + 1 dynamic)
-`num-pure` (`纯数字`), `sym-pure` (`纯符号`), `num-ladder` (`数字回弹`), `pinky-symbols` (`右小指符号`), `right-shift` (`右 Shift`), `left-shift` (`左 Shift`), `weak-drill` (`强化弱项`, dynamic), `zh-common` (`中文常用`), `zh-words` (`中文高频词`), `zh-literature` (`诗词成语`), `zh-tech` (`中文技术`), `en-common` (`英文常用`), `en-words` (`英文高频词`), `en-tech` (`英文编程`), `punct-zh-en` (`标点符号`), `numbers-symbols` (`数字与符号`), `mixed-all` (`综合混打`).
+### Canonical Built-in Bank IDs & Names (16 static / 7,080 items + 1 dynamic)
+`num-pure` (`纯数字`, `en`, 240), `sym-pure` (`纯符号`, `en`, 240), `num-ladder` (`数字回弹`, `en`, 200), `pinky-symbols` (`右小指符号`, `en`, 200), `right-shift` (`右 Shift`, `en`, 200), `left-shift` (`左 Shift`, `en`, 200), `weak-drill` (`强化弱项`, `mixed`, dynamic), `zh-common` (`中文常用`, `zh`, 500), `zh-words` (`中文高频词`, `zh`, 1,000), `zh-literature` (`诗词成语`, `zh`, 750), `zh-tech` (`中文技术`, `zh`, 350), `en-common` (`英文常用`, `en`, 450), `en-words` (`英文高频词`, `en`, 1,000), `en-tech` (`英文编程`, `en`, 350), `punct-zh-en` (`标点符号`, `mixed`, 450), `numbers-symbols` (`数字与符号`, `en`, 500), `mixed-all` (`综合混打`, `mixed`, 450).
 
 ### Custom Wordbank Format (`%USERPROFILE%\.stealth-type\wordbanks\*.json`)
 ```json
