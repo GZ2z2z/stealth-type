@@ -2,7 +2,7 @@
   "name": "stealth-type",
   "displayName": "StealthType 隐蔽指法练习",
   "description": "Zero-edit comment-disguised standard touch typing trainer inside VS Code with real-time finger hints and desktop telemetry.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "b4dman",
   "license": "MIT",
   "repository": {
@@ -80,8 +80,33 @@
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
+        "command": "stealthType.backspace",
+        "key": "shift+backspace",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+backspace",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "alt+backspace",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
         "command": "stealthType.blockKey",
         "key": "delete",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+delete",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "shift+delete",
         "when": "editorTextFocus && stealthType.onInputLine"
       },
       {
@@ -91,7 +116,32 @@
       },
       {
         "command": "stealthType.blockKey",
+        "key": "shift+enter",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+enter",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
         "key": "tab",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "shift+tab",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+x",
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+v",
         "when": "editorTextFocus && stealthType.onInputLine"
       }
     ],
@@ -112,6 +162,11 @@
           "type": "boolean",
           "default": true,
           "description": "是否默认开启每日 7 阶段自动强化模式（数字区域 → 符号区域 → 右 Shift → 左 Shift → 强化弱项 → 英文代码 → 中文混打）"
+        },
+        "stealthType.autoSwitchEnglishKeyboard": {
+          "type": "boolean",
+          "default": true,
+          "description": "Windows 下光标进入输入行时自动将 VS Code 切换为美式英文键盘（0x0409），防止按 Shift 误触中文输入法；离开输入行或结束时自动恢复原输入法"
         },
         "stealthType.showDirectionHint": {
           "type": "boolean",

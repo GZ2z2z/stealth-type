@@ -24,6 +24,16 @@ export function registerKeyCapture(
   );
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('replacePreviousChar', (args: { text?: string; replaceCharCnt?: number }) => {
+      if (!handlers.shouldIntercept()) {
+        return vscode.commands.executeCommand('default:replacePreviousChar', args);
+      }
+      // Swallow stray IME composition updates while practicing so code stays untouched
+      return undefined;
+    })
+  );
+
+  context.subscriptions.push(
     vscode.commands.registerCommand('stealthType.backspace', () => {
       if (!handlers.shouldIntercept()) {
         return vscode.commands.executeCommand('deleteLeft');
@@ -35,7 +45,7 @@ export function registerKeyCapture(
 
   context.subscriptions.push(
     vscode.commands.registerCommand('stealthType.blockKey', () => {
-      // Intentionally swallow Delete/Enter/Tab while cursor is on Line L+2
+      // Swallow Delete/Enter/Tab/modified destructive edit keys while cursor is on Line inputLine
       return undefined;
     })
   );

@@ -6,12 +6,19 @@ import {
   isCursorOnInputLine
 } from '../src/anchorTracker';
 
-test('computeAnchorLines rejects activeLine within last 2 lines of document', () => {
-  assert.equal(computeAnchorLines(8, 10), null);
-  assert.equal(computeAnchorLines(9, 10), null);
-  assert.equal(computeAnchorLines(0, 2), null);
-  assert.deepEqual(computeAnchorLines(7, 10), { promptLine: 8, inputLine: 9 });
-  assert.deepEqual(computeAnchorLines(0, 3), { promptLine: 1, inputLine: 2 });
+test('computeAnchorLines starts on current+next when active line is blank', () => {
+  assert.deepEqual(computeAnchorLines(113, 120, true), { promptLine: 113, inputLine: 114 });
+  assert.deepEqual(computeAnchorLines(0, 2, true), { promptLine: 0, inputLine: 1 });
+  assert.equal(computeAnchorLines(1, 2, true), null);
+  assert.equal(computeAnchorLines(9, 10, true), null);
+});
+
+test('computeAnchorLines rejects code line within last 2 lines of document', () => {
+  assert.equal(computeAnchorLines(8, 10, false), null);
+  assert.equal(computeAnchorLines(9, 10, false), null);
+  assert.equal(computeAnchorLines(0, 2, false), null);
+  assert.deepEqual(computeAnchorLines(7, 10, false), { promptLine: 8, inputLine: 9 });
+  assert.deepEqual(computeAnchorLines(0, 3, false), { promptLine: 1, inputLine: 2 });
 });
 
 test('applyLineDelta shifts anchor lines on edits above and ignores edits below', () => {

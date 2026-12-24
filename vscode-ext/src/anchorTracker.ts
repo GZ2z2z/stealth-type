@@ -17,8 +17,24 @@ export interface AnchorDeltaResult {
   invalidated: boolean;
 }
 
-export function computeAnchorLines(activeLine: number, lineCount: number): AnchorLines | null {
-  if (activeLine < 0 || activeLine + 2 >= lineCount) {
+export function computeAnchorLines(
+  activeLine: number,
+  lineCount: number,
+  isActiveLineBlank = false
+): AnchorLines | null {
+  if (activeLine < 0) {
+    return null;
+  }
+  if (isActiveLineBlank) {
+    if (activeLine + 1 >= lineCount) {
+      return null;
+    }
+    return {
+      promptLine: activeLine,
+      inputLine: activeLine + 1
+    };
+  }
+  if (activeLine + 2 >= lineCount) {
     return null;
   }
   return {

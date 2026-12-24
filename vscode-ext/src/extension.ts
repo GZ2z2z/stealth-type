@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { applyLineDelta, computeAnchorLines, isCursorOnInputLine } from './anchorTracker';
 import { AutoCoach, AutoCoachSnapshot } from './autoCoach';
 import { getCommentSyntax } from './commentSyntax';
+import { WindowsImeGuard } from './imeGuard';
 import { registerKeyCapture } from './keyCapture';
 import { StealthRenderer } from './renderer';
 import { TypingSession } from './session';
@@ -16,6 +17,7 @@ import { loadWordbanks, pickRandomBank, pickRandomItem, Wordbank } from './wordb
 class StealthTypeController implements vscode.Disposable {
   private readonly context: vscode.ExtensionContext;
   private readonly renderer = new StealthRenderer();
+  private readonly imeGuard = new WindowsImeGuard();
   private readonly telemetry: TelemetryClient;
   private readonly statusBar: vscode.StatusBarItem;
   private readonly disposables: vscode.Disposable[] = [];
@@ -77,6 +79,13 @@ class StealthTypeController implements vscode.Disposable {
     });
 
     this.disposables.push(
+      vscode.window.onDidChangeWindowState((state) => {
+        if (!state.focused) {
+          this.imeGuard.restoreLayout();
+        } else if (this.isCurrentlyOnInputLine()) {
+          this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish());
+        }
+      }),
       vscode.window.onDidChangeTextEditorSelection(() => {
         this.syncContextKeys();
       }),
@@ -286,10 +295,21 @@ class StealthTypeController implements vscode.Disposable {
     );
   }
 
+  private getAutoSwitchEnglish(): boolean {
+    return vscode.workspace
+      .getConfiguration('stealthType')
+      .get<boolean>('autoSwitchEnglishKeyboard', true);
+  }
+
   private syncContextKeys(): void {
     const onInput = this.isCurrentlyOnInputLine();
     void vscode.commands.executeCommand('setContext', 'stealthType.active', this.active);
     void vscode.commands.executeCommand('setContext', 'stealthType.onInputLine', onInput);
+    if (onInput) {
+      this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish());
+    } else {
+      this.imeGuard.restoreLayout();
+    }
   }
 
   private getFingerHintMode(): 'always' | 'smart' | 'off' {
@@ -488,13 +508,15 @@ class StealthTypeController implements vscode.Disposable {
     }
 
     const activeLine = editor.selection.active.line;
-    const anchor = computeAnchorLines(activeLine, editor.document.lineCount);
+    const activeLineText = editor.document.lineAt(activeLine).text;
+    const isActiveLineBlank = activeLineText.trim().length === 0;
+    const anchor = computeAnchorLines(activeLine, editor.document.lineCount, isActiveLineBlank);
     if (!anchor) {
-      vscode.window.setStatusBarMessage('StealthType: 请在当前行下方保留至少 2 行', 3000);
+      const needLines = isActiveLineBlank ? 1 : 2;
+      vscode.window.setStatusBarMessage(`StealthType: 请在当前行下方保留至少 ${needLines} 行`, 3000);
       return;
     }
 
-    const activeLineText = editor.document.lineAt(activeLine).text;
     const indentMatch = activeLineText.match(/^[ \t]*/);
     this.indentSpaces = indentMatch ? indentMatch[0] : '';
 
@@ -524,6 +546,7 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public stopSession(message?: string): void {
+    this.imeGuard.restoreLayout();
     this.finishCurrentSession();
     this.renderer.clear(this.anchorEditor);
     this.active = false;
@@ -731,6 +754,7 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public dispose(): void {
+    this.imeGuard.dispose();
     this.finishCurrentSession();
     void this.telemetry.dispose();
     this.renderer.dispose();
@@ -740,6 +764,7 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public async disposeAsync(): Promise<void> {
+    this.imeGuard.dispose();
     this.finishCurrentSession();
     await this.telemetry.dispose();
     this.renderer.dispose();

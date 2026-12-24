@@ -42,7 +42,7 @@
 前往 [Releases](https://github.com/GZ2z2z/stealth-type/releases) 下载最新版本产物：
 1. 安装 VS Code 插件：
    ```bash
-   code --install-extension stealth-type-0.4.0.vsix --force
+   code --install-extension stealth-type-0.4.1.vsix --force
    ```
 2. 直接双击运行 `stealth-type-monitor.exe`；若想在 VS Code 状态栏一键启动，请在 VS Code 设置中将 `stealthType.monitorPath` 指向该 `.exe` 路径。
 
