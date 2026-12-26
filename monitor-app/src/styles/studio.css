@@ -4114,61 +4114,27 @@ button:active:not(:disabled) {
 }
 
 .shopv-keycap {
-  position: relative;
-  width: 58px;
-  height: 58px;
-  border-radius: 13px;
-  border: 1px solid var(--kbd-border);
-  background: linear-gradient(180deg, var(--kbd-surface) 0%, var(--kbd-surface-alt) 100%);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 19px;
-  font-weight: 600;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  user-select: none;
-  box-shadow:
-    0 6px 0 0 rgba(15, 23, 42, 0.14),
-    0 10px 18px -6px rgba(15, 23, 42, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  transition: transform 80ms var(--ease), box-shadow 80ms var(--ease), border-color 120ms var(--ease), color 120ms var(--ease);
+  position:relative;
+  display:grid;
+  place-items:center;
+  width:58px;
+  height:58px;
+  padding:0;
+  background:none;
+  border:none;
+  cursor:pointer;
+  user-select:none;
+  transition:transform 90ms var(--ease);
 }
-[data-theme="dark"] .shopv-keycap {
-  box-shadow:
-    0 6px 0 0 rgba(0, 0, 0, 0.62),
-    0 10px 20px -6px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+.shopv-keycap .key-sample {
+  width:100%;
+  height:100%;
+  filter:drop-shadow(0 5px 3px #13233b26);
 }
-
-.shopv-keycap.is-enter {
-  width: 72px;
-  color: var(--text-green);
-}
-
-.shopv-keycap:hover {
-  border-color: var(--accent);
-}
-
-.shopv-keycap.is-pressed,
-.shopv-keycap:active {
-  transform: translateY(5px);
-  border-color: var(--accent);
-  color: var(--accent);
-  box-shadow:
-    0 1px 0 0 rgba(15, 23, 42, 0.18),
-    0 2px 6px rgba(255, 99, 42, 0.25),
-    inset 0 1px 0 rgba(255, 255, 255, 0.4);
-}
-.shopv-keycap.is-enter.is-pressed,
-.shopv-keycap.is-enter:active {
-  border-color: var(--green);
-  color: var(--text-green);
-  box-shadow:
-    0 1px 0 0 rgba(15, 23, 42, 0.18),
-    0 2px 6px rgba(20, 150, 140, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.4);
-}
+.shopv-keycap.is-enter { width:72px; }
+.shopv-keycap:hover { transform:translateY(-2px); }
+.shopv-keycap.is-pressed, .shopv-keycap:active { transform:translateY(4px); }
+.shopv-item .shopv-swatch > svg.key-sample { width:39px; height:39px; }
 
 .shopv-section {
   display: flex;

@@ -1,3 +1,5 @@
+import { boards, outline } from '../src/keyboard/geometry';
+import { KEYBOARD_STYLES } from '../src/keyboard/styles';
 import { promptLayout } from '../src/typing/promptLayout';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
@@ -542,5 +544,22 @@ describe('SoundEngine', () => {
         (globalThis as unknown as { window: unknown }).window = prevWindow;
       }
     }
+  });
+});
+
+describe('Keyboard workshop geometry', () => {
+  it('maps all 30 designs to distinct switch profiles with finite paths for every key', () => {
+    const profiles = new Set<string>();
+    for (const style of KEYBOARD_STYLES) {
+      const board = boards[style.id];
+      profiles.add(board.profile);
+      for (const key of KEYBOARD_KEYS) {
+        const width = key.w * 50 - 5 - 2 * board.inset;
+        const height = 42 - 2 * board.inset - style.skirtDepthPx;
+        const d = outline(board.profile, width, height, key.row);
+        assert.ok(d.startsWith('M') && d.endsWith('Z') && !/NaN|undefined|Infinity/.test(d));
+      }
+    }
+    assert.equal(profiles.size, 30);
   });
 });

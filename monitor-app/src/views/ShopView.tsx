@@ -1,3 +1,6 @@
+import { KeySample } from '../keyboard/Construction';
+import { RankEmblem } from '../components/RankEmblem';
+import { boards } from '../keyboard/geometry';
 import { Audition, Engraving, Insignia, followLight } from '../components/CollectionArt';
 import { KeyboardHandGuide } from '../components/KeyboardHandGuide';
 import {
@@ -11,7 +14,6 @@ import { sharedSoundEngine as fx } from '../typing/soundEngine';
 import {
   Check,
   Coins,
-  CornerDownLeft,
   Frame,
   Hand,
   Keyboard,
@@ -170,23 +172,24 @@ export function ShopView({
   const [activeCategory, setActiveCategory] = useState<'all' | RewardCategory>('all');
   const [activeRarity, setActiveRarity] = useState<'all' | RarityTierKey>('all');
   const [kbdFamily, setKbdFamily] = useState<'all' | KeyboardStyleFamily>('all');
+  const [previewFrame, setPreviewFrame] = useState<string | null>(null);
+  const [previewTier, setPreviewTier] = useState<string | null>(null);
   const [previewKeyboard, setPreviewKeyboard] = useState<KeyboardStyleId>('kbd_3d_studio');
   const [workshopTheme, setWorkshopTheme] = useState<'light' | 'dark'>(theme);
   const [workshopHands, setWorkshopHands] = useState(false);
   const [previewEffect, setPreviewEffect] = useState<KeyEffectId>('spark_firework');
   const [fxQuery, setFxQuery] = useState('');
-  const [pressedCodes, setPressedCodes] = useState<Set<string>>(() => new Set());
-  const [workshopPressed, setWorkshopPressed] = useState<{ key: string; code?: string; correct: boolean; seq: number } | null>(null);
+  const releaseTimers = useRef(new Map<string, number>());
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const workshopRef = useRef<HTMLElement | null>(null);
+  const frameRef = useRef<HTMLElement | null>(null);
   const arenaRef = useRef<HTMLDivElement | null>(null);
   const keyRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const effectCanvasRef = useRef<KeyEffectCanvasHandle | null>(null);
   const holdTimersRef = useRef(new Set<number>());
   const syncedInitialRef = useRef(false);
-  const pressSeqRef = useRef(1);
 
   useEffect(() => {
     setWorkshopTheme(theme);
@@ -221,20 +224,20 @@ export function ShopView({
       effectCanvasRef.current?.trigger(cx, cy, tone);
     }
 
-    setPressedCodes((prev) => {
-      const next = new Set(prev);
-      next.add(code);
-      return next;
-    });
+    // A preview press affects one cap, not the entire reward grid.
+    if (!btn) return;
+    const previous = releaseTimers.current.get(code);
+    if (previous !== undefined) {
+      window.clearTimeout(previous);
+      holdTimersRef.current.delete(previous);
+    }
+    btn.classList.add('is-pressed');
     const timer = window.setTimeout(() => {
+      btn.classList.remove('is-pressed');
+      releaseTimers.current.delete(code);
       holdTimersRef.current.delete(timer);
-      setPressedCodes((prev) => {
-        if (!prev.has(code)) return prev;
-        const next = new Set(prev);
-        next.delete(code);
-        return next;
-      });
     }, 150);
+    releaseTimers.current.set(code, timer);
     holdTimersRef.current.add(timer);
   }, []);
 
@@ -252,7 +255,7 @@ export function ShopView({
   const showKeyboardWorkshop = activeCategory === 'keyboard_style';
 
   useEffect(() => {
-    if (!showPreviewStage && !showKeyboardWorkshop) return;
+    if (!showPreviewStage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -265,12 +268,6 @@ export function ShopView({
       ) {
         return;
       }
-      if (showKeyboardWorkshop) {
-        pressSeqRef.current += 1;
-        playSwitch(e.code, true);
-        setWorkshopPressed({ key: e.key, code: e.code, correct: true, seq: pressSeqRef.current });
-        return;
-      }
       const mapped = e.code === 'NumpadEnter' ? 'Enter' : e.code;
       const hit = PREVIEW_KEYS.find((k) => k.code === mapped);
       if (!hit) return;
@@ -278,7 +275,7 @@ export function ShopView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showPreviewStage, showKeyboardWorkshop, triggerKeyBurst]);
+  }, [showPreviewStage, triggerKeyBurst]);
 
   const rewards = useMemo(
     () => (progression?.rewards ?? []).filter((r) => r.isActive !== false),
@@ -402,6 +399,9 @@ export function ShopView({
   const previewMeta = KEY_EFFECT_OPTIONS.find((o) => o.id === previewEffect) ?? KEY_EFFECT_OPTIONS[2]!;
   const previewItem = itemById.get(previewEffect);
   const previewKbdSpec = resolveKeyboardStyle(previewKeyboard);
+  const frames = rewards.filter(item => item.category === 'rank_frame');
+  const selectedFrame = frames.find(item => item.id === (previewFrame ?? eq.rankFrame)) ?? frames[0];
+  const selectedTier = previewTier ?? progression.rank.tierId;
   const previewKbdItem = itemById.get(previewKeyboard);
 
   const renderActionControl = (item: RewardItem) => {
@@ -573,6 +573,31 @@ export function ShopView({
         ))}
       </nav>
 
+      {activeCategory === 'rank_frame' && selectedFrame && (
+        <section ref={frameRef} className="frame-lab" aria-label="段位框试戴">
+          <div className="frame-mount">
+            <RankEmblem tierId={selectedTier} frameId={selectedFrame.id} size={150} theme={theme}/>
+          </div>
+          <div className="frame-picker">
+            <header><h2>{selectedFrame.name}</h2>
+              <select className="pv-select" aria-label="预览段位" value={selectedTier}
+                onChange={e => setPreviewTier(e.target.value)}>
+                {['bronze','silver','gold','platinum','diamond','master','grandmaster','challenger'].map((tier,i) =>
+                  <option key={tier} value={tier}>{['青铜','白银','黄金','铂金','钻石','大师','宗师','王者'][i]}</option>)}
+              </select>
+              {renderActionControl(selectedFrame)}
+            </header>
+            <div className="frame-options">
+              {frames.map(item => <button type="button" key={item.id} aria-pressed={item.id===selectedFrame.id}
+                onClick={() => setPreviewFrame(item.id)}>
+                <RankEmblem tierId={selectedTier} frameId={item.id} theme={theme} size={60}/>
+                {item.name}
+              </button>)}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Live Keyboard Style Workshop Preview Bench */}
       {showKeyboardWorkshop && (
         <section ref={workshopRef} className="kbd-workshop" aria-label="实时键盘工坊预览台">
@@ -588,10 +613,14 @@ export function ShopView({
                 <span className={`achv-rarity rarity-${previewKbdSpec.rarity}`}>{RARITY_META[previewKbdSpec.rarity].label}</span>
               </h2>
               <p className="kbd-workshop-desc">
-                {previewKbdSpec.tagline} · 按压行程 {previewKbdSpec.pressTravelPx}px · 键帽圆角 {previewKbdSpec.keyRadius}px
+                {previewKbdSpec.tagline} · 按压行程 {previewKbdSpec.pressTravelPx}px · {boards[previewKbdSpec.id].label} · 俯角 {boards[previewKbdSpec.id].pitch}°
               </p>
             </div>
             <div className="kbd-workshop-controls">
+              <select aria-label="快速试用键盘" className="pv-select" value={previewKbdSpec.id}
+                onChange={e => setPreviewKeyboard(e.target.value as KeyboardStyleId)}>
+                {KEYBOARD_STYLES.map(spec => <option key={spec.id} value={spec.id}>{spec.name}</option>)}
+              </select>
               <button
                 type="button"
                 className="btn-secondary"
@@ -633,9 +662,8 @@ export function ShopView({
           </div>
 
           <div className={`kbd-workshop-stage ${workshopTheme === 'dark' ? 'is-dark' : 'is-light'}`}>
-            <KeyboardHandGuide
+            <KeyboardBench
               expectedChar={null}
-              lastPressed={workshopPressed}
               showHands={workshopHands}
               activeHandOnly={false}
               showFingerHint={false}
@@ -658,7 +686,7 @@ export function ShopView({
             <div>
               <div className="shopv-stage-eyebrow">
                 <Sparkles size={13} aria-hidden="true" />
-                实时 60fps 按键特效试玩台（30 款）
+                按键特效试玩台（30 款）
               </div>
               <h2 className="shopv-stage-title">{previewMeta.name}</h2>
               <p className="shopv-stage-desc">
@@ -678,7 +706,7 @@ export function ShopView({
               <span className="shopv-section-count tabular">{filteredFxOptions.length} 款</span>
             </div>
 
-            <div className="shopv-effect-pills is-scrollable" role="group" aria-label="选择预览特效">
+            <div className="shopv-effect-pills" role="group" aria-label="选择预览特效">
               {filteredFxOptions.map((opt) => (
                 <button
                   key={opt.id}
@@ -720,10 +748,10 @@ export function ShopView({
                     }}
                     type="button"
                     aria-label={`试按 ${k.label} 键`}
-                    className={`shopv-keycap ${isEnter ? 'is-enter' : ''} ${pressedCodes.has(k.code) ? 'is-pressed' : ''}`}
+                    className={`shopv-keycap ${isEnter ? 'is-enter' : ''}`}
                     onClick={() => triggerKeyBurst(k.code, k.tone)}
                   >
-                    {isEnter ? <CornerDownLeft size={21} aria-hidden="true" /> : k.label}
+                    <KeySample id={eq.keyboardStyle} theme={theme} label={isEnter ? '↵' : k.label}/>
                   </button>
                 );
               })}
@@ -748,8 +776,10 @@ export function ShopView({
             {sec.items.map((item) => {
               const isKeyEffect = item.category === 'key_effect';
               const isKbdStyle = item.category === 'keyboard_style';
-              const isPreviewable = isKeyEffect || isKbdStyle;
+              const isFrame = item.category === 'rank_frame';
+              const isPreviewable = isKeyEffect || isKbdStyle || isFrame;
               const isPreviewing =
+                (isFrame && item.id === selectedFrame?.id) ||
                 (isKeyEffect && previewEffect === item.id) ||
                 (isKbdStyle && previewKeyboard === item.id);
               const swatch = getSwatch(item.previewToken ?? item.id);
@@ -775,7 +805,11 @@ export function ShopView({
                               workshopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                             });
                           }
-                        : undefined
+                        : isFrame ? () => {
+                            setPreviewFrame(item.id);
+                            setActiveCategory('rank_frame');
+                            window.requestAnimationFrame(() => frameRef.current?.scrollIntoView({block:'nearest'}));
+                          } : undefined
                   }
                 >
                   <Engraving tier={rarity} />
@@ -788,7 +822,8 @@ export function ShopView({
                       }}
                       aria-hidden="true"
                     >
-                      {categoryIcon(item.category)}
+                       {isFrame ? <RankEmblem tierId={selectedTier} frameId={item.id} size={48} theme={theme}/>
+                        : isKbdStyle ? <KeySample id={item.id} theme={theme}/> : categoryIcon(item.category)}
                       <Insignia tier={rarity} />
                     </div>
 
@@ -836,4 +871,24 @@ export function ShopView({
       ))}
     </div>
   );
+}
+
+// Keep high-frequency keyboard input inside the preview instead of reconciling
+// the catalog on every keydown.
+function KeyboardBench(props: React.ComponentProps<typeof KeyboardHandGuide>) {
+  const [workshopPressed, setWorkshopPressed] = useState<{ key: string; code?: string; correct: boolean; seq: number } | null>(null);
+  useEffect(() => {
+    let seq = 0;
+    const press = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true]')) return;
+      if (e.target instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
+      if (e.key === ' ') e.preventDefault();
+      playSwitch(e.code || e.key, true);
+      setWorkshopPressed({ key: e.key, code: e.code, correct: true, seq: ++seq });
+    };
+    window.addEventListener('keydown', press);
+    return () => window.removeEventListener('keydown', press);
+  }, []);
+  return <KeyboardHandGuide {...props} lastPressed={workshopPressed}/>;
 }

@@ -86,6 +86,12 @@ export const KeyEffectCanvas = forwardRef<KeyEffectCanvasHandle, KeyEffectCanvas
           rafRef.current = null;
           return;
         }
+        if (document.hidden || canvas.width < 2 || canvas.height < 2) {
+          particlesRef.current.length = 0;
+          rafRef.current = null;
+          canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+          return;
+        }
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           rafRef.current = null;
@@ -99,17 +105,17 @@ export const KeyEffectCanvas = forwardRef<KeyEffectCanvasHandle, KeyEffectCanvas
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-        const next: FxParticle[] = [];
+        let alive = 0;
         const list = particlesRef.current;
         for (let i = 0; i < list.length; i++) {
           const p = list[i]!;
           if (stepAndDrawParticle(ctx, p, dt)) {
-            next.push(p);
+            list[alive++] = p;
           }
         }
-        particlesRef.current = next;
+        list.length = alive;
 
-        if (next.length > 0) {
+        if (alive > 0) {
           rafRef.current = window.requestAnimationFrame(tick);
         } else {
           rafRef.current = null;

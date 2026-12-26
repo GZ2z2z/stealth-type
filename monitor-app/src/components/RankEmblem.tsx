@@ -1,3 +1,4 @@
+import { FrameArt } from './FrameArt';
 import { memo, useId } from 'react';
 import type { RankFrameId, RankTierId } from '../types';
 
@@ -103,6 +104,16 @@ export const RankEmblem = memo(function RankEmblem({
     'M22 23L30 30L36 16L42 30L50 23L46 40L36 48L26 40Z',
     'M36 14L41 26L51 20L46 35L50 39L40 42L36 52L32 42L22 39L26 35L21 20L31 26Z'
   ];
+  const plates = [
+    'M36 5L60 15V34Q60 56 36 66Q12 56 12 34V15Z',
+    'M36 4L64 20 60 50 36 67 12 50 8 20Z',
+    'M36 5A30 30 0 1 1 35.99 5Z',
+    'M36 2L49 12 62 13 66 36 55 54 36 69 17 54 6 36 10 13 23 12Z',
+    'M36 3L67 26 60 45 36 69 12 45 5 26Z',
+    'M36 1Q57 14 62 29L66 22Q72 52 36 68Q0 52 6 22L10 29Q15 14 36 1Z',
+    'M36 2L49 17 65 9 60 47 36 69 12 47 7 9 23 17Z',
+    'M36 1L46 15 65 5 62 25 70 31 59 48 36 69 13 48 2 31 10 25 7 5 26 15Z'
+  ];
   const isLight = theme === 'light';
   const gid = (n: string) => `${uid}-${n}`;
 
@@ -113,7 +124,7 @@ export const RankEmblem = memo(function RankEmblem({
       aria-label={label}
       role={label ? 'img' : undefined}
     >
-      <svg width={size} height={size} viewBox="0 0 72 72" fill="none" aria-hidden="true">
+      <svg width={size} height={size} viewBox="0 0 100 100" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id={gid('rim')} x1="10" y1="6" x2="62" y2="66" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor={pal.rimA} />
@@ -133,85 +144,13 @@ export const RankEmblem = memo(function RankEmblem({
           </linearGradient>
         </defs>
 
-        {frameId === 'ember_ring' && (
-          <circle cx="36" cy="36" r="34" stroke="#ff632a" strokeWidth="1.8" strokeDasharray="4 3" opacity="0.82" />
-        )}
-        {frameId === 'teal_prism' && (
-          <polygon
-            points="36,1 67,18 67,54 36,71 5,54 5,18"
-            stroke="#14968c"
-            strokeWidth="1.6"
-            fill="none"
-            opacity="0.75"
-          />
-        )}
-        {frameId === 'obsidian_crown' && (
-          <path
-            d="M20 11L27 5L36 10L45 5L52 11"
-            stroke="#ffb340"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-        {frameId === 'frost_halo' && (
-          <g fill="none" opacity="0.88">
-            <circle cx="36" cy="36" r="33.5" stroke="#38bdf8" strokeWidth="1.7" />
-            <circle cx="36" cy="36" r="30.2" stroke="#bae6fd" strokeWidth="1" strokeDasharray="3 4" />
-          </g>
-        )}
-        {frameId === 'phoenix_wings' && (
-          <g fill="none" strokeLinecap="round" strokeLinejoin="round" opacity="0.92">
-            <path d="M12 22C4 18 2 28 7 35C4 39 7 46 13 47" stroke="#ff632a" strokeWidth="2.2" />
-            <path d="M11 28C6 27 6 33 10 38" stroke="#ffb340" strokeWidth="1.6" />
-            <path d="M60 22C68 18 70 28 65 35C68 39 65 46 59 47" stroke="#ff632a" strokeWidth="2.2" />
-            <path d="M61 28C66 27 66 33 62 38" stroke="#ffb340" strokeWidth="1.6" />
-          </g>
-        )}
-        {tierId === 'challenger' && (
-          <g opacity="0.92">
-            <path
-              d="M17 12L25 4L36 9.5L47 4L55 12"
-              stroke="#ffb830"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle cx="36" cy="3.5" r="2.2" fill="#ff632a" />
-            <circle cx="25" cy="4" r="1.6" fill="#ffd970" />
-            <circle cx="47" cy="4" r="1.6" fill="#ffd970" />
-          </g>
-        )}
-
-        <path
-          d="M36 5L60 15V34C60 49.5 49.8 61.6 36 66C22.2 61.6 12 49.5 12 34V15L36 5Z"
-          fill={`url(#${gid('rim')})`}
-        />
-        <path
-          d="M36 9.5L56 17.8V33.8C56 46.8 47.4 57 36 61C24.6 57 16 46.8 16 33.8V17.8L36 9.5Z"
-          fill={`url(#${gid('face')})`}
-        />
-        <path
-          d="M36 9.5L56 17.8V33.8C56 46.8 47.4 57 36 61V9.5Z"
-          fill={isLight ? '#d6e0ec' : '#0b0d12'}
-          fillOpacity={isLight ? '0.32' : '0.35'}
-        />
-        <path
-          d="M36 14L51 20.4V33.2C51 43.4 44.3 51.6 36 55C27.7 51.6 21 43.4 21 33.2V20.4L36 14Z"
-          fill="none"
-          stroke={pal.accent}
-          strokeWidth="1.4"
-          strokeOpacity="0.62"
-        />
-        <g strokeLinejoin="round">
-          {stage >= 2 && [false,true].map(flip =>
-            <g key={String(flip)} transform={flip ? 'translate(72 0) scale(-1 1)' : undefined}
-               fill={`url(#${gid('rim')})`} stroke={pal.rimC} strokeWidth=".55">
-              <path d="M19 31L2 19L7 32L19 40Z"/>
-              {stage >= 3 && <path d="M20 42L5 34L11 45L23 50Z"/>}
-              {stage >= 5 && <path d="M17 26L4 13L7 4L22 23Z M24 52L11 47L19 57L32 61Z"/>}
-              {stage >= 6 && <path d="M13 19L20 4L28 16L23 20L20 12Z"/>}
-            </g>)}
+        <FrameArt frame={frameId as RankFrameId} uid={uid}/>
+        <g transform={`translate(50 ${frameId==='obsidian_crown'||frameId==='ember_ring'?54:50}) scale(${frameId==='default'?1.03:.91}) translate(-36 -36)`} strokeLinejoin="round">
+          <path d={plates[stage]} fill={`url(#${gid('rim')})`} stroke={pal.rimC} strokeWidth="2"/>
+          <path d={plates[stage]} transform="translate(36 36) scale(.83) translate(-36 -36)"
+            fill={`url(#${gid('face')})`} stroke={pal.rimA} strokeWidth="1.6"/>
+          <path d={plates[stage]} transform="translate(36 36) scale(.73) translate(-36 -36)"
+            fill={pal.rimB} fillOpacity=".12" stroke={pal.rimC} strokeWidth="1.2"/>
           <path d={glyphs[stage]} fill={`url(#${gid('gem')})`} stroke={pal.rimC} strokeWidth=".8"/>
           <path d={glyphs[stage]} fill="white" fillOpacity=".32" style={{clipPath:'inset(0 50% 0 0)'}}/>
           {stage === 4 && <path d="M21 29H51M29 20L33 29L36 50L41 29L44 20M33 29L36 20L41 29" stroke="white" opacity=".7"/>}
@@ -219,7 +158,7 @@ export const RankEmblem = memo(function RankEmblem({
           {stage > 0 && <path d="M29 51L36 55L43 51L36 60Z" fill={pal.accent}/>}
         </g>
       </svg>
-      <div className="rank-emblem-sheen" aria-hidden="true" />
+
     </div>
   );
 });

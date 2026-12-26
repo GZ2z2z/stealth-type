@@ -1734,7 +1734,8 @@ export function Hand3DOverlay({
     let width = 0, height = 0, pixelRatio = 0;
     const resize = () => {
       if (disposed || !renderer) return;
-      const rect = container.getBoundingClientRect();
+      // The parent may be pitched in CSS. Use the local, unprojected canvas size.
+      const rect = { width: container.clientWidth, height: container.clientHeight };
       if (rect.width < 2 || rect.height < 2) {
         hasValidSize = false;
         cancelPendingFrame();

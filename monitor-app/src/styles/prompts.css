@@ -90,11 +90,30 @@
   .st-prompt .st-zh-line .st-zh-col { gap:2px; }
   .st-prompt .st-zh-line .st-zh-hanzi { font-size:min(21px,var(--hanzi)); }
 }
-/* Reserve the second row before the first keystroke changes the counters. */
+/* Wrapping is determined only by the viewport, never by CPM, XP or combo.
+   Reserve the same tracks before the first key, after a perfect line and on error. */
+.pv-root .pv-toolbar {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px 10px;
+  grid-auto-rows:36px;
+}
+.pv-root .pv-left { gap:12px; }
+.pv-root .pv-select { width:clamp(156px,15vw,184px); text-overflow:ellipsis; }
+.pv-root .pv-metrics {
+  display:grid; grid-template-columns:76px 106px 99px auto;
+  align-items:center; gap:6px; height:36px; justify-items:start;
+}
+.pv-root .pv-metric-val { font-size:17px; }
+.pv-root .pv-combo-flame, .pv-root .pv-xp-pill { padding:3px 7px; }
+.pv-root .pv-combo-flame .pv-metric-val { font-size:13px; }
+.pv-root .pv-controls { gap:5px; justify-content:flex-end; }
+.pv-root .pv-controls .pv-sound-profile-btn { width:61px; padding-inline:3px; }
+.pv-root .pv-controls .pv-icon-btn { white-space:nowrap; }
+.pv-root .pv-sheet:is(.st-line-celebrate-a,.st-line-celebrate-b) { transform:none !important; }
+.pv-root .pv-notice { top:auto; bottom:6px; max-width:96%; width:max-content; pointer-events:none; }
 @media (max-width:1150px) {
-  .pv-root .pv-toolbar { row-gap:7px; }
-  .pv-root .pv-left { width:100%; justify-content:space-between; }
-  .pv-root .pv-controls { width:100%; }
+  .pv-root .pv-toolbar { grid-template-columns:100%; }
+  .pv-root .pv-left { justify-content:space-between; }
+  .pv-root .pv-controls { justify-content:flex-start; }
   .pv-root .pv-controls > :last-child { margin-left:auto; }
 }
 @media (max-height:700px) {
@@ -104,4 +123,13 @@
 }
 @media (prefers-reduced-motion:reduce) {
   .st-prompt .typing-caret { transition:none; }
+}
+
+.pv-root .pv-status-meta { flex:1; overflow:hidden; }
+.pv-root .pv-status-meta > :first-child { flex:none; max-width:36%; }
+.pv-root .pv-word-meaning { color:var(--text-green); padding-inline:8px; border-left:1px solid var(--border-strong); }
+@media (min-width:1151px) and (max-width:1260px) {
+  .pv-root .pv-select { width:151px; }
+  .pv-root .pv-controls .pv-icon-btn { padding-inline:7px; }
+  .pv-root .pv-metrics { grid-template-columns:74px 102px 97px auto; }
 }

@@ -1613,6 +1613,16 @@ export function PracticeView({
     };
   }, [prefs.autoMode, activeExam, sessionLinesDone]);
 
+  const glossRanges = useMemo(() => {
+    if (!prompt || !showGlossToggle || prefs.showGloss === false) return [];
+    let end = 0;
+    return prompt.tokens.map(token => {
+      end += token.keys.length;
+      return { end, gloss: token.gloss ? token.display + ' · ' + token.gloss : '' };
+    });
+  }, [prompt, showGlossToggle, prefs.showGloss]);
+  const currentGloss = glossRanges.find(token => token.end > (snapshot?.cursorIndex ?? 0))?.gloss;
+
   const progressRatio = useMemo(() => {
     const totalLines = sessionItems.length || stageTargetRef.current;
     if (totalLines <= 0) {
@@ -2085,7 +2095,11 @@ export function PracticeView({
             {!activeExam && prefs.autoMode && activeBank && (
               <span className="pv-bank-badge">{activeBank.name}</span>
             )}
-            {coachTip && (
+            {currentGloss ? (
+              <span className="pv-stage-label pv-word-meaning" title={currentGloss}>
+                {currentGloss}
+              </span>
+            ) : coachTip && (
               <span className="pv-stage-label pv-stage-tip" title={coachTip}>
                 · {coachTip}
               </span>
