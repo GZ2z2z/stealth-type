@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "StealthType",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "identifier": "com.b4dman.stealthtype.monitor",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -27,13 +27,30 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/256x256.png",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJCMUZERjNDNDRGNjM3OTgKUldTWU4vWkVQTjhmSzRpSTBDNjJoUzVwdS8xQVVuazVsOFVsN1VYMmFwSzA1b1p3RlFjaHZZUEsK",
+      "endpoints": [
+        "https://github.com/GZ2z2z/stealth-type/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

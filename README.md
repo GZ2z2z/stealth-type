@@ -4,8 +4,8 @@
   <p><strong>看清手指该放哪，练准每一次击键。</strong></p>
   <p>Windows 桌面盲打练习软件 · 中文拼音与英文混打 · 3D 手型指引 · 十指分析</p>
   <p>
-    <a href="https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-monitor.exe"><strong>下载 Windows 桌面版</strong></a>
-    &nbsp; · &nbsp; <a href="https://github.com/GZ2z2z/stealth-type/releases/latest">全部下载</a>
+    <a href="https://github.com/GZ2z2z/stealth-type/releases/latest"><strong>下载 Windows 桌面版（推荐 NSIS 安装包）</strong></a>
+    &nbsp; · &nbsp; <a href="https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-monitor.exe">单文件便携版</a>
     &nbsp; · &nbsp; <a href="CHANGELOG.md">更新日志</a>
     &nbsp; · &nbsp; <a href="sync-server/deploy/README.md">多机同步</a>
   </p>
@@ -18,7 +18,7 @@
 
 ## 第一次练习
 
-1. 在 Windows x64 上下载并打开 [stealth-type-monitor.exe](https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-monitor.exe)。桌面版可以独立离线使用，无需注册。若系统缺少 WebView2，请先安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+1. 在 Windows x64 上打开 [GitHub Releases](https://github.com/GZ2z2z/stealth-type/releases/latest) 下载并安装最新的 NSIS 安装包（`*-setup.exe`）。桌面版可独立离线使用，无需注册，并支持在「设置 → 软件更新」内通过 GitHub Releases（minisign 签名校验）远程自动升级。`v0.6.2` 及更早单文件便携版用户请先手动安装一次 NSIS 版，后续即可自动升级。若系统缺少 WebView2，请先安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 2. 在 **练习** 页选择「中文常用」，切到英文输入法。看到「你」和 `nǐ`，直接敲 `ni`。不必输入声调，也无需选字。
 3. 跟着亮起的键帽和手指练完一组。用 <kbd>Backspace</kbd> 纠错，<kbd>Esc</kbd> 暂停，结算时按 <kbd>Enter</kbd> 继续。
 

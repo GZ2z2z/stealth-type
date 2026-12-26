@@ -1,5 +1,7 @@
+import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { Update } from '@tauri-apps/plugin-updater';
 import type {
   AppSettings,
   ClaimResult,
@@ -225,6 +227,19 @@ export const api = {
       return mod.runPreviewSyncNow();
     }
     return invoke<SyncRunResult>('sync_now');
+  },
+  getAppVersion: async (): Promise<string> => {
+    if (!isTauriEnv()) {
+      return '';
+    }
+    return getVersion();
+  },
+  checkForAppUpdate: async (): Promise<Update | null> => {
+    if (!isTauriEnv()) {
+      throw new Error(DESKTOP_ONLY_ERROR);
+    }
+    const { check } = await import('@tauri-apps/plugin-updater');
+    return check({ timeout: 15_000 });
   },
   onStatsUpdated: (cb: () => void): Promise<() => void> => {
     if (!isTauriEnv()) {

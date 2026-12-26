@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   Check,
   Cloud,
   CloudOff,
@@ -11,6 +12,7 @@ import {
   Laptop,
   PlugZap,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2
 } from 'lucide-react';
@@ -28,16 +30,25 @@ import {
   formatRelativeTime,
   sanitizeSyncConfig
 } from '../utils/dashboard';
+import {
+  computeUpdateProgress,
+  formatBytes,
+  formatUpdateDate,
+  type AppUpdateState
+} from '../utils/updater';
 
 interface SettingsViewProps {
   settings: AppSettings;
   syncStatus: SyncStatus | null;
   syncing: boolean;
+  updateState: AppUpdateState;
   dataDir: string;
   isPreview: boolean;
   onUpdate: (next: AppSettings) => Promise<void>;
   onUpdateSyncConfig: (next: SyncConfig) => Promise<SyncStatus>;
   onSyncNow: () => Promise<void>;
+  onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
   onCleared: () => Promise<void>;
 }
 
@@ -61,11 +72,14 @@ export function SettingsView({
   settings,
   syncStatus,
   syncing,
+  updateState,
   dataDir,
   isPreview,
   onUpdate,
   onUpdateSyncConfig,
   onSyncNow,
+  onCheckUpdate,
+  onInstallUpdate,
   onCleared
 }: SettingsViewProps) {
   const [notice, setNotice] = useState<NoticeState | null>(null);
@@ -282,6 +296,16 @@ export function SettingsView({
 
   const syncOnline = syncStatus?.state === 'synced' || syncStatus?.state === 'idle';
   const devices = syncStatus?.devices ?? [];
+  const updateProgress = computeUpdateProgress(updateState.downloadedBytes, updateState.totalBytes);
+  const canInstallUpdate =
+    !isPreview &&
+    updateState.available !== null &&
+    (updateState.phase === 'available' || updateState.phase === 'error');
+  const updateBusy =
+    updateState.phase === 'checking' ||
+    updateState.phase === 'downloading' ||
+    updateState.phase === 'installed';
+  const releaseDateLabel = formatUpdateDate(updateState.available?.date);
 
   return (
     <div className="settings-page">
@@ -521,6 +545,113 @@ export function SettingsView({
             </div>
           )}
         </div>
+      </section>
+
+      {/* Software Updater */}
+      <section className="update-card stagger-2" id="software-update" aria-label="软件更新">
+        <div className="update-card-head">
+          <div className="update-card-title-group">
+            <div
+              className={`update-orb ${
+                updateState.phase === 'available' || updateState.phase === 'downloading'
+                  ? 'is-available'
+                  : updateState.phase === 'error'
+                    ? 'is-error'
+                    : ''
+              }`}
+            >
+              {updateState.phase === 'available' || updateState.phase === 'downloading' ? (
+                <ArrowUpCircle size={20} aria-hidden="true" />
+              ) : (
+                <ShieldCheck size={20} aria-hidden="true" />
+              )}
+            </div>
+            <div>
+              <div className="update-card-title-row">
+                <h2>软件更新</h2>
+                <span className="update-version-chip tabular">
+                  {updateState.currentVersion ? `当前 v${updateState.currentVersion}` : '预览模式'}
+                </span>
+                {updateState.available && (
+                  <span className="update-version-chip is-new tabular">
+                    新版 v{updateState.available.version}
+                  </span>
+                )}
+              </div>
+              <div className="update-card-meta tabular">
+                {updateState.phase === 'checking' && <span>正在向 GitHub Releases 检查更新…</span>}
+                {updateState.phase === 'up-to-date' && (
+                  <span className="text-good">已是最新版本 · 通过 minisign 签名校验</span>
+                )}
+                {updateState.phase === 'available' && updateState.available && (
+                  <span className="text-accent">
+                    发现新版本 v{updateState.available.version}
+                    {releaseDateLabel ? `（发布于 ${releaseDateLabel}）` : ''}
+                    ，下载后将自动安装并重启
+                  </span>
+                )}
+                {updateState.phase === 'downloading' && (
+                  <span>
+                    正在下载安装包… {formatBytes(updateState.downloadedBytes)}
+                    {updateState.totalBytes ? ` / ${formatBytes(updateState.totalBytes)}` : ''}
+                    {updateProgress !== null ? ` (${updateProgress}%)` : ''}
+                  </span>
+                )}
+                {updateState.phase === 'installed' && (
+                  <span className="text-good">下载完成，正在启动安装程序并重启应用…</span>
+                )}
+                {updateState.phase === 'error' && updateState.error && (
+                  <span className="text-bad">{updateState.error}</span>
+                )}
+                {updateState.phase === 'idle' && (
+                  <span>
+                    {isPreview
+                      ? '仅 StealthType 桌面端（NSIS 安装版）支持应用内自动更新'
+                      : '来源：GitHub Releases · 启动时静默检查 · 升级前自动校验 minisign 签名'}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="update-card-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={isPreview || updateBusy}
+              onClick={onCheckUpdate}
+            >
+              <RefreshCw
+                size={15}
+                className={updateState.phase === 'checking' ? 'spin-icon' : ''}
+                aria-hidden="true"
+              />
+              {updateState.phase === 'checking' ? '检查中…' : '检查更新'}
+            </button>
+            {canInstallUpdate && (
+              <button type="button" className="sync-now-btn" onClick={onInstallUpdate}>
+                <Download size={15} aria-hidden="true" />
+                {updateState.phase === 'error' ? '重试下载并安装' : '下载并安装'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {updateState.phase === 'downloading' && (
+          <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updateProgress ?? undefined}>
+            <div
+              className={`update-progress-bar ${updateProgress === null ? 'is-indeterminate' : ''}`}
+              style={updateProgress !== null ? { width: `${updateProgress}%` } : undefined}
+            />
+          </div>
+        )}
+
+        {updateState.available?.body && updateState.available.body.trim().length > 0 && (
+          <div className="update-notes">
+            <div className="update-notes-label">v{updateState.available.version} 更新内容</div>
+            <pre className="update-notes-body">{updateState.available.body.trim()}</pre>
+          </div>
+        )}
       </section>
 
       {/* Preferences & Local Data Cards */}

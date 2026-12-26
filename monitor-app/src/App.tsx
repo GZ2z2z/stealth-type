@@ -1,3 +1,4 @@
+import type { Update } from '@tauri-apps/plugin-updater';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { api, isTauriEnv } from './api';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -25,6 +26,11 @@ import {
   writeCachedResolvedTheme,
   writeStoredSpeedUnit
 } from './utils/dashboard';
+import {
+  INITIAL_UPDATE_STATE,
+  formatUpdateError,
+  type AppUpdateState
+} from './utils/updater';
 
 const PracticeView = lazy(() => import('./views/PracticeView').then((m) => ({ default: m.PracticeView })));
 const OverviewView = lazy(() => import('./views/OverviewView').then((m) => ({ default: m.OverviewView })));
@@ -89,6 +95,7 @@ export function App() {
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [updateState, setUpdateState] = useState<AppUpdateState>(INITIAL_UPDATE_STATE);
 
   const [fingerStats, setFingerStats] = useState<FingerKeyStats | null>(null);
   const [fingerLoading, setFingerLoading] = useState(false);
@@ -129,6 +136,8 @@ export function App() {
   const statsDebounceTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const startupSyncedRef = useRef(false);
+  const pendingUpdateRef = useRef<Update | null>(null);
+  const updateBusyRef = useRef(false);
 
   const isPreview = !isTauriEnv();
 
@@ -331,6 +340,154 @@ export function App() {
     }, 60_000);
     return () => window.clearInterval(timer);
   }, [handleSyncNow, syncStatus?.config.enabled, syncStatus?.config.autoSyncOnComplete]);
+
+  const releasePendingUpdate = useCallback(() => {
+    const prev = pendingUpdateRef.current;
+    pendingUpdateRef.current = null;
+    if (prev) {
+      void prev.close().catch(() => {});
+    }
+  }, []);
+
+  const handleCheckForUpdate = useCallback(
+    async (silent = false) => {
+      if (updateBusyRef.current || !isTauriEnv()) return;
+      updateBusyRef.current = true;
+      setUpdateState((prev) => ({
+        ...prev,
+        phase: 'checking',
+        error: null
+      }));
+      try {
+        const update = await api.checkForAppUpdate();
+        const checkedAt = Date.now();
+        releasePendingUpdate();
+        if (update) {
+          pendingUpdateRef.current = update;
+          setUpdateState((prev) => ({
+            ...prev,
+            phase: 'available',
+            currentVersion: update.currentVersion || prev.currentVersion,
+            available: {
+              version: update.version,
+              currentVersion: update.currentVersion,
+              date: update.date,
+              body: update.body
+            },
+            downloadedBytes: 0,
+            totalBytes: null,
+            lastCheckedAt: checkedAt,
+            error: null
+          }));
+        } else {
+          setUpdateState((prev) => ({
+            ...prev,
+            phase: 'up-to-date',
+            available: null,
+            downloadedBytes: 0,
+            totalBytes: null,
+            lastCheckedAt: checkedAt,
+            error: null
+          }));
+        }
+      } catch (err) {
+        if (silent) {
+          setUpdateState((prev) => ({
+            ...prev,
+            phase: prev.available ? 'available' : 'idle',
+            error: null
+          }));
+        } else {
+          setUpdateState((prev) => ({
+            ...prev,
+            phase: 'error',
+            lastCheckedAt: Date.now(),
+            error: formatUpdateError(err)
+          }));
+        }
+      } finally {
+        updateBusyRef.current = false;
+      }
+    },
+    [releasePendingUpdate]
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    const target = pendingUpdateRef.current;
+    if (!target || updateBusyRef.current || !isTauriEnv()) return;
+    updateBusyRef.current = true;
+    let downloaded = 0;
+    setUpdateState((prev) => ({
+      ...prev,
+      phase: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: null,
+      error: null
+    }));
+    try {
+      await target.downloadAndInstall(
+        (event) => {
+          if (event.event === 'Started') {
+            downloaded = 0;
+            setUpdateState((prev) => ({
+              ...prev,
+              downloadedBytes: 0,
+              totalBytes:
+                typeof event.data.contentLength === 'number' && event.data.contentLength > 0
+                  ? event.data.contentLength
+                  : null
+            }));
+          } else if (event.event === 'Progress') {
+            downloaded += event.data.chunkLength;
+            setUpdateState((prev) => ({
+              ...prev,
+              downloadedBytes: downloaded
+            }));
+          } else if (event.event === 'Finished') {
+            setUpdateState((prev) => ({
+              ...prev,
+              phase: 'installed',
+              downloadedBytes: prev.totalBytes ?? downloaded
+            }));
+          }
+        },
+        { timeout: 180_000, restartAfterInstall: true }
+      );
+      setUpdateState((prev) => ({ ...prev, phase: 'installed' }));
+    } catch (err) {
+      setUpdateState((prev) => ({
+        ...prev,
+        phase: 'error',
+        error: formatUpdateError(err)
+      }));
+    } finally {
+      updateBusyRef.current = false;
+    }
+  }, []);
+
+  // Load app version & run one quiet background update check shortly after launch
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let cancelled = false;
+    void api
+      .getAppVersion()
+      .then((version) => {
+        if (!cancelled && version) {
+          setUpdateState((prev) => ({ ...prev, currentVersion: version }));
+        }
+      })
+      .catch(() => {});
+    const timer = window.setTimeout(() => {
+      if (!cancelled) {
+        void handleCheckForUpdate(true);
+      }
+    }, 3500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      releasePendingUpdate();
+    };
+  }, [handleCheckForUpdate, releasePendingUpdate]);
 
   // Initial load: settings, dataDir, progression, syncStatus (and auto-sync on startup if enabled)
   useEffect(() => {
@@ -623,6 +780,11 @@ export function App() {
         progression={progression}
         syncStatus={syncStatus}
         syncing={syncing}
+        updateAvailableVersion={
+          updateState.phase === 'available' || updateState.phase === 'downloading'
+            ? (updateState.available?.version ?? null)
+            : null
+        }
         onQuickSync={() => void handleSyncNow(false)}
         toggleTheme={() => {
           setThemeError('');
@@ -775,11 +937,14 @@ export function App() {
                     settings={settings}
                     syncStatus={syncStatus}
                     syncing={syncing}
+                    updateState={updateState}
                     dataDir={dataDir}
                     isPreview={isPreview}
                     onUpdate={handleUpdateSettings}
                     onUpdateSyncConfig={handleUpdateSyncConfig}
                     onSyncNow={() => handleSyncNow(false)}
+                    onCheckUpdate={() => void handleCheckForUpdate(false)}
+                    onInstallUpdate={() => void handleInstallUpdate()}
                     onCleared={handleCleared}
                   />
                 )}

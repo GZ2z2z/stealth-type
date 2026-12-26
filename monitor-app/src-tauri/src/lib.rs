@@ -426,6 +426,7 @@ pub fn run() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let handle = app.handle().clone();
             let guard = match start_http_server(db.clone(), data_dir.clone(), Some(handle.clone()))

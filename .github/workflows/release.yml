@@ -1,0 +1,96 @@
+name: Release Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: monitor-app/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: monitor-app/src-tauri
+
+      - name: Verify tag matches desktop versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}".TrimStart('v')
+          $pkgVersion = (Get-Content -Raw monitor-app/package.json | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content -Raw monitor-app/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $cargoText = Get-Content -Raw monitor-app/src-tauri/Cargo.toml
+          if ($cargoText -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Could not parse version from monitor-app/src-tauri/Cargo.toml"
+          }
+          $cargoVersion = $Matches[1]
+          Write-Host "Tag: $tagVersion | package.json: $pkgVersion | tauri.conf.json: $tauriVersion | Cargo.toml: $cargoVersion"
+          if ($pkgVersion -ne $tagVersion -or $tauriVersion -ne $tagVersion -or $cargoVersion -ne $tagVersion) {
+            throw "Version mismatch detected between Git tag ($tagVersion) and desktop manifests."
+          }
+
+      - name: Install frontend dependencies
+        working-directory: monitor-app
+        run: npm ci
+
+      - name: Verify frontend
+        working-directory: monitor-app
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+
+      - name: Verify Rust backend
+        working-directory: monitor-app/src-tauri
+        run: cargo test
+
+      - name: Verify signed NSIS build (manual dispatch)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        working-directory: monitor-app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build
+
+      - name: Build, sign, and publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: monitor-app
+          tagName: ${{ github.ref_name }}
+          releaseName: StealthType v__VERSION__
+          releaseBody: |
+            StealthType Windows 桌面端 v__VERSION__ 自动构建发布。
+
+            - 推荐下载 NSIS 安装包（`*-setup.exe`），安装后可在「设置 → 软件更新」内自动远程升级（minisign 签名校验）。
+            - 从 `v0.6.2` 及更早免安装单文件版迁移时，请先手动运行一次 `*-setup.exe`。
+            - 更新清单 `latest.json` 与签名文件 `.sig` 已由 GitHub Actions 自动生成并上传。
+          releaseDraft: false
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          uploadUpdaterSignatures: true
+          uploadPlainBinary: true

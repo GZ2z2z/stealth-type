@@ -16,6 +16,7 @@ import {
   Sun,
   Trophy
 } from 'lucide-react';
+import { ArrowUpCircle } from 'lucide-react';
 import type { ActiveSessionInfo, NavTab, ProgressionOverview, SyncStatus } from '../types';
 import {
   countUnclaimedAchievements,
@@ -39,6 +40,7 @@ interface Props {
   progression: ProgressionOverview | null;
   syncStatus: SyncStatus | null;
   syncing: boolean;
+  updateAvailableVersion: string | null;
   onQuickSync: () => void;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
@@ -51,6 +53,7 @@ export function Navigation({
   progression,
   syncStatus,
   syncing,
+  updateAvailableVersion,
   onQuickSync,
   theme,
   toggleTheme
@@ -146,6 +149,19 @@ export function Navigation({
               </span>
             )}
           </button>
+
+          {updateAvailableVersion && (
+            <button
+              type="button"
+              className="mast-pill is-update tabular"
+              title={`发现新版本 v${updateAvailableVersion}，前往设置页下载并安装`}
+              aria-label={`发现新版本 v${updateAvailableVersion}`}
+              onClick={() => onSelect('settings')}
+            >
+              <ArrowUpCircle size={13} aria-hidden="true" />
+              <span>v{updateAvailableVersion}</span>
+            </button>
+          )}
 
           <button
             type="button"
