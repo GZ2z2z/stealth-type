@@ -5,6 +5,13 @@ import { CharState, getDisplayWidth, LineView } from './layout';
 export const MAX_PROMPT_SLOTS = 120;
 export const MAX_KEY_SLOTS = 200;
 
+const MAX_ALIGNMENT_SKIP_MULTIPLIER = 4;
+
+// A ch excludes letter spacing. Keep whole prompt words on the same grid as
+// individually painted keys, even when the editor enables spacing or ligatures.
+const CELL_STYLE = 'none; display: inline-block; text-align: center; white-space: pre; ' +
+  'letter-spacing: 0; font-feature-settings: normal; font-variant-ligatures: none; font-kerning: none;';
+
 interface Palette {
   commentText: string;
   promptHighlightBg: string;
@@ -96,6 +103,80 @@ function formatPrefix(prefix: string): string {
   return prefix.endsWith(' ') ? prefix : `${prefix} `;
 }
 
+function parseDecorationKeyCounter(key: unknown): { prefix: string; num: number } | null {
+  if (typeof key !== 'string') {
+    return null;
+  }
+  const match = /^(.*?)(\d+)$/.exec(key);
+  if (!match) {
+    return null;
+  }
+  const num = Number.parseInt(match[2], 10);
+  if (!Number.isSafeInteger(num) || num < 0) {
+    return null;
+  }
+  return { prefix: match[1], num };
+}
+
+function nextPowerOfTenAbove(n: number): number {
+  let p = 10;
+  while (p <= n) {
+    p *= 10;
+  }
+  return p;
+}
+
+function isDigitAlignedRange(startNum: number, count: number): boolean {
+  if (count <= 1) {
+    return true;
+  }
+  const endNum = startNum + count - 1;
+  return endNum < nextPowerOfTenAbove(startNum);
+}
+
+/**
+ * Allocates `count` decoration types whose VS Code numeric key suffixes share identical
+ * decimal digit length, so Monaco's lexicographical CSS `className` sort matches creation
+ * order 1:1 and never wraps across power-of-10 boundaries (9->10, 99->100, 999->1000, ...).
+ */
+export function allocateOrderedPool(
+  host: Pick<RendererHost, 'createDecorationType'>,
+  count: number
+): vscode.TextEditorDecorationType[] {
+  if (count <= 0) {
+    return [];
+  }
+
+  let first = host.createDecorationType();
+  let parsed = parseDecorationKeyCounter(first.key);
+
+  if (parsed) {
+    const maxSkips = Math.max(count * MAX_ALIGNMENT_SKIP_MULTIPLIER, 2000);
+    let skips = 0;
+    let prevNum = parsed.num;
+    const prefix = parsed.prefix;
+
+    while (!isDigitAlignedRange(parsed.num, count) && skips < maxSkips) {
+      first.dispose();
+      first = host.createDecorationType();
+      skips++;
+      const nextParsed = parseDecorationKeyCounter(first.key);
+      if (!nextParsed || nextParsed.prefix !== prefix || nextParsed.num <= prevNum) {
+        parsed = nextParsed;
+        break;
+      }
+      prevNum = nextParsed.num;
+      parsed = nextParsed;
+    }
+  }
+
+  const pool: vscode.TextEditorDecorationType[] = [first];
+  for (let i = 1; i < count; i++) {
+    pool.push(host.createDecorationType());
+  }
+  return pool;
+}
+
 export class StealthRenderer implements vscode.Disposable {
   private readonly host: RendererHost;
   private poolInitialized = false;
@@ -134,19 +215,18 @@ export class StealthRenderer implements vscode.Disposable {
     if (this.poolInitialized || this.disposed) {
       return;
     }
-    // Creation order guarantees Monaco left-to-right visual order at the same anchor column
-    this.line1PrefixType = this.host.createDecorationType();
-    for (let i = 0; i < MAX_PROMPT_SLOTS; i++) {
-      this.line1SlotTypes.push(this.host.createDecorationType());
-    }
-    this.line1SuffixType = this.host.createDecorationType();
+    // Each line's pool is digit-length-aligned so lexicographical className order === numeric/creation order
+    const line1Pool = allocateOrderedPool(this.host, 1 + MAX_PROMPT_SLOTS + 1);
+    this.line1PrefixType = line1Pool[0];
+    this.line1SlotTypes = line1Pool.slice(1, 1 + MAX_PROMPT_SLOTS);
+    this.line1SuffixType = line1Pool[1 + MAX_PROMPT_SLOTS];
 
-    this.line2PrefixType = this.host.createDecorationType();
-    for (let i = 0; i < MAX_KEY_SLOTS; i++) {
-      this.line2KeyTypes.push(this.host.createDecorationType());
-    }
-    this.line2FingerType = this.host.createDecorationType();
-    this.line2SuffixType = this.host.createDecorationType();
+    const line2Pool = allocateOrderedPool(this.host, 1 + MAX_KEY_SLOTS + 1 + 1);
+    this.line2PrefixType = line2Pool[0];
+    this.line2KeyTypes = line2Pool.slice(1, 1 + MAX_KEY_SLOTS);
+    this.line2FingerType = line2Pool[1 + MAX_KEY_SLOTS];
+    this.line2SuffixType = line2Pool[1 + MAX_KEY_SLOTS + 1];
+
     this.poolInitialized = true;
   }
 
@@ -261,14 +341,40 @@ export class StealthRenderer implements vscode.Disposable {
 
     const pLeadSpaces = Math.max(pIsBlank ? 0 : 2, targetCol - pVisualCol);
     const iLeadSpaces = Math.max(iIsBlank ? 0 : 2, targetCol - iVisualCol);
-    const pLeadIndent = ' '.repeat(pLeadSpaces);
-    const iLeadIndent = ' '.repeat(iLeadSpaces);
+    const pLeadIndent = '\u00a0'.repeat(pLeadSpaces);
+    const iLeadIndent = '\u00a0'.repeat(iLeadSpaces);
     const prefixText = formatPrefix(syntax.prefix);
 
-    // Line 1: comment prefix + dirty-diffed prompt slots + optional suffix
+    // -------------------------------------------------------------------------
+    // Line 1: [prefix, slot[0..usedPromptSlots-1], suffix]
+    // Strict tail-reapply from earliest dirty item preserves Monaco IntervalTree
+    // insertion order AND keeps steady-state keystroke IPC at 0 calls on Line 1.
+    // -------------------------------------------------------------------------
+    const usedPromptSlots = Math.min(view.slots.length, MAX_PROMPT_SLOTS);
+    for (let i = usedPromptSlots; i < this.prevUsedPromptSlots; i++) {
+      editor.setDecorations(this.line1SlotTypes[i], []);
+      this.prevPromptSigs[i] = '';
+    }
+
     const line1Meta = `${promptLine}:${pCol}:${pLeadSpaces}:${prefixText}`;
-    const line1Dirty = themeChanged || line1Meta !== this.prevLine1Meta;
-    if (line1Dirty && this.line1PrefixType) {
+    const line1PrefixDirty = themeChanged || line1Meta !== this.prevLine1Meta;
+    const line1SuffixKey = syntax.suffix ? `${promptLine}:${pCol}:${syntax.suffix}` : '';
+    const line1SuffixChanged = syntax.suffix
+      ? (themeChanged || line1SuffixKey !== this.prevLine1Suffix)
+      : Boolean(this.prevLine1Suffix);
+
+    const promptSigs: string[] = [];
+    let earliestPromptDirty = -1;
+    for (let i = 0; i < usedPromptSlots; i++) {
+      const slot = view.slots[i];
+      const sig = `${slot.display}\0${slot.slotCh}\0${slot.gapAfterCh}\0${slot.isHighlighted ? 1 : 0}`;
+      promptSigs.push(sig);
+      if (earliestPromptDirty === -1 && (line1PrefixDirty || this.prevPromptSigs[i] !== sig)) {
+        earliestPromptDirty = i;
+      }
+    }
+
+    if (line1PrefixDirty && this.line1PrefixType) {
       editor.setDecorations(this.line1PrefixType, [
         {
           range: pRange,
@@ -284,42 +390,36 @@ export class StealthRenderer implements vscode.Disposable {
       this.prevLine1Meta = line1Meta;
     }
 
-    const usedPromptSlots = Math.min(view.slots.length, MAX_PROMPT_SLOTS);
-    for (let i = 0; i < usedPromptSlots; i++) {
-      const slot = view.slots[i];
-      const sig = `${slot.display}\0${slot.slotCh}\0${slot.gapAfterCh}\0${slot.isHighlighted ? 1 : 0}`;
-      if (!line1Dirty && this.prevPromptSigs[i] === sig) {
-        continue;
-      }
-      const display = slot.display.replace(/ /g, '\u00a0');
-      const marginRight = slot.gapAfterCh > 0 ? `${slot.gapAfterCh}ch` : '0';
-      const isHighlighted = slot.isHighlighted;
-      editor.setDecorations(this.line1SlotTypes[i], [
-        {
-          range: pRange,
-          renderOptions: {
-            after: {
-              contentText: display,
-              color: isHighlighted ? palette.promptHighlightFg : palette.commentText,
-              backgroundColor: isHighlighted ? palette.promptHighlightBg : undefined,
-              width: `${slot.slotCh}ch`,
-              margin: `0 ${marginRight} 0 0`,
-              textDecoration: 'none; display: inline-block; text-align: center; border-radius: 3px; white-space: pre;'
+    const promptStartIdx = line1PrefixDirty ? 0 : earliestPromptDirty;
+    if (promptStartIdx !== -1 && promptStartIdx < usedPromptSlots) {
+      for (let i = promptStartIdx; i < usedPromptSlots; i++) {
+        const slot = view.slots[i];
+        const display = slot.display.replace(/ /g, '\u00a0');
+        const marginRight = slot.gapAfterCh > 0 ? `${slot.gapAfterCh}ch` : '0';
+        const isHighlighted = slot.isHighlighted;
+        editor.setDecorations(this.line1SlotTypes[i], [
+          {
+            range: pRange,
+            renderOptions: {
+              after: {
+                contentText: display,
+                color: isHighlighted ? palette.promptHighlightFg : palette.commentText,
+                backgroundColor: isHighlighted ? palette.promptHighlightBg : undefined,
+                width: `${slot.slotCh}ch`,
+                margin: `0 ${marginRight} 0 0`,
+                textDecoration: `${CELL_STYLE} border-radius: 3px;`
+              }
             }
           }
-        }
-      ]);
-      this.prevPromptSigs[i] = sig;
-    }
-    for (let i = usedPromptSlots; i < this.prevUsedPromptSlots; i++) {
-      editor.setDecorations(this.line1SlotTypes[i], []);
-      this.prevPromptSigs[i] = '';
+        ]);
+        this.prevPromptSigs[i] = promptSigs[i];
+      }
     }
     this.prevUsedPromptSlots = usedPromptSlots;
 
-    const line1SuffixKey = syntax.suffix ? `${promptLine}:${pCol}:${syntax.suffix}` : '';
+    const line1TailReapplied = line1PrefixDirty || (promptStartIdx !== -1 && promptStartIdx < usedPromptSlots);
     if (this.line1SuffixType) {
-      if (syntax.suffix && (themeChanged || line1SuffixKey !== this.prevLine1Suffix)) {
+      if (syntax.suffix && (line1TailReapplied || line1SuffixChanged)) {
         editor.setDecorations(this.line1SuffixType, [
           {
             range: pRange,
@@ -339,10 +439,43 @@ export class StealthRenderer implements vscode.Disposable {
       }
     }
 
-    // Line 2: comment prefix + dirty-diffed Way A visible keys + finger hint + optional suffix
+    // -------------------------------------------------------------------------
+    // Line 2: [prefix, key[0..usedKeySlots-1], finger, suffix]
+    // Strict tail-reapply from earliest dirty item guarantees right-hand elements
+    // (later keys, finger hint, closing comment suffix) always stay ordered right.
+    // -------------------------------------------------------------------------
+    const usedKeySlots = Math.min(view.visibleKeys.length, MAX_KEY_SLOTS);
+    for (let i = usedKeySlots; i < this.prevUsedKeySlots; i++) {
+      editor.setDecorations(this.line2KeyTypes[i], []);
+      this.prevKeySigs[i] = '';
+    }
+
     const line2Meta = `${inputLine}:${iCol}:${iLeadSpaces}:${prefixText}`;
-    const line2Dirty = themeChanged || line2Meta !== this.prevLine2Meta;
-    if (line2Dirty && this.line2PrefixType) {
+    const line2PrefixDirty = themeChanged || line2Meta !== this.prevLine2Meta;
+
+    const fingerText = showFingerHint && view.fingerLabel ? view.fingerLabel : '';
+    const fingerKey = fingerText ? `${inputLine}:${iCol}:${fingerText}` : '';
+    const fingerChanged = fingerText
+      ? (themeChanged || fingerKey !== this.prevFingerKey)
+      : Boolean(this.prevFingerKey);
+
+    const line2SuffixKey = syntax.suffix ? `${inputLine}:${iCol}:${syntax.suffix}` : '';
+    const line2SuffixChanged = syntax.suffix
+      ? (themeChanged || line2SuffixKey !== this.prevLine2Suffix)
+      : Boolean(this.prevLine2Suffix);
+
+    const keySigs: string[] = [];
+    let earliestKeyDirty = -1;
+    for (let i = 0; i < usedKeySlots; i++) {
+      const key = view.visibleKeys[i];
+      const sig = `${key.ch}\0${key.state}\0${key.padRightCh}`;
+      keySigs.push(sig);
+      if (earliestKeyDirty === -1 && (line2PrefixDirty || this.prevKeySigs[i] !== sig)) {
+        earliestKeyDirty = i;
+      }
+    }
+
+    if (line2PrefixDirty && this.line2PrefixType) {
       editor.setDecorations(this.line2PrefixType, [
         {
           range: iRange,
@@ -358,42 +491,35 @@ export class StealthRenderer implements vscode.Disposable {
       this.prevLine2Meta = line2Meta;
     }
 
-    const usedKeySlots = Math.min(view.visibleKeys.length, MAX_KEY_SLOTS);
-    for (let i = 0; i < usedKeySlots; i++) {
-      const key = view.visibleKeys[i];
-      const sig = `${key.ch}\0${key.state}\0${key.padRightCh}`;
-      if (!line2Dirty && this.prevKeySigs[i] === sig) {
-        continue;
-      }
-      const colors = palette.keyColors[key.state];
-      const marginRight = key.padRightCh > 0 ? `${key.padRightCh}ch` : '0';
-      editor.setDecorations(this.line2KeyTypes[i], [
-        {
-          range: iRange,
-          renderOptions: {
-            after: {
-              contentText: toDisplayChars(key.ch),
-              color: colors.fg,
-              backgroundColor: colors.bg,
-              width: '1ch',
-              margin: `0 ${marginRight} 0 0`,
-              textDecoration: 'none; display: inline-block; text-align: center; border-radius: 2px; white-space: pre;'
+    const keyStartIdx = line2PrefixDirty ? 0 : earliestKeyDirty;
+    if (keyStartIdx !== -1 && keyStartIdx < usedKeySlots) {
+      for (let i = keyStartIdx; i < usedKeySlots; i++) {
+        const key = view.visibleKeys[i];
+        const colors = palette.keyColors[key.state];
+        const marginRight = key.padRightCh > 0 ? `${key.padRightCh}ch` : '0';
+        editor.setDecorations(this.line2KeyTypes[i], [
+          {
+            range: iRange,
+            renderOptions: {
+              after: {
+                contentText: toDisplayChars(key.ch),
+                color: colors.fg,
+                backgroundColor: colors.bg,
+                width: '1ch',
+                margin: `0 ${marginRight} 0 0`,
+                textDecoration: `${CELL_STYLE} border-radius: 2px;`
+              }
             }
           }
-        }
-      ]);
-      this.prevKeySigs[i] = sig;
-    }
-    for (let i = usedKeySlots; i < this.prevUsedKeySlots; i++) {
-      editor.setDecorations(this.line2KeyTypes[i], []);
-      this.prevKeySigs[i] = '';
+        ]);
+        this.prevKeySigs[i] = keySigs[i];
+      }
     }
     this.prevUsedKeySlots = usedKeySlots;
 
-    const fingerText = showFingerHint && view.fingerLabel ? view.fingerLabel : '';
-    const fingerKey = fingerText ? `${inputLine}:${iCol}:${fingerText}` : '';
+    const line2KeysReapplied = line2PrefixDirty || (keyStartIdx !== -1 && keyStartIdx < usedKeySlots);
     if (this.line2FingerType) {
-      if (fingerText && (themeChanged || fingerKey !== this.prevFingerKey)) {
+      if (fingerText && (line2KeysReapplied || fingerChanged)) {
         editor.setDecorations(this.line2FingerType, [
           {
             range: iRange,
@@ -414,9 +540,9 @@ export class StealthRenderer implements vscode.Disposable {
       }
     }
 
-    const line2SuffixKey = syntax.suffix ? `${inputLine}:${iCol}:${syntax.suffix}` : '';
+    const line2BeforeSuffixReapplied = line2KeysReapplied || (Boolean(fingerText) && fingerChanged);
     if (this.line2SuffixType) {
-      if (syntax.suffix && (themeChanged || line2SuffixKey !== this.prevLine2Suffix)) {
+      if (syntax.suffix && (line2BeforeSuffixReapplied || line2SuffixChanged)) {
         editor.setDecorations(this.line2SuffixType, [
           {
             range: iRange,

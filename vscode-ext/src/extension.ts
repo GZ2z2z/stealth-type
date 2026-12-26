@@ -1,7 +1,5 @@
 import * as crypto from 'crypto';
-import * as fs from 'fs';
 import * as path from 'path';
-import { spawn } from 'child_process';
 import * as vscode from 'vscode';
 import {
   affectsAnchorLineContent,
@@ -13,6 +11,7 @@ import { AutoCoach, AutoCoachSnapshot } from './autoCoach';
 import { getCommentSyntax } from './commentSyntax';
 import { WindowsImeGuard } from './imeGuard';
 import { registerSessionKeyCapture, registerStaticKeyCapture } from './keyCapture';
+import { launchMonitor, monitorCandidates } from './monitorLauncher';
 import { StealthRenderer } from './renderer';
 import { TypingSession } from './session';
 import { getDataDir, TelemetryClient } from './telemetry';
@@ -716,63 +715,16 @@ class StealthTypeController implements vscode.Disposable {
     vscode.window.setStatusBarMessage(`StealthType: 已切至手动词库「${this.currentBank.name}」${extra}`, 2800);
   }
 
-  private resolveMonitorExePath(): string | null {
-    const configured = vscode.workspace
-      .getConfiguration('stealthType')
-      .get<string>('monitorPath', '')
-      .trim();
-    const candidates: string[] = [];
-    if (configured) {
-      candidates.push(configured);
-    }
-    if (process.platform === 'win32') {
-      const localAppData = process.env.LOCALAPPDATA;
-      if (localAppData) {
-        candidates.push(path.join(localAppData, 'StealthType', 'stealth-type-monitor.exe'));
-        candidates.push(path.join(localAppData, 'Programs', 'StealthType', 'stealth-type-monitor.exe'));
-      }
-      const programFiles = process.env.ProgramFiles;
-      if (programFiles) {
-        candidates.push(path.join(programFiles, 'StealthType', 'stealth-type-monitor.exe'));
-      }
-    }
-    const exeName = process.platform === 'win32' ? 'stealth-type-monitor.exe' : 'stealth-type-monitor';
-    candidates.push(
-      path.resolve(this.context.extensionPath, '..', 'monitor-app', 'src-tauri', 'target', 'release', exeName)
-    );
-
-    for (const candidate of candidates) {
-      try {
-        if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          return candidate;
-        }
-      } catch {
-        // Ignore inaccessible paths
-      }
-    }
-    return null;
-  }
-
-  public openMonitor(): void {
-    const exePath = this.resolveMonitorExePath();
-    if (!exePath) {
-      void vscode.window
-        .showWarningMessage(
-          'StealthType: 未自动找到监控软件，请在设置中配置 stealthType.monitorPath',
-          '打开设置'
-        )
-        .then((choice) => {
-          if (choice === '打开设置') {
-            void vscode.commands.executeCommand('workbench.action.openSettings', 'stealthType.monitorPath');
-          }
-        });
-      return;
-    }
+  public async openMonitor(): Promise<void> {
+    const configured = vscode.workspace.getConfiguration('stealthType').get<string>('monitorPath', '');
     try {
-      const child = spawn(exePath, [], { detached: true, stdio: 'ignore' });
-      child.unref();
-    } catch (err) {
-      vscode.window.showErrorMessage(`StealthType: 启动监控软件失败: ${String(err)}`);
+      await launchMonitor(monitorCandidates(configured, this.context.extensionPath));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const choice = await vscode.window.showErrorMessage(`StealthType: ${message}`, '打开设置');
+      if (choice === '打开设置') {
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'stealthType.monitorPath');
+      }
     }
   }
 
@@ -836,7 +788,7 @@ class StealthTypeController implements vscode.Disposable {
     } else if (picked.action === 'switch') {
       this.switchBank();
     } else if (picked.action === 'monitor') {
-      this.openMonitor();
+      await this.openMonitor();
     }
   }
 

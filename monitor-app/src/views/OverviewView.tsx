@@ -1,6 +1,19 @@
-import { ArrowRight, Play } from 'lucide-react';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Clock3,
+  Flame,
+  Activity,
+  Keyboard,
+  Play,
+  Target,
+  Zap,
+  Repeat2,
+  SlidersHorizontal
+} from 'lucide-react';
 import { ActivityRing } from '../components/ActivityRing';
 import { Heatmap365 } from '../components/Heatmap365';
+import { KeySculpture } from '../components/KeySculpture';
 import { TrendChart } from '../components/TrendChart';
 import type { OverviewStats, SpeedUnit } from '../types';
 import {
@@ -21,6 +34,7 @@ interface OverviewViewProps {
   onRangeChange: (days: number) => void;
   onRetry: () => void;
   onStartPractice: (bankId?: string) => void;
+  onSettings: () => void;
 }
 
 export function OverviewView({
@@ -32,162 +46,147 @@ export function OverviewView({
   onSpeedUnitChange,
   onRangeChange,
   onRetry,
-  onStartPractice
+  onStartPractice,
+  onSettings
 }: OverviewViewProps) {
-  const todayMin = data ? safeFinite(data.todayDurationMs) / 60000 : 0;
-  const speedVal = data ? safeFinite(speedUnit === 'cpm' ? data.avgCpm : data.avgWpm) : 0;
-  const altSpeedVal = data ? safeFinite(speedUnit === 'cpm' ? data.avgWpm : data.avgCpm) : 0;
-  const hasRangeActivity = hasOverviewRangeActivity(data);
-  const prescription = data?.prescription ?? [];
-  const totalPlanMinutes = prescription.reduce((acc, s) => acc + Math.max(0, safeFinite(s.minutes)), 0);
-
+  const minutes = safeFinite(data?.todayDurationMs ?? 0) / 60000;
+  const speed = data ? safeFinite(speedUnit === 'cpm' ? data.avgCpm : data.avgWpm) : 0;
+  const plan = data?.prescription ?? [];
+  const current = data?.activeSession;
+  const days = data?.heatmap365.filter((p) => p.keystrokes > 0).length ?? 0;
+  const date = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">总览</h1>
-          <p className="page-sub">长期追踪桌面练习与 VS Code 隐蔽训练的速度、准确率与习惯曲线</p>
-        </div>
-
-        <div className="page-header-actions">
-          <span className={`status-inline tabular ${data?.activeSession ? 'active' : ''}`}>
-            <span className="status-dot" aria-hidden="true" />
-            {data?.activeSession
-              ? `练习中 · ${data.activeSession.bankName} · ${Math.round(safeFinite(data.activeSession.recentCpm))} CPM`
-              : '待机中 · 可直接开始练习或在 VS Code 按 Alt+R'}
-          </span>
-
-          <div className="segmented" role="tablist" aria-label="时间范围">
-            {[7, 30, 90].map((d) => (
-              <button
-                key={d}
-                type="button"
-                role="tab"
-                aria-selected={rangeDays === d}
-                className={rangeDays === d ? 'active' : ''}
-                onClick={() => onRangeChange(d)}
-              >
-                近 {d} 天
-              </button>
-            ))}
-          </div>
-
-          <button type="button" className="btn-primary" onClick={() => onStartPractice()}>
-            <Play size={14} aria-hidden="true" />
-            开始练习
-          </button>
-        </div>
-      </div>
-
+    <div className="overview">
       {error && (
         <div className="inline-alert is-error" role="alert">
-          <span>数据加载失败：{error}</span>
-          <button type="button" className="btn-secondary" onClick={onRetry}>
+          {error}
+          <button className="btn-secondary" onClick={onRetry}>
             重试
           </button>
         </div>
       )}
-
-      <div className="kpi-grid">
-        <div className="card">
-          <div className="kpi-label">今日击键</div>
-          <div className="kpi-value">
-            {loading && !data ? '--' : (data?.todayKeystrokes ?? 0).toLocaleString()}
+      <section className="daily">
+        <KeySculpture />
+        <div className="daily-content">
+          <h1>
+            <Keyboard size={19} />
+            今日击键 <span>{date}</span>
+          </h1>
+          <div className="big-count">
+            {loading && !data ? '···' : (data?.todayKeystrokes ?? 0).toLocaleString()}
+            <small>次</small>
           </div>
-          <div className="kpi-detail">时长 {formatFixed(todayMin)} 分钟</div>
-        </div>
-
-        <button
-          type="button"
-          className="card card-interactive"
-          aria-label={`当前平均速度单位 ${speedUnit.toUpperCase()}，点击切换为 ${speedUnit === 'cpm' ? 'WPM' : 'CPM'}`}
-          onClick={() => onSpeedUnitChange(speedUnit === 'cpm' ? 'wpm' : 'cpm')}
-        >
-          <div className="kpi-label">平均速度（{speedUnit.toUpperCase()}）</div>
-          <div className="kpi-value">{speedVal > 0 ? formatFixed(speedVal) : '--'}</div>
-          <div className="kpi-detail">
-            {altSpeedVal > 0
-              ? `约 ${formatFixed(altSpeedVal)} ${speedUnit === 'cpm' ? 'WPM' : 'CPM'} · 点击切换`
-              : '点击切换 CPM / WPM'}
+          <div className="day-meta">
+            <span>
+              <Clock3 />
+              {formatFixed(minutes)} 分钟
+            </span>
+            <span>
+              <Flame />
+              连续 {data?.streakDays ?? 0} 天
+            </span>
           </div>
-        </button>
-
-        <div className="card">
-          <div className="kpi-label">一次准确率</div>
-          <div className="kpi-value">
-            {hasRangeActivity && data ? formatPercent(data.accuracy) : '--'}
+          <button className="start-button" onClick={() => onStartPractice()}>
+            <Play fill="currentColor" size={15} />
+            开始练习
+            <ArrowRight size={16} />
+          </button>
+        </div>
+      </section>
+      <section className="card goal">
+        <div className="section-head">
+          <h2>今日目标</h2>
+          <button className="icon-btn" title="调整每日目标" aria-label="调整每日目标" onClick={onSettings}>
+            <SlidersHorizontal size={16} />
+          </button>
+        </div>
+        <ActivityRing
+          charsDone={data?.todayKeystrokes ?? 0}
+          charsGoal={data?.dailyGoalChars ?? 1500}
+          minutesDone={minutes}
+          minutesGoal={data?.dailyGoalMinutes ?? 15}
+        />
+        <div className="lifetime">
+          <Activity size={16} />
+          {current ? `${current.bankName} · ${Math.round(current.recentCpm)} CPM` : '累计击键'}{' '}
+          <b>{current ? '练习中' : (data?.totalKeystrokes ?? 0).toLocaleString()}</b>
+        </div>
+      </section>
+      <section className="card trend-card">
+        <div className="section-head">
+          <h2>表现趋势</h2>
+          <div className="segmented" aria-label="时间范围">
+            {[7, 30, 90].map((d) => (
+              <button
+                key={d}
+                aria-pressed={rangeDays === d}
+                className={rangeDays === d ? 'active' : ''}
+                onClick={() => onRangeChange(d)}
+              >
+                {d} 天
+              </button>
+            ))}
           </div>
-          <div className="kpi-detail">
-            {data && safeFinite(data.avgErrorLag) > 0
-              ? `平均滞后 ${formatFixed(data.avgErrorLag)} 键退格`
-              : `近 ${rangeDays} 天完成字符`}
+        </div>
+        <div className="chart-metrics">
+          <button
+            title="切换 CPM / WPM"
+            onClick={() => onSpeedUnitChange(speedUnit === 'cpm' ? 'wpm' : 'cpm')}
+          >
+            <span>
+              平均速度 <Repeat2 size={14} />
+            </span>
+            <strong>{speed ? formatFixed(speed) : '–'}</strong> {speedUnit.toUpperCase()}
+          </button>
+          <div>
+            <span>一次准确率</span>
+            <strong>{data && hasOverviewRangeActivity(data) ? formatPercent(data.accuracy) : '–'}</strong>
+          </div>
+          <div>
+            <span>错后退格延迟</span>
+            <strong>{data && hasOverviewRangeActivity(data) ? formatFixed(data.avgErrorLag) : '–'}</strong> 键
           </div>
         </div>
-
-        <div className="card">
-          <div className="kpi-label">连续打卡</div>
-          <div className="kpi-value">{loading && !data ? '--' : `${data?.streakDays ?? 0} 天`}</div>
-          <div className="kpi-detail">累计 {(data?.totalKeystrokes ?? 0).toLocaleString()} 键</div>
+        <TrendChart data={data?.trendSeries ?? []} speedUnit={speedUnit} />
+      </section>
+      <section className="card training">
+        <div className="section-head">
+          <h2>今日训练</h2>
+          <span>{plan.reduce((sum, step) => sum + step.minutes, 0)} 分钟</span>
         </div>
-      </div>
-
-      <div className="overview-mid">
-        <div className="card">
-          <h2 className="card-title">速度与准确率趋势</h2>
-          <TrendChart data={data?.trendSeries ?? []} />
+        <div className="steps">
+          {plan.map((step, i) => {
+            const Icon = [Zap, Target, Keyboard][i] ?? Keyboard;
+            const [title, detail] = step.title.split(' · ');
+            return (
+              <button
+                key={i}
+                title={step.detail}
+                onClick={() => onStartPractice(resolvePrescriptionTargetBank(step))}
+              >
+                <span className="step-icon">
+                  <Icon size={20} />
+                </span>
+                <span className="step-copy">
+                  <b>{title}</b>
+                  <span>{detail ?? step.detail}</span>
+                </span>
+                <span>{step.minutes} 分钟</span>
+                <ArrowUpRight className="step-arrow" size={16} />
+              </button>
+            );
+          })}
         </div>
-
-        <div className="card ring-card">
-          <h2 className="card-title" style={{ marginBottom: 6 }}>今日目标</h2>
-          <ActivityRing
-            charsDone={data?.todayKeystrokes ?? 0}
-            charsGoal={data?.dailyGoalChars ?? 1500}
-            minutesDone={todayMin}
-            minutesGoal={data?.dailyGoalMinutes ?? 15}
-          />
+      </section>
+      <section className="card calendar">
+        <div className="section-head">
+          <h2>练习日历</h2>
+          <span>
+            过去一年练习了 <b>{days}</b> 天
+          </span>
         </div>
-      </div>
-
-      <div className="card" style={{ marginBottom: 16 }}>
-        <h2 className="card-title">年度练习热力图</h2>
         <Heatmap365 data={data?.heatmap365 ?? []} />
-      </div>
-
-      {prescription.length > 0 && (
-        <div className="card">
-          <div className="card-header-row">
-            <h2 className="card-title" style={{ marginBottom: 0 }}>
-              今日 {totalPlanMinutes > 0 ? `${totalPlanMinutes} 分钟` : ''}训练处方
-            </h2>
-            <span className="card-header-hint">点击任意阶段立即开始练习</span>
-          </div>
-          <div className="prescription-list">
-            {prescription.map((step, idx) => {
-              const targetBank = resolvePrescriptionTargetBank(step);
-              return (
-                <button
-                  key={`${step.title}-${idx}`}
-                  type="button"
-                  className="prescription-row"
-                  onClick={() => onStartPractice(targetBank)}
-                >
-                  <div className="prescription-copy">
-                    <div className="prescription-title">{step.title}</div>
-                    <div className="prescription-detail">{step.detail}</div>
-                  </div>
-                  <div className="prescription-meta tabular">
-                    <div className="prescription-mins">{step.minutes} 分钟</div>
-                    <div className="prescription-shortcut">
-                      <span>{step.shortcut}</span>
-                      <ArrowRight size={13} aria-hidden="true" />
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      </section>
     </div>
   );
 }

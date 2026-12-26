@@ -12,15 +12,16 @@ import {
 
 interface TrendChartProps {
   data: DailyPoint[];
+  speedUnit: 'cpm' | 'wpm';
 }
 
-export function TrendChart({ data }: TrendChartProps) {
+export function TrendChart({ data, speedUnit }: TrendChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const gradId = `cpmGrad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   const w = 640;
-  const h = 216;
-  const padL = 42;
+  const h = 180;
+  const padL = 32;
   const padR = 42;
   const padT = 18;
   const padB = 30;
@@ -36,7 +37,8 @@ export function TrendChart({ data }: TrendChartProps) {
     );
   }
 
-  const maxCpm = Math.max(100, ...data.map((p) => safeFinite(p.avgCpm, 0))) * 1.15;
+  const divisor = speedUnit === 'wpm' ? 5 : 1;
+  const maxCpm = Math.ceil(Math.max(100, ...data.map(p=>safeFinite(p.avgCpm))) * 1.1 / 40) * 40;
   const stepX = data.length > 1 ? innerW / (data.length - 1) : 0;
   const xFor = (i: number) => (data.length === 1 ? padL + innerW / 2 : padL + i * stepX);
 
@@ -74,7 +76,7 @@ export function TrendChart({ data }: TrendChartProps) {
     if (!isDailyPointActive(point)) {
       return `${point.date} · ${point.keystrokes.toLocaleString()} 键（无完整行）`;
     }
-    return `${point.date} · ${Math.round(safeFinite(point.avgCpm))} CPM · ${formatPercent(point.accuracy)} · ${point.keystrokes.toLocaleString()} 键`;
+    return `${point.date} · ${Math.round(safeFinite(point.avgCpm) / divisor)} ${speedUnit.toUpperCase()} · ${formatPercent(point.accuracy)} · ${point.keystrokes.toLocaleString()} 键`;
   };
 
   return (
@@ -83,7 +85,7 @@ export function TrendChart({ data }: TrendChartProps) {
         <div className="trend-legend">
           <span className="trend-legend-item">
             <span className="trend-swatch" style={{ background: 'var(--accent)' }} aria-hidden="true" />
-            速度 (CPM)
+            速度 ({speedUnit.toUpperCase()})
           </span>
           <span className="trend-legend-item">
             <span className="trend-swatch" style={{ background: 'var(--green)' }} aria-hidden="true" />
@@ -91,7 +93,7 @@ export function TrendChart({ data }: TrendChartProps) {
           </span>
         </div>
         <div className="trend-readout tabular" aria-live="polite">
-          {hovered ? formatHoverSummary(hovered) : '悬停或聚焦查看每日明细'}
+          {hovered ? formatHoverSummary(hovered) : ''}
         </div>
       </div>
 
@@ -114,10 +116,10 @@ export function TrendChart({ data }: TrendChartProps) {
           return (
             <g key={t}>
               <line x1={padL} y1={y} x2={w - padR} y2={y} stroke="var(--border-hairline)" strokeDasharray="3 3" />
-              <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={11} fill="var(--text-muted)" className="tabular">
-                {Math.round(maxCpm * t)}
+              <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={13} fill="var(--text-muted)" className="tabular">
+                {Math.round(maxCpm * t / divisor)}
               </text>
-              <text x={w - padR + 8} y={y + 4} textAnchor="start" fontSize={11} fill="var(--text-muted)" className="tabular">
+              <text x={w - padR + 8} y={y + 4} textAnchor="start" fontSize={13} fill="var(--text-muted)" className="tabular">
                 {Math.round(50 + 50 * t)}%
               </text>
             </g>

@@ -13,9 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 pub struct AppState {
@@ -23,7 +21,6 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub daemon_guard: Option<Arc<DaemonGuard>>,
     pub poller_stop: Arc<AtomicBool>,
-    pub close_to_tray: Arc<AtomicBool>,
 }
 
 fn open_dir_in_os(dir: &Path) -> Result<(), String> {
@@ -134,7 +131,6 @@ async fn update_settings(
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
     let db = state.db.clone();
-    let close_to_tray = state.close_to_tray.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let normalized = stats::normalize_settings(&settings);
         let current_autostart = app
@@ -152,9 +148,7 @@ async fn update_settings(
                     .map_err(|e| format!("关闭开机自启失败: {}", e))?;
             }
         }
-        let saved = stats::save_settings(&db, &normalized)?;
-        close_to_tray.store(saved.close_to_tray, Ordering::Relaxed);
-        Ok(saved)
+        stats::save_settings(&db, &normalized)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -274,16 +268,12 @@ fn show_main_window(app: &AppHandle) {
 pub fn run() {
     let data_dir = get_data_dir();
     let db = Arc::new(AppDb::open_in_dir(&data_dir).expect("failed to open stats.db"));
-    let initial_close_to_tray = stats::get_settings(&db).close_to_tray;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(vec!["--hidden"]),
-        ))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .setup(move |app| {
             let handle = app.handle().clone();
             let guard = match start_http_server(db.clone(), data_dir.clone(), Some(handle.clone()))
@@ -300,14 +290,12 @@ pub fn run() {
             };
 
             let poller_stop = Arc::new(AtomicBool::new(false));
-            let close_to_tray = Arc::new(AtomicBool::new(initial_close_to_tray));
 
             app.manage(AppState {
                 db: db.clone(),
                 data_dir: data_dir.clone(),
                 daemon_guard: guard,
                 poller_stop: poller_stop.clone(),
-                close_to_tray,
             });
 
             // Background JSONL catchup poller (runs immediate non-blocking initial catchup,
@@ -332,58 +320,8 @@ pub fn run() {
                 }
             });
 
-            // System tray
-            let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-            let dir_item = MenuItem::with_id(app, "open_dir", "打开数据目录", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &dir_item, &quit_item])?;
-
-            let mut tray_builder = TrayIconBuilder::new()
-                .menu(&menu)
-                .tooltip("StealthType 打字监控")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => show_main_window(app),
-                    "open_dir" => {
-                        let dir = app.state::<AppState>().data_dir.clone();
-                        let _ = open_dir_in_os(&dir);
-                    }
-                    "quit" => {
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main_window(tray.app_handle());
-                    }
-                });
-
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
-            }
-            let _ = tray_builder.build(app)?;
-
-            // Window starts hidden in tauri.conf.json to prevent startup flash in --hidden autostart mode.
-            let start_hidden = std::env::args().any(|a| a == "--hidden");
-            if !start_hidden {
-                show_main_window(&handle);
-            }
-
+            show_main_window(&handle);
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.app_handle().state::<AppState>();
-                if state.close_to_tray.load(Ordering::Relaxed) {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
         })
         .invoke_handler(tauri::generate_handler![
             get_overview,

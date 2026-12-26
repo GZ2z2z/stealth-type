@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { api, isTauriEnv } from './api';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Sidebar } from './components/Sidebar';
+import { Navigation } from './components/Navigation';
 import type {
   AppSettings,
   FingerKeyStats,
@@ -20,24 +20,14 @@ import {
   writeStoredSpeedUnit
 } from './utils/dashboard';
 
-const PracticeView = lazy(() =>
-  import('./views/PracticeView').then((m) => ({ default: m.PracticeView }))
-);
-const OverviewView = lazy(() =>
-  import('./views/OverviewView').then((m) => ({ default: m.OverviewView }))
-);
+const PracticeView = lazy(() => import('./views/PracticeView').then((m) => ({ default: m.PracticeView })));
+const OverviewView = lazy(() => import('./views/OverviewView').then((m) => ({ default: m.OverviewView })));
 const FingersKeysView = lazy(() =>
   import('./views/FingersKeysView').then((m) => ({ default: m.FingersKeysView }))
 );
-const WordbanksView = lazy(() =>
-  import('./views/WordbanksView').then((m) => ({ default: m.WordbanksView }))
-);
-const HistoryView = lazy(() =>
-  import('./views/HistoryView').then((m) => ({ default: m.HistoryView }))
-);
-const SettingsView = lazy(() =>
-  import('./views/SettingsView').then((m) => ({ default: m.SettingsView }))
-);
+const WordbanksView = lazy(() => import('./views/WordbanksView').then((m) => ({ default: m.WordbanksView })));
+const HistoryView = lazy(() => import('./views/HistoryView').then((m) => ({ default: m.HistoryView })));
+const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
 
 function ViewLoadingFallback() {
   return (
@@ -49,7 +39,15 @@ function ViewLoadingFallback() {
 }
 
 export function App() {
-  const [tab, setTab] = useState<NavTab>('practice');
+  const [tab, setTab] = useState<NavTab>('overview');
+  const [practiceMounted, setPracticeMounted] = useState(false);
+  const [themeError, setThemeError] = useState('');
+  const scroll = useRef<HTMLElement>(null);
+  useEffect(() => {
+    scroll.current?.scrollTo(0, 0);
+    // Defer the practice engine until first use, then preserve it across tab changes.
+    if (tab === 'practice') setPracticeMounted(true);
+  }, [tab]);
   const [overviewRange, setOverviewRange] = useState<number>(30);
   const [fingerRange, setFingerRange] = useState<number | null>(30);
   const [statsVersion, setStatsVersion] = useState(0);
@@ -243,7 +241,7 @@ export function App() {
 
   // Lazy-refresh dirty domain when user switches to an analytics tab
   useEffect(() => {
-    if (tab === 'overview' && (dirtyRef.current.overview || overview === null)) {
+    if (tab === 'overview' && dirtyRef.current.overview && overview !== null) {
       void loadOverview(overviewRangeRef.current);
     } else if (tab === 'fingers' && (dirtyRef.current.fingers || fingerStats === null)) {
       void loadFingerStats(fingerRangeRef.current);
@@ -365,37 +363,50 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar
+      <Navigation
         active={tab}
         onSelect={setTab}
-        totalKeystrokes={overview?.totalKeystrokes ?? 0}
-        streakDays={overview?.streakDays ?? 0}
+        theme={resolvedTheme}
+        toggleTheme={() => {
+          setThemeError('');
+          void handleUpdateSettings({
+            ...settings,
+            theme: resolvedTheme === 'light' ? 'dark' : 'light'
+          }).catch((err) => setThemeError(String(err)));
+        }}
         activeSession={overview?.activeSession ?? null}
         isPreview={isPreview}
       />
 
-      <main className={`main-scroll ${tab === 'practice' ? 'practice-mode' : ''}`}>
-        <div className="pv-host" hidden={tab !== 'practice'}>
-          <ErrorBoundary
-            resetKey={tab === 'practice' ? 'practice-active' : 'practice-bg'}
-            title="练习视图遇到异常"
-            onFallbackAction={() => setTab('overview')}
-            fallbackActionLabel="切换到总览"
-          >
-            <Suspense fallback={<ViewLoadingFallback />}>
-              <PracticeView
-                key={practiceEpoch}
-                onNavigate={setTab}
-                onNavigateOverview={() => setTab('overview')}
-                theme={resolvedTheme}
-                initialBankId={practiceLaunch.bankId}
-                initialBankRequestKey={practiceLaunch.key}
-                onConsumeInitialBank={handleConsumeInitialBank}
-                active={tab === 'practice'}
-              />
-            </Suspense>
-          </ErrorBoundary>
-        </div>
+      <main ref={scroll} className={`main-scroll ${tab === 'practice' ? 'practice-mode' : ''}`}>
+        {themeError && (
+          <div role="alert" className="inline-alert is-error">
+            {themeError}
+          </div>
+        )}
+        {(practiceMounted || tab === 'practice') && (
+          <div className="pv-host" hidden={tab !== 'practice'}>
+            <ErrorBoundary
+              resetKey={tab === 'practice' ? 'practice-active' : 'practice-bg'}
+              title="练习视图遇到异常"
+              onFallbackAction={() => setTab('overview')}
+              fallbackActionLabel="切换到总览"
+            >
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <PracticeView
+                  key={practiceEpoch}
+                  onNavigate={setTab}
+                  onNavigateOverview={() => setTab('overview')}
+                  theme={resolvedTheme}
+                  initialBankId={practiceLaunch.bankId}
+                  initialBankRequestKey={practiceLaunch.key}
+                  onConsumeInitialBank={handleConsumeInitialBank}
+                  active={tab === 'practice'}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+        )}
 
         {tab !== 'practice' && (
           <ErrorBoundary
@@ -405,49 +416,52 @@ export function App() {
             fallbackActionLabel="返回练习"
           >
             <Suspense fallback={<ViewLoadingFallback />}>
-              {tab === 'overview' && (
-                <OverviewView
-                  data={overview}
-                  loading={overviewLoading}
-                  error={overviewError}
-                  rangeDays={overviewRange}
-                  speedUnit={speedUnit}
-                  onSpeedUnitChange={handleSpeedUnitChange}
-                  onRangeChange={setOverviewRange}
-                  onRetry={() => void loadOverview(overviewRange)}
-                  onStartPractice={launchPractice}
-                />
-              )}
-              {tab === 'fingers' && (
-                <FingersKeysView
-                  data={fingerStats}
-                  loading={fingerLoading}
-                  error={fingerError}
-                  rangeDays={fingerRange}
-                  onRangeChange={setFingerRange}
-                  onRetry={() => void loadFingerStats(fingerRange)}
-                  onStartPractice={launchPractice}
-                />
-              )}
-              {tab === 'wordbanks' && (
-                <WordbanksView
-                  data={wordbanks}
-                  loading={wordbankLoading}
-                  error={wordbankError}
-                  onRetry={() => void loadWordbanks()}
-                  onSelectBank={launchPractice}
-                />
-              )}
-              {tab === 'history' && <HistoryView statsVersion={statsVersion} />}
-              {tab === 'settings' && (
-                <SettingsView
-                  settings={settings}
-                  dataDir={dataDir}
-                  isPreview={isPreview}
-                  onUpdate={handleUpdateSettings}
-                  onCleared={handleCleared}
-                />
-              )}
+              <div className="page-in" key={tab}>
+                {tab === 'overview' && (
+                  <OverviewView
+                    data={overview}
+                    loading={overviewLoading}
+                    error={overviewError}
+                    rangeDays={overviewRange}
+                    speedUnit={speedUnit}
+                    onSpeedUnitChange={handleSpeedUnitChange}
+                    onRangeChange={setOverviewRange}
+                    onRetry={() => void loadOverview(overviewRange)}
+                    onStartPractice={launchPractice}
+                    onSettings={() => setTab('settings')}
+                  />
+                )}
+                {tab === 'fingers' && (
+                  <FingersKeysView
+                    data={fingerStats}
+                    loading={fingerLoading}
+                    error={fingerError}
+                    rangeDays={fingerRange}
+                    onRangeChange={setFingerRange}
+                    onRetry={() => void loadFingerStats(fingerRange)}
+                    onStartPractice={launchPractice}
+                  />
+                )}
+                {tab === 'wordbanks' && (
+                  <WordbanksView
+                    data={wordbanks}
+                    loading={wordbankLoading}
+                    error={wordbankError}
+                    onRetry={() => void loadWordbanks()}
+                    onSelectBank={launchPractice}
+                  />
+                )}
+                {tab === 'history' && <HistoryView statsVersion={statsVersion} />}
+                {tab === 'settings' && (
+                  <SettingsView
+                    settings={settings}
+                    dataDir={dataDir}
+                    isPreview={isPreview}
+                    onUpdate={handleUpdateSettings}
+                    onCleared={handleCleared}
+                  />
+                )}
+              </div>
             </Suspense>
           </ErrorBoundary>
         )}

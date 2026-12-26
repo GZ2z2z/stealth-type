@@ -6,7 +6,9 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react';
-import { api } from '../api';
+import { api, isTauriEnv } from '../api';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { EventQueue } from '../utils/eventQueue';
 import { KeyboardHandGuide } from '../components/KeyboardHandGuide';
 import { TypingCanvas } from '../components/TypingCanvas';
 import {
@@ -42,7 +44,7 @@ const AUTO_OPTION_VALUE = '__auto__';
 const MANUAL_SET_SIZE = 6;
 const SMART_HINT_DELAY_MS = 900;
 const FLUSH_INTERVAL_MS = 5000;
-const MAX_QUEUE_LEN = 2000;
+
 const WRONG_SHIFT_COOLDOWN_MS = 2200;
 
 const PINNED_BANK_IDS = new Set([
@@ -64,6 +66,7 @@ const SOUND_PROFILE_LABELS: Record<SoundProfile, string> = {
 
 const DEFAULT_PREFS: PracticePrefs = {
   showHands: true,
+  activeHandOnly: false,
   showPinyin: true,
   soundEnabled: false,
   soundVolume: 0.75,
@@ -113,6 +116,7 @@ function loadPrefs(): PracticePrefs {
       : (DEFAULT_PREFS.soundVolume ?? 0.75);
 
     return {
+      activeHandOnly: parsed.activeHandOnly === true,
       showHands: typeof parsed.showHands === 'boolean' ? parsed.showHands : DEFAULT_PREFS.showHands,
       showPinyin: typeof parsed.showPinyin === 'boolean' ? parsed.showPinyin : DEFAULT_PREFS.showPinyin,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : DEFAULT_PREFS.soundEnabled,
@@ -228,9 +232,8 @@ export function PracticeView({
   const coachRef = useRef<AutoCoach>(AutoCoach.fromSnapshot(loadAutoCoachSnapshot()));
   const engineRef = useRef<SessionEngine | null>(null);
   const sessionStartEmittedRef = useRef(false);
-  const queueRef = useRef<TypingEventPayload[]>([]);
-  const flushingRef = useRef(false);
-  const flushPromiseRef = useRef<Promise<void> | null>(null);
+  const [queue] = useState(() => new EventQueue<TypingEventPayload>(api.ingestLocalEvents));
+  const closing = useRef(false);
   const loadSeqRef = useRef(0);
   const unmountedRef = useRef(false);
   const pressSeqRef = useRef(0);
@@ -297,42 +300,10 @@ export function PracticeView({
     sharedSoundEngine.setEnabled(prefs.soundEnabled);
   }, [prefs.soundEnabled, prefs.soundVolume, prefs.soundProfile]);
 
-  const flushEvents = useCallback(async () => {
-    if (flushingRef.current) {
-      if (flushPromiseRef.current) {
-        await flushPromiseRef.current;
-      }
-      if (queueRef.current.length === 0) {
-        return;
-      }
-    }
-    if (queueRef.current.length === 0) {
-      return;
-    }
-    const batch = queueRef.current.splice(0, queueRef.current.length);
-    flushingRef.current = true;
-    const p = (async () => {
-      try {
-        await api.ingestLocalEvents(batch);
-      } catch {
-        const merged = [...batch, ...queueRef.current];
-        queueRef.current =
-          merged.length > MAX_QUEUE_LEN ? merged.slice(merged.length - MAX_QUEUE_LEN) : merged;
-      } finally {
-        flushingRef.current = false;
-        flushPromiseRef.current = null;
-      }
-    })();
-    flushPromiseRef.current = p;
-    await p;
-  }, []);
-
-  const enqueueEvent = useCallback((ev: TypingEventPayload) => {
-    if (queueRef.current.length >= MAX_QUEUE_LEN) {
-      queueRef.current.shift();
-    }
-    queueRef.current.push(ev);
-  }, []);
+  const flushEvents = useCallback(() => queue.flush().catch(() => {
+    // Retain the batch for the next interval. The close handler surfaces persistent failures.
+  }), [queue]);
+  const enqueueEvent = useCallback((event: TypingEventPayload) => queue.push(event), [queue]);
 
   const ensureSessionStartEmitted = useCallback(() => {
     const eng = engineRef.current;
@@ -669,6 +640,25 @@ export function PracticeView({
     }
   }, [active, clearSmartTimer, flushEvents, resetSmartTimer, startBankSession]);
 
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    const appWindow = getCurrentWindow();
+    const unsubscribe = appWindow.onCloseRequested(async event => {
+      event.preventDefault();
+      if (closing.current) return;
+      closing.current = true;
+      try {
+        finalizeCurrentEngine();
+        await queue.flush();
+        await appWindow.destroy();
+      } catch (error) {
+        closing.current = false;
+        window.alert('保存或退出失败，请再次关闭窗口重试。\n' + String(error));
+      }
+    });
+    return () => { void unsubscribe.then(stop => stop()); };
+  }, [finalizeCurrentEngine, queue]);
+
   // Periodic background flush & cleanup on unmount
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -887,7 +877,7 @@ export function PracticeView({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!activeRef.current) {
+      if (!activeRef.current || closing.current) {
         return;
       }
 
@@ -1244,6 +1234,7 @@ export function PracticeView({
   }, []);
 
   const selectValue = prefs.autoMode ? AUTO_OPTION_VALUE : (activeBank?.id ?? prefs.selectedBankId);
+  const handMode = !prefs.showHands ? '隐藏' : prefs.activeHandOnly ? '跟手' : '双手';
   const currentSoundProfile = prefs.soundProfile ?? 'thock';
 
   return (
@@ -1304,13 +1295,13 @@ export function PracticeView({
                 window.dispatchEvent(new CustomEvent(SPEED_UNIT_EVENT, { detail: next }));
               }}
             >
-              <span className="pv-metric-val">{speedValue > 0 ? speedValue : '--'}</span>
+              <span className="pv-metric-val">{speedValue > 0 ? speedValue : '–'}</span>
               <span className="pv-metric-label">{prefs.speedUnit.toUpperCase()}</span>
             </button>
 
             <span className="pv-metric">
               <span className="pv-metric-val">{hasAccuracyData ? `${accuracyPct.toFixed(1)}%` : '--'}</span>
-              <span className="pv-metric-label">准度</span>
+              <span className="pv-metric-label">准确率</span>
             </span>
 
             <span
@@ -1343,22 +1334,21 @@ export function PracticeView({
           <button
             type="button"
             className={`pv-icon-btn ${prefs.showHands ? 'active' : ''}`}
-            aria-pressed={prefs.showHands}
-            aria-label="3D 手势引导"
-            title={prefs.showHands ? '隐藏 3D 手势' : '显示 3D 手势'}
+            aria-label={`3D 手势引导，当前为${handMode}`}
+            title="切换双手、仅显示当前用手或隐藏手势"
             onClick={(e) => {
               e.currentTarget.blur();
               releaseControlFocus();
-              setPrefs((p) => ({ ...p, showHands: !p.showHands }));
+              setPrefs(p => ({ ...p, showHands: !p.showHands || !p.activeHandOnly, activeHandOnly: p.showHands && !p.activeHandOnly }));
             }}
           >
-            <Hand size={15} strokeWidth={1.9} />
+            <Hand size={16} strokeWidth={1.9} />{handMode}
           </button>
 
           <div className="pv-segmented" role="radiogroup" aria-label="提示模式">
             {([
-              { id: 'always', label: '始终' },
-              { id: 'smart', label: '卡顿' },
+              { id: 'always', label: '提示' },
+              { id: 'smart', label: '智能' },
               { id: 'off', label: '关' }
             ] as Array<{ id: HintMode; label: string }>).map((opt) => (
               <button
@@ -1441,6 +1431,7 @@ export function PracticeView({
         </div>
       </header>
 
+      <div className="pv-sheet">
       <div className="pv-progress-track" aria-hidden="true">
         <div
           className="pv-progress-fill st-progress-gpu"
@@ -1458,7 +1449,7 @@ export function PracticeView({
           )}
           {coachTip && <span className="pv-stage-label">· {coachTip}</span>}
         </span>
-        <span className="tabular">
+        <span className="tabular pv-line-count">
           {sessionItems.length > 0 ? `${currentIndex + 1} / ${sessionItems.length}` : ''}
         </span>
       </div>
@@ -1524,11 +1515,13 @@ export function PracticeView({
         )}
       </div>
 
+      </div>
       <div className="pv-lower" onMouseDown={releaseControlFocus}>
         <KeyboardHandGuide
           expectedChar={paused || completedSet ? null : (snapshot?.expectedChar ?? null)}
           lastPressed={lastPressed}
           showHands={prefs.showHands}
+          activeHandOnly={prefs.activeHandOnly}
           showFingerHint={prefs.hintMode !== 'off'}
           hintMode={prefs.hintMode}
           idleTimedOut={idleTimedOut}

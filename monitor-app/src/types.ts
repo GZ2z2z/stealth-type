@@ -162,7 +162,6 @@ export interface AppSettings {
   theme: 'system' | 'light' | 'dark';
   dailyGoalChars: number;
   dailyGoalMinutes: number;
-  closeToTray: boolean;
   autostart: boolean;
 }
 
@@ -206,6 +205,7 @@ export interface WordbankData {
 
 export interface PracticePrefs {
   showHands: boolean;
+  activeHandOnly: boolean;
   showPinyin: boolean;
   soundEnabled: boolean;
   soundVolume?: number;

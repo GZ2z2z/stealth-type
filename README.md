@@ -1,6 +1,6 @@
 # StealthType
 
-把标准十指盲打练习藏进 VS Code 代码注释里，并配一款 Apple 审美的 Windows 本地**独立练习 + 统计监控**桌面软件（Rust + Tauri 2 + React + Three.js）。
+把标准十指盲打练习藏进 VS Code 代码注释里，并配一款以石墨灰、橙色和立体键帽为视觉元素的 Windows 本地**独立练习 + 统计监控**桌面软件（Rust + Tauri 2 + React + Three.js）。
 
 ## 核心特性
 
@@ -19,14 +19,14 @@
 - **Rust + Tauri 2 + WebView2**：单文件独立 `.exe`，纯离线本地 SQLite（`rusqlite` bundled, WAL 模式）持久化存储，与 VS Code 共享全部练习记录与弱项进度。
 - **内置独立练习工作台（`练习` 标签，无需打开 VS Code 即可开练）**：
   - **中文声调拼音叠排 + 等宽代码画布**：中文词库展示汉字 + 上下文声调 Unicode 拼音（支持一键盲打隐藏拼音），英文/数字/符号采用等宽清晰排版与实时光标反馈。
-  - **交互式 60% ANSI 2D 键盘 + Three.js 3D 半透明动态双手**：实时高亮目标键位与对侧 Shift 键、演示十指伸展与敲击动画（支持按需懒加载与一键隐藏，浅/深色主题自适应，WebGL 异常自动降级）。
+  - **交互式 60% ANSI 2D 键盘 + Three.js 3D 半透明动态双手**：实时高亮目标键位与对侧 Shift 键、演示十指伸展与敲击动画（键帽文字优先显示，提供双手、跟手、隐藏三档，跟手模式在组合键时显示双手，浅/深色主题自适应，WebGL 异常自动降级）。
   - **每日 7 阶段自动强化 + 实时教练提示**：内置 AutoCoach 每日轮换推进与手动跳过、按键音效（`thock` / `click` / `soft` 可调音量）、错手按 Shift 纠正提示、CapsLock / 中文输入法检测横幅与结算弹窗。
-- **Apple 质感浅/深色自适应分析面板（点击直达练习）**：
+- **浅/深色自适应分析面板（点击直达练习）**：
   - **总览**：实时练习状态、今日击键、CPM/WPM 切换（与练习页同步）、一次准确率、错字回退滞后、连续打卡、目标环、趋势曲线、365 天日历热力图，以及按每日目标时长动态缩放的**可点击训练处方**。
   - **指法与按键**：等比例 ANSI 键盘错误率/平均延迟热力图、十指统计条、左右 Shift 组合键专项（含“可能漏按 Shift”）、高频最慢/易错二连键（Bigrams），支持一键启动「强化弱项」。
   - **词库统计**：全部 **16 大内置词库 + 动态「强化弱项」**（共 17 个）进度卡片、状态筛选与易错按键榜，点击任意词库卡片直接进入桌面练习。
   - **历史记录**：分页会话列表、词库与来源（桌面 / VS Code）筛选，点击展开逐行明细与一次/击键双准确率。
-  - **设置**：跟随系统/浅色/深色主题、每日字符与时长目标、最小化到托盘、开机自启、导出 CSV/JSON、SQLite 一致性备份与原子清空历史（同步 `reset-epoch` 防复活）。
+  - **设置**：跟随系统/浅色/深色主题、每日字符与时长目标、可选开机显示主窗口、导出 CSV/JSON、SQLite 一致性备份与原子清空历史（同步 `reset-epoch` 防复活）。
 
 ### 3. 16 大内置词库（7,080 条）+ 每日 7 阶段自动强化 + 动态「强化弱项」
 - **每日 7 阶段自动强化（AutoCoach）**：按日期轮换多词库阶段，自动依次训练：**纯数字与回弹（`num-pure`、`num-ladder`） → 纯符号与回弹（`sym-pure`、`pinky-symbols`） → 右 Shift（`right-shift`） → 左 Shift（`left-shift`） → 强化弱项（`weak-drill`） → 英文与代码 → 中文与混打**，当天记住进度、次日开启新一轮，完成后进入自适应循环。
@@ -52,18 +52,21 @@
 | `Esc` | 暂停 / 恢复练习（结算弹窗打开时关闭弹窗） |
 | `Backspace` | 退格删除并修正红色错误字符 |
 | `Enter`（完成结算时） | 自动强化模式进入下一阶段 / 手动模式开启新一轮练习 |
-| 顶部工具栏 | 切换自动强化 / 手动选词库 / 跳过当前自动强化阶段 / 重开本轮 / 声调拼音显隐 / 3D 双手显隐 / 按键音效与音色 / CPM·WPM |
+| 顶部工具栏 | 切换自动强化 / 手动选词库 / 跳过当前自动强化阶段 / 重开本轮 / 声调拼音显隐 / 3D 手势模式 / 按键音效与音色 / CPM·WPM |
 
 > 练习中文时请保持英文输入法，直接敲击无声调拼音字母（中文标点自动映射至标准美式键盘键位）。
 
-## 下载与安装（v0.5.0）
+## 安装本地构建（v0.6.0）
 
-前往 [Releases](https://github.com/GZ2z2z/stealth-type/releases) 下载 `v0.5.0` 产物：
-1. 安装 VS Code 插件（可选，也可单独使用桌面软件练习）：
-   ```bash
-   code --install-extension stealth-type-0.5.0.vsix --force
-   ```
-2. 直接双击运行 `stealth-type-monitor.exe` 即可开始独立练习或实时监控；若想从 VS Code 状态栏一键启动，可在 VS Code 设置中将 `stealthType.monitorPath` 指向该 `.exe`（留空时会自动探测常见路径）。
+Windows x64 版扩展内含桌面程序。按下文步骤完成构建后，在 `vscode-ext` 目录安装。
+
+```powershell
+code --install-extension stealth-type-win32-x64-0.6.0.vsix --force
+```
+
+重新加载 VS Code 窗口后，可从右下角 `ST` 菜单启动监控软件。也可直接运行 `stealth-type-monitor.exe`。其他版本见 [Releases](https://github.com/GZ2z2z/stealth-type/releases)。
+
+点击窗口右上角关闭按钮会先保存桌面练习的待写事件，然后退出进程，无托盘常驻。VS Code 练习仍会独立写入本地 `events.jsonl`，下次启动桌面程序时自动补录并去重。退出期间实时看板暂停刷新。开机自启独立设置，开启后会显示主窗口。
 
 ## 从源码构建与验证
 
@@ -83,6 +86,8 @@ npm test
 npm run build
 npm run package
 ```
+
+在 Windows x64 上，按下节步骤构建监控软件后，回到 `vscode-ext` 运行 `npm run package:win` 即可生成内含监控程序的 VSIX。扩展优先使用本机设置 `stealthType.monitorPath` 指定的完整文件路径，留空或文件不存在时会尝试随包程序。普通 `npm run package` 仍生成独立扩展。
 
 ### 桌面练习与监控软件（Node 22+、Rust MSVC、VS BuildTools、WebView2）
 ```bash

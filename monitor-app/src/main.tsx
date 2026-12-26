@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { readCachedResolvedTheme } from './utils/dashboard';
 import './styles/theme.css';
 import './styles/practice.css';
+import './styles/studio.css';
 
 // Synchronously apply cached or OS theme before initial React mount to prevent FOUC (CSP-safe)
 const initialTheme =

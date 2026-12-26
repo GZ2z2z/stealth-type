@@ -18,9 +18,7 @@ import {
   resolvePressedKeyId
 } from '../typing/fingerMap';
 
-const LazyHand3DOverlay = lazy(() =>
-  import('./Hand3DOverlay').then((m) => ({ default: m.Hand3DOverlay }))
-);
+const LazyHand3DOverlay = lazy(() => import('./Hand3DOverlay').then((m) => ({ default: m.Hand3DOverlay })));
 
 interface Hand3DBoundaryProps {
   onError: () => void;
@@ -54,6 +52,7 @@ export interface KeyboardHandGuideProps {
   expectedChar: string | null;
   lastPressed?: { key: string; code?: string; correct: boolean; seq: number } | null;
   showHands: boolean;
+  activeHandOnly: boolean;
   showFingerHint: boolean;
   hintMode: 'always' | 'smart' | 'off';
   idleTimedOut?: boolean;
@@ -124,6 +123,7 @@ export function KeyboardHandGuide({
   expectedChar,
   lastPressed = null,
   showHands,
+  activeHandOnly,
   showFingerHint,
   hintMode,
   idleTimedOut = false,
@@ -158,8 +158,7 @@ export function KeyboardHandGuide({
     return info.known ? info : null;
   }, [expectedChar]);
 
-  const hintsActive =
-    hintMode === 'always' || (hintMode === 'smart' && (idleTimedOut || lastWasError));
+  const hintsActive = hintMode === 'always' || (hintMode === 'smart' && (idleTimedOut || lastWasError));
 
   const showBackspacePrompt = needsBackspace;
   const activeTargetKeyId = showBackspacePrompt
@@ -210,6 +209,120 @@ export function KeyboardHandGuide({
   const svgH = handsVisible ? SVG_H_WITH_HANDS : SVG_H_COMPACT;
   const displayUppercaseAlpha = Boolean(activeShiftKeyId || heldShiftKeyId || capsLockOn);
 
+  // Keep the key legends in front of the translucent mesh.
+  const keys = KEYBOARD_KEYS.map((def) => {
+    const rect = KEY_RECT_MAP.get(def.id)!;
+    const isTarget = activeTargetKeyId === def.id;
+    const isShiftTarget = activeShiftKeyId === def.id;
+    const isBackspaceTarget = showBackspacePrompt && def.id === 'backspace';
+    const isCapsActive = capsLockOn && def.id === 'caps';
+    const isHeldShift = heldShiftKeyId === def.id;
+    const isFlash = flash?.keyId === def.id;
+    const isErrorFlash = isFlash && !flash.correct;
+    const isPressFlash = isFlash && flash.correct;
+    const shiftLegendFocused = Boolean(
+      !showBackspacePrompt && isTarget && fingerInfo?.shifted && def.shiftLabel
+    );
+
+    const classes = ['st-kbd-key'];
+    if (def.isModifier) classes.push('is-mod');
+    if (isBackspaceTarget) {
+      classes.push('is-backspace-target');
+    } else if (isTarget) {
+      classes.push('is-active');
+    } else if (isShiftTarget) {
+      classes.push('is-shift-active');
+    }
+    if (isCapsActive) classes.push('is-caps-on');
+    if (isHeldShift) classes.push('is-held');
+    if (isPressFlash) classes.push('is-pressed');
+    if (isErrorFlash) {
+      classes.push(flash.seq % 2 === 0 ? 'is-error-a' : 'is-error-b');
+    }
+
+    const textX = def.align === 'left' ? rect.x + 8 : def.align === 'right' ? rect.x + rect.w - 8 : rect.cx;
+    const textAnchor = def.align === 'left' ? 'start' : def.align === 'right' ? 'end' : 'middle';
+
+    const renderedLabel = displayUppercaseAlpha && isAlphaKey(def) ? def.label.toUpperCase() : def.label;
+
+    return {
+      cap: (
+        <g
+          key={def.id}
+          className={classes.join(' ')}
+          style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
+        >
+          <rect
+            x={rect.x}
+            y={rect.y + 1.5}
+            width={rect.w}
+            height={rect.h - 0.5}
+            rx={6.5}
+            className="st-kbd-key-lip"
+          />
+          <rect
+            x={rect.x}
+            y={rect.y}
+            width={rect.w}
+            height={rect.h - 1.5}
+            rx={6.5}
+            className="st-kbd-key-cap"
+          />
+        </g>
+      ),
+      legend: (
+        <g
+          key={def.id}
+          className={classes.join(' ')}
+          style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
+        >
+          {def.shiftLabel ? (
+            <>
+              <text
+                x={rect.cx}
+                y={rect.y + 15.5}
+                textAnchor="middle"
+                className={`st-kbd-legend-sub${shiftLegendFocused ? ' focused' : ''}`}
+              >
+                {def.shiftLabel}
+              </text>
+              <text
+                x={rect.cx}
+                y={rect.y + 31.5}
+                textAnchor="middle"
+                className={`st-kbd-legend-main${
+                  !showBackspacePrompt && isTarget && !fingerInfo?.shifted ? ' focused' : ''
+                }`}
+              >
+                {def.label}
+              </text>
+            </>
+          ) : (
+            <text
+              x={textX}
+              y={def.isModifier ? rect.y + 26.5 : rect.cy + 4.5}
+              textAnchor={textAnchor}
+              className={def.isModifier ? 'st-kbd-legend-mod' : 'st-kbd-legend-alpha'}
+            >
+              {renderedLabel}
+            </text>
+          )}
+
+          {def.homeBump && (
+            <rect
+              x={rect.cx - 5.5}
+              y={rect.y + rect.h - 7.5}
+              width={11}
+              height={1.8}
+              rx={0.9}
+              className="st-kbd-home-bump"
+            />
+          )}
+        </g>
+      )
+    };
+  });
+
   return (
     <div className="st-kbd-stage" aria-label="虚拟键盘与十指指法引导">
       <div
@@ -222,128 +335,10 @@ export function KeyboardHandGuide({
           role="img"
           aria-label={caption ?? '标准美式键盘布局'}
         >
-          {/* Apple Magic Keyboard subtle chassis */}
-          <rect
-            x={1}
-            y={2}
-            width={SVG_W - 2}
-            height={ROW_STEP * 5 + 8}
-            rx={15}
-            className="st-kbd-chassis"
-          />
+          {/* Keyboard chassis */}
+          <rect x={1} y={2} width={SVG_W - 2} height={ROW_STEP * 5 + 8} rx={15} className="st-kbd-chassis" />
 
-          <g className="st-kbd-keys-layer">
-            {KEYBOARD_KEYS.map((def) => {
-              const rect = KEY_RECT_MAP.get(def.id)!;
-              const isTarget = activeTargetKeyId === def.id;
-              const isShiftTarget = activeShiftKeyId === def.id;
-              const isBackspaceTarget = showBackspacePrompt && def.id === 'backspace';
-              const isCapsActive = capsLockOn && def.id === 'caps';
-              const isHeldShift = heldShiftKeyId === def.id;
-              const isFlash = flash?.keyId === def.id;
-              const isErrorFlash = isFlash && !flash.correct;
-              const isPressFlash = isFlash && flash.correct;
-              const shiftLegendFocused = Boolean(
-                !showBackspacePrompt && isTarget && fingerInfo?.shifted && def.shiftLabel
-              );
-
-              const classes = ['st-kbd-key'];
-              if (def.isModifier) classes.push('is-mod');
-              if (isBackspaceTarget) {
-                classes.push('is-backspace-target');
-              } else if (isTarget) {
-                classes.push('is-active');
-              } else if (isShiftTarget) {
-                classes.push('is-shift-active');
-              }
-              if (isCapsActive) classes.push('is-caps-on');
-              if (isHeldShift) classes.push('is-held');
-              if (isPressFlash) classes.push('is-pressed');
-              if (isErrorFlash) {
-                classes.push(flash.seq % 2 === 0 ? 'is-error-a' : 'is-error-b');
-              }
-
-              const textX =
-                def.align === 'left'
-                  ? rect.x + 8
-                  : def.align === 'right'
-                    ? rect.x + rect.w - 8
-                    : rect.cx;
-              const textAnchor =
-                def.align === 'left' ? 'start' : def.align === 'right' ? 'end' : 'middle';
-
-              const renderedLabel =
-                displayUppercaseAlpha && isAlphaKey(def) ? def.label.toUpperCase() : def.label;
-
-              return (
-                <g
-                  key={def.id}
-                  className={classes.join(' ')}
-                  style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
-                >
-                  <rect
-                    x={rect.x}
-                    y={rect.y + 1.5}
-                    width={rect.w}
-                    height={rect.h - 0.5}
-                    rx={6.5}
-                    className="st-kbd-key-lip"
-                  />
-                  <rect
-                    x={rect.x}
-                    y={rect.y}
-                    width={rect.w}
-                    height={rect.h - 1.5}
-                    rx={6.5}
-                    className="st-kbd-key-cap"
-                  />
-
-                  {def.shiftLabel ? (
-                    <>
-                      <text
-                        x={rect.cx}
-                        y={rect.y + 15.5}
-                        textAnchor="middle"
-                        className={`st-kbd-legend-sub${shiftLegendFocused ? ' focused' : ''}`}
-                      >
-                        {def.shiftLabel}
-                      </text>
-                      <text
-                        x={rect.cx}
-                        y={rect.y + 31.5}
-                        textAnchor="middle"
-                        className={`st-kbd-legend-main${
-                          !showBackspacePrompt && isTarget && !fingerInfo?.shifted ? ' focused' : ''
-                        }`}
-                      >
-                        {def.label}
-                      </text>
-                    </>
-                  ) : (
-                    <text
-                      x={textX}
-                      y={def.isModifier ? rect.y + 26.5 : rect.cy + 4.5}
-                      textAnchor={textAnchor}
-                      className={def.isModifier ? 'st-kbd-legend-mod' : 'st-kbd-legend-alpha'}
-                    >
-                      {renderedLabel}
-                    </text>
-                  )}
-
-                  {def.homeBump && (
-                    <rect
-                      x={rect.cx - 5.5}
-                      y={rect.y + rect.h - 7.5}
-                      width={11}
-                      height={1.8}
-                      rx={0.9}
-                      className="st-kbd-home-bump"
-                    />
-                  )}
-                </g>
-              );
-            })}
-          </g>
+          <g className="st-kbd-keys-layer">{keys.map((key) => key.cap)}</g>
         </svg>
 
         {handsVisible && (
@@ -353,6 +348,7 @@ export function KeyboardHandGuide({
                 <LazyHand3DOverlay
                   svgWidth={SVG_W}
                   svgHeight={SVG_H_WITH_HANDS}
+                  activeHandOnly={activeHandOnly}
                   activeFinger={active3dFinger}
                   targetCoord={targetCoord}
                   shiftFinger={shift3dFinger}
@@ -366,6 +362,9 @@ export function KeyboardHandGuide({
             </Hand3DErrorBoundary>
           </div>
         )}
+        <svg className="st-kbd-legends" viewBox={`0 0 ${SVG_W} ${svgH}`} aria-hidden="true">
+          {keys.map((key) => key.legend)}
+        </svg>
       </div>
 
       <div className={`st-kbd-caption${caption ? ' visible' : ''}`}>

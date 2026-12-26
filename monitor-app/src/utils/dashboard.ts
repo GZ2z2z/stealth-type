@@ -22,7 +22,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   dailyGoalChars: 1500,
   dailyGoalMinutes: 15,
-  closeToTray: true,
   autostart: false
 };
 
@@ -74,7 +73,6 @@ export function sanitizeSettings(
     dailyGoalMinutes: clampDailyGoalMinutes(
       typeof raw.dailyGoalMinutes === 'number' ? raw.dailyGoalMinutes : fallback.dailyGoalMinutes
     ),
-    closeToTray: typeof raw.closeToTray === 'boolean' ? raw.closeToTray : fallback.closeToTray,
     autostart: typeof raw.autostart === 'boolean' ? raw.autostart : fallback.autostart
   };
 }

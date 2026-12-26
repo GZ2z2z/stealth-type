@@ -3,6 +3,7 @@ import esbuild from 'esbuild';
 
 const isDev = process.argv.includes('--dev');
 const outfile = 'dist/extension.js';
+const monitor = 'dist/stealth-type-monitor.exe';
 
 await esbuild.build({
   entryPoints: ['src/extension.ts'],
@@ -15,6 +16,13 @@ await esbuild.build({
   sourcemap: isDev,
   minify: !isDev
 });
+
+if (process.argv.includes('--with-monitor')) {
+  fs.copyFileSync('../monitor-app/src-tauri/target/release/stealth-type-monitor.exe', monitor);
+} else {
+  // A previous Windows package must not leak into the portable extension.
+  fs.rmSync(monitor, { force: true });
+}
 
 if (!isDev) {
   try {

@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Timer, Keyboard, Layers, History } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { LineDetailRow, SessionSummaryRow } from '../types';
@@ -150,12 +150,15 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
     });
   }, [sessions, sourceFilter, bankFilter]);
 
+  const totals = filteredSessions.reduce((acc, row) => ({
+    ms: acc.ms + row.durationMs, keys: acc.keys + row.totalKeystrokes
+  }), {ms: 0, keys: 0});
   return (
-    <div>
+    <div className="history">
       <div className="page-header">
         <div>
           <h1 className="page-title">历史记录</h1>
-          <p className="page-sub">点击任意练习会话展开逐行明细与修正统计，支持来源与词库筛选</p>
+          <p className="page-sub">按来源和词库回看每次练习</p>
         </div>
 
         <div className="page-header-actions">
@@ -209,12 +212,19 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
         </div>
       )}
 
+      {filteredSessions.length > 0 && <div className="summary-strip">
+        <span><Layers/>当前列表 <b>{filteredSessions.length}</b> 次</span>
+        <span><Timer/>有效时长 <b>{formatDuration(totals.ms)}</b></span>
+        <span><Keyboard/>累计击键 <b>{totals.keys.toLocaleString()}</b> 次</span>
+      </div>}
       <div className="card">
         {loading && sessions.length === 0 ? (
           <div className="empty-state">正在加载历史记录…</div>
         ) : filteredSessions.length === 0 ? (
           <div className="empty-state">
-            {sessions.length === 0 ? '暂无历史会话记录' : '当前筛选条件下暂无匹配会话'}
+            <History size={32}/>
+            {sessions.length === 0 ? '还没有练习记录，完成练习后在这里查看明细' : '当前筛选条件下暂无匹配会话'}
+            {hasMore && <button className="btn-secondary" disabled={loadingMore} onClick={()=>void handleLoadMore()}>继续搜索更早的记录</button>}
           </div>
         ) : (
           <>

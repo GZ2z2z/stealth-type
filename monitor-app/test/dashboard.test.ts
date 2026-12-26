@@ -71,14 +71,12 @@ test('settings sanitization and goal clamping enforce valid bounds', () => {
     theme: 'invalid' as 'system',
     dailyGoalChars: -50,
     dailyGoalMinutes: 5000,
-    closeToTray: false,
     autostart: true
   });
   assert.deepEqual(sanitized, {
     theme: 'system',
     dailyGoalChars: DAILY_GOAL_CHARS_MIN,
     dailyGoalMinutes: DAILY_GOAL_MINUTES_MAX,
-    closeToTray: false,
     autostart: true
   });
 });

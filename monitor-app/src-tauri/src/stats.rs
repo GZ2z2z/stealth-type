@@ -245,7 +245,6 @@ pub struct AppSettings {
     pub theme: String,
     pub daily_goal_chars: i64,
     pub daily_goal_minutes: i64,
-    pub close_to_tray: bool,
     pub autostart: bool,
 }
 
@@ -255,7 +254,6 @@ impl Default for AppSettings {
             theme: "system".to_string(),
             daily_goal_chars: 1500,
             daily_goal_minutes: 15,
-            close_to_tray: true,
             autostart: false,
         }
     }
@@ -278,7 +276,6 @@ pub fn normalize_settings(settings: &AppSettings) -> AppSettings {
         daily_goal_minutes: settings
             .daily_goal_minutes
             .clamp(MIN_GOAL_MINUTES, MAX_GOAL_MINUTES),
-        close_to_tray: settings.close_to_tray,
         autostart: settings.autostart,
     }
 }
@@ -355,7 +352,7 @@ pub fn get_settings(db: &AppDb) -> AppSettings {
     if let Ok(conn) = db.lock_conn() {
         if let Ok(mut stmt) = conn.prepare(
             "SELECT key, value FROM meta
-             WHERE key IN ('theme', 'daily_goal_chars', 'daily_goal_minutes', 'close_to_tray', 'autostart')",
+             WHERE key IN ('theme', 'daily_goal_chars', 'daily_goal_minutes', 'autostart')",
         ) {
             if let Ok(rows) = stmt.query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -377,10 +374,6 @@ pub fn get_settings(db: &AppDb) -> AppSettings {
             .get("daily_goal_minutes")
             .and_then(|v| v.parse().ok())
             .unwrap_or(defaults.daily_goal_minutes),
-        close_to_tray: kv
-            .get("close_to_tray")
-            .map(|v| v != "false")
-            .unwrap_or(defaults.close_to_tray),
         autostart: kv
             .get("autostart")
             .map(|v| v == "true")
@@ -399,14 +392,6 @@ pub fn save_settings(db: &AppDb, settings: &AppSettings) -> Result<AppSettings, 
         (
             "daily_goal_minutes",
             normalized.daily_goal_minutes.to_string(),
-        ),
-        (
-            "close_to_tray",
-            if normalized.close_to_tray {
-                "true".to_string()
-            } else {
-                "false".to_string()
-            },
         ),
         (
             "autostart",
@@ -1473,7 +1458,6 @@ mod tests {
                 theme: "invalid-theme".to_string(),
                 daily_goal_chars: 9_999_999,
                 daily_goal_minutes: 9_999,
-                close_to_tray: false,
                 autostart: true,
             },
         )
@@ -1481,7 +1465,6 @@ mod tests {
         assert_eq!(saved.theme, "system");
         assert_eq!(saved.daily_goal_chars, MAX_GOAL_CHARS);
         assert_eq!(saved.daily_goal_minutes, MAX_GOAL_MINUTES);
-        assert!(!saved.close_to_tray);
         assert!(saved.autostart);
 
         let loaded = get_settings(&db);

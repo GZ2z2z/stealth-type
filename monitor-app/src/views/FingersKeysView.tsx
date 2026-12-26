@@ -29,12 +29,15 @@ export function FingersKeysView({
   const maxErr = Math.max(0.05, ...fingers.map((f) => safeFinite(f.errorRate, 0)));
   const maxLat = Math.max(200, ...fingers.map((f) => safeFinite(f.avgLatencyMs, 0)));
 
+  const ranking = (data?.keys ?? []).filter(k=>k.count && (metric==='errorRate'?k.errorCount:k.avgLatencyMs))
+    .sort((a,b)=>metric==='errorRate' ? b.errorRate-a.errorRate || b.count-a.count : b.avgLatencyMs-a.avgLatencyMs)
+    .slice(0,5);
   return (
-    <div>
+    <div className="finger-page">
       <div className="page-header">
         <div>
-          <h1 className="page-title">指法与按键</h1>
-          <p className="page-sub">定位十指弱项与易错键位，单独统计 Shift 组合键表现</p>
+          <h1 className="page-title">指法分析</h1>
+          <p className="page-sub">比较左右手的速度与准确率</p>
         </div>
 
         <div className="page-header-actions">
@@ -98,13 +101,24 @@ export function FingersKeysView({
         </div>
       )}
 
-      <div className="card" style={{ marginBottom: 16 }}>
+      <div className="key-report">
+      <div className="card">
         <h2 className="card-title">键盘热力图</h2>
         <KeyboardHeatmap keys={data?.keys ?? []} metric={metric} />
       </div>
+      <section className="card key-rank">
+        <h2 className="card-title">{metric==='errorRate'?'易错按键':'反应最慢的按键'}</h2>
+        {!ranking.length && <div className="empty-state">{loading?'正在读取记录…':'暂无相应记录'}</div>}
+        {ranking.map(k=><div className="rank-row" key={k.key}>
+          <kbd>{k.key===' '?'空格':k.key}</kbd>
+          <div>{k.finger}<small>{k.count.toLocaleString()} 次</small></div>
+          <b>{metric==='errorRate'?formatPercent(k.errorRate):Math.round(k.avgLatencyMs)+' ms'}</b>
+        </div>)}
+      </section>
+      </div>
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <h2 className="card-title">十指统计（按基础目标键归因）</h2>
+        <h2 className="card-title">十指表现</h2>
         {fingers.length === 0 ? (
           <div className="empty-state" style={{ padding: '20px 12px' }}>
             {loading ? '正在加载十指统计…' : '暂无十指统计数据'}
@@ -172,7 +186,7 @@ export function FingersKeysView({
       </div>
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <h2 className="card-title">易错与最慢二连键（Bigram 转移）</h2>
+        <h2 className="card-title">易错与较慢的连续按键</h2>
         {(data?.bigrams.length ?? 0) === 0 ? (
           <div className="empty-state" style={{ padding: '20px 12px' }}>
             暂无二连键统计数据
@@ -212,7 +226,7 @@ export function FingersKeysView({
       </div>
 
       <div className="card">
-        <h2 className="card-title">Shift 组合键专项统计</h2>
+        <h2 className="card-title">Shift 组合键</h2>
         {(data?.shiftCombos.length ?? 0) === 0 ? (
           <div className="empty-state" style={{ padding: '20px 12px' }}>
             暂无大写或符号 Shift 组合键记录

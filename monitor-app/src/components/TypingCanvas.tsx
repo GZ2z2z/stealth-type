@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef } from 'react';
+import { Fragment, memo, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CharState, PromptToken, WordbankItem } from '../typing/sessionEngine';
 
 export interface TypingCanvasProps {
@@ -380,26 +380,33 @@ export function TypingCanvas({
   const currentUseStackedZh =
     visibleSlice.length > 0 && (mode === 'zh' || visibleSlice[0].hanziCount > 0);
 
-  // Keep active cursor row smoothly scrolled inside short viewports (620-760px) on wrapped long lines.
-  useEffect(() => {
+  const caretRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
     const el = canvasRef.current;
-    if (!el) return;
-    if (cursorIndex === 0) {
-      el.scrollTop = 0;
-      return;
-    }
-    const cursorEl = el.querySelector<HTMLElement>('[data-active-cursor="true"]');
-    if (!cursorEl) return;
-    const containerRect = el.getBoundingClientRect();
-    const cursorRect = cursorEl.getBoundingClientRect();
-    const bottomMargin = 28;
-    const topMargin = 14;
-    if (cursorRect.bottom > containerRect.bottom - bottomMargin) {
-      el.scrollTop += cursorRect.bottom - (containerRect.bottom - bottomMargin);
-    } else if (cursorRect.top < containerRect.top + topMargin) {
-      el.scrollTop -= containerRect.top + topMargin - cursorRect.top;
-    }
-  }, [currentIndex, cursorIndex]);
+    const caret = caretRef.current;
+    if (!el || !caret) return;
+    const cursor = el.querySelector<HTMLElement>('[data-active-cursor="true"]');
+    caret.hidden = !cursor;
+    if (!cursor) return;
+    const place = () => {
+      if (!el.clientWidth) return;
+      let x = 0, y = 0;
+      for (let node: HTMLElement | null = cursor; node && node !== el; node = node.offsetParent as HTMLElement | null) {
+        x += node.offsetLeft;
+        y += node.offsetTop;
+      }
+      const bottom = y + cursor.offsetHeight;
+      if (cursorIndex === 0) el.scrollTop = 0;
+      else if (bottom > el.scrollTop + el.clientHeight - 22) el.scrollTop = bottom - el.clientHeight + 22;
+      else if (y < el.scrollTop + 8) el.scrollTop = y - 8;
+      caret.style.width = Math.max(5, cursor.offsetWidth - 2) + 'px';
+      caret.style.transform = 'translate3d(' + (x + 1) + 'px,' + (bottom - 3) + 'px,0)';
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [currentIndex, cursorIndex, items, showPinyin, paused]);
 
   if (visibleSlice.length === 0) {
     return (
@@ -417,6 +424,7 @@ export function TypingCanvas({
       role="region"
       aria-label="练习文本区域"
     >
+      <span className="typing-caret" ref={caretRef} aria-hidden="true"/>
       <div className="st-canvas-lines">
         {visibleSlice.map((item, relIdx) => {
           const absIndex = currentIndex + relIdx;

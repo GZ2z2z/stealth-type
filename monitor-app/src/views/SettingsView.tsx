@@ -1,4 +1,4 @@
-import { Database, Download, FolderOpen, Trash2 } from 'lucide-react';
+import { SlidersHorizontal, Database, Download, FolderOpen, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
 import type { AppSettings } from '../types';
@@ -175,11 +175,11 @@ export function SettingsView({
   };
 
   return (
-    <div>
+    <div className="settings-page">
       <div className="page-header">
         <div>
           <h1 className="page-title">设置</h1>
-          <p className="page-sub">管理外观、每日目标、数据目录与本地备份</p>
+          <p className="page-sub">关闭窗口即退出，VS Code 离线记录在下次启动时补录。</p>
         </div>
         {notice && (
           <span
@@ -198,11 +198,13 @@ export function SettingsView({
         </div>
       )}
 
+      <div className="settings-layout">
       <div className="settings-group">
+        <h2><SlidersHorizontal/>练习偏好</h2>
         <div className="settings-row">
           <div className="settings-row-info">
             <div className="settings-row-label">外观模式</div>
-            <div className="settings-row-desc">跟随系统自动切换浅色与深色</div>
+            <div className="settings-row-desc">选择界面配色</div>
           </div>
           <div className="segmented" role="tablist" aria-label="外观模式">
             {([
@@ -231,7 +233,7 @@ export function SettingsView({
               每日击键目标
             </label>
             <div className="settings-row-desc">
-              用于总览页外环进度计算（范围 {DAILY_GOAL_CHARS_MIN}–{DAILY_GOAL_CHARS_MAX.toLocaleString()}）
+              目标范围（{DAILY_GOAL_CHARS_MIN}–{DAILY_GOAL_CHARS_MAX.toLocaleString()}）
             </div>
           </div>
           <input
@@ -274,7 +276,7 @@ export function SettingsView({
               每日时长目标（分钟）
             </label>
             <div className="settings-row-desc">
-              用于总览页内环进度与训练处方时长分配（范围 {DAILY_GOAL_MINUTES_MIN}–{DAILY_GOAL_MINUTES_MAX}）
+              自动分配训练时间（{DAILY_GOAL_MINUTES_MIN}–{DAILY_GOAL_MINUTES_MAX}）
             </div>
           </div>
           <input
@@ -313,24 +315,8 @@ export function SettingsView({
 
         <div className="settings-row">
           <div className="settings-row-info">
-            <div className="settings-row-label">关闭窗口时最小化到系统托盘</div>
-            <div className="settings-row-desc">后台持续接收 VS Code 实时击键推送</div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.closeToTray}
-            aria-label="关闭窗口时最小化到系统托盘"
-            disabled={busy === 'save'}
-            className={`switch ${settings.closeToTray ? 'on' : ''}`}
-            onClick={() => void applySettingUpdate({ ...settings, closeToTray: !settings.closeToTray })}
-          />
-        </div>
-
-        <div className="settings-row">
-          <div className="settings-row-info">
             <div className="settings-row-label">开机自动启动</div>
-            <div className="settings-row-desc">随系统登录静默驻留托盘</div>
+            <div className="settings-row-desc">登录时打开主窗口。关闭窗口后将完全退出。</div>
           </div>
           <button
             type="button"
@@ -350,6 +336,7 @@ export function SettingsView({
       </div>
 
       <div className="settings-group">
+        <h2><Database/>本地数据</h2>
         <div className="settings-row">
           <div className="settings-row-info">
             <div className="settings-row-label">本地数据目录</div>
@@ -447,6 +434,7 @@ export function SettingsView({
             </button>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

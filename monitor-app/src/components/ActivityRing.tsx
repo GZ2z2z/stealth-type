@@ -7,12 +7,7 @@ interface ActivityRingProps {
   minutesGoal: number;
 }
 
-export function ActivityRing({
-  charsDone,
-  charsGoal,
-  minutesDone,
-  minutesGoal
-}: ActivityRingProps) {
+export function ActivityRing({ charsDone, charsGoal, minutesDone, minutesGoal }: ActivityRingProps) {
   const { ringCharPct, displayCharPct, ringMinPct } = computeActivityRingProgress(
     charsDone,
     charsGoal,
@@ -26,9 +21,7 @@ export function ActivityRing({
   const safeMinutesGoal = Math.max(1, Math.round(safeFinite(minutesGoal, 15)));
 
   const rOuter = 68;
-  const rInner = 49;
-  const cOuter = 2 * Math.PI * rOuter;
-  const cInner = 2 * Math.PI * rInner;
+  const rInner = 51;
 
   return (
     <div className="ring-wrap">
@@ -39,8 +32,17 @@ export function ActivityRing({
         role="img"
         aria-label={`今日击键完成 ${displayCharPct}%，击键 ${safeCharsDone} / ${safeCharsGoal}，时长 ${formatFixed(safeMinutesDone)} / ${safeMinutesGoal} 分钟`}
       >
+        {Array.from({ length: 60 }, (_, i) => (
+          <path
+            key={i}
+            d={i % 5 ? 'M84 1v3' : 'M84 0v6'}
+            stroke="var(--text-muted)"
+            strokeOpacity={i % 5 ? 0.38 : 0.8}
+            transform={`rotate(${i * 6} 84 84)`}
+          />
+        ))}
         <g transform="rotate(-90 84 84)">
-          <circle cx={84} cy={84} r={rOuter} fill="none" stroke="var(--accent-soft)" strokeWidth={14} />
+          <circle cx={84} cy={84} r={rOuter} fill="none" stroke="var(--accent-soft)" strokeWidth={11} />
           {ringCharPct > 0 && (
             <circle
               cx={84}
@@ -48,14 +50,15 @@ export function ActivityRing({
               r={rOuter}
               fill="none"
               stroke="var(--accent)"
-              strokeWidth={14}
+              strokeWidth={11}
               strokeLinecap="round"
-              strokeDasharray={cOuter}
-              strokeDashoffset={cOuter * (1 - ringCharPct)}
+              pathLength={1}
+              strokeDasharray={1}
+              strokeDashoffset={1 - ringCharPct}
               className="ring-progress-arc"
             />
           )}
-          <circle cx={84} cy={84} r={rInner} fill="none" stroke="var(--green-soft)" strokeWidth={14} />
+          <circle cx={84} cy={84} r={rInner} fill="none" stroke="var(--green-soft)" strokeWidth={11} />
           {ringMinPct > 0 && (
             <circle
               cx={84}
@@ -63,10 +66,11 @@ export function ActivityRing({
               r={rInner}
               fill="none"
               stroke="var(--green)"
-              strokeWidth={14}
+              strokeWidth={11}
               strokeLinecap="round"
-              strokeDasharray={cInner}
-              strokeDashoffset={cInner * (1 - ringMinPct)}
+              pathLength={1}
+              strokeDasharray={1}
+              strokeDashoffset={1 - ringMinPct}
               className="ring-progress-arc"
             />
           )}
@@ -82,13 +86,7 @@ export function ActivityRing({
         >
           {displayCharPct}%
         </text>
-        <text
-          x={84}
-          y={100}
-          textAnchor="middle"
-          fill="var(--text-muted)"
-          fontSize={12}
-        >
+        <text x={84} y={100} textAnchor="middle" fill="var(--text-muted)" fontSize={13}>
           今日击键
         </text>
       </svg>

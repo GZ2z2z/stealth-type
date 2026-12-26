@@ -5,14 +5,14 @@
 
 :root {
   --st-kbd-chassis: rgba(118, 118, 128, 0.045);
-  --st-kbd-surface: var(--kbd-surface, #ffffff);
-  --st-kbd-mod-surface: rgba(242, 242, 247, 0.94);
-  --st-kbd-border: var(--kbd-border, rgba(0, 0, 0, 0.14));
-  --st-kbd-lip: var(--kbd-lip, rgba(0, 0, 0, 0.08));
-  --st-kbd-active-lip: rgba(0, 86, 196, 0.42);
-  --st-kbd-shift-fill: rgba(0, 122, 255, 0.16);
-  --st-kbd-shift-stroke: #007aff;
-  --st-kbd-shift-lip: rgba(0, 122, 255, 0.24);
+  --st-kbd-surface: #fcfcfc;
+  --st-kbd-mod-surface: #e8eaed;
+  --st-kbd-border: #c5c7cd;
+  --st-kbd-lip: #b6b9c0;
+  --st-kbd-active-lip: rgba(180, 55, 12, 0.42);
+  --st-kbd-shift-fill: rgba(246, 97, 28, 0.16);
+  --st-kbd-shift-stroke: #cf480b;
+  --st-kbd-shift-lip: rgba(246, 97, 28, 0.24);
   --st-kbd-backspace-fill: #d93025;
   --st-kbd-backspace-lip: rgba(180, 35, 24, 0.42);
   --st-kbd-caps-fill: rgba(255, 149, 0, 0.18);
@@ -25,21 +25,21 @@
   --st-err-border: rgba(207, 34, 46, 0.28);
   --st-hanzi-pending: #5c5c63;
   --st-char-pending: #636369;
-  --st-hanzi-active-bg: rgba(0, 122, 255, 0.08);
-  --st-hanzi-active-border: rgba(0, 122, 255, 0.24);
-  --st-word-active-bg: rgba(0, 122, 255, 0.07);
+  --st-hanzi-active-bg: rgba(246, 97, 28, 0.08);
+  --st-hanzi-active-border: rgba(246, 97, 28, 0.24);
+  --st-word-active-bg: rgba(246, 97, 28, 0.07);
 }
 
 [data-theme="dark"] {
   --st-kbd-chassis: rgba(255, 255, 255, 0.028);
-  --st-kbd-surface: var(--kbd-surface, #242426);
-  --st-kbd-mod-surface: rgba(30, 30, 33, 0.95);
-  --st-kbd-border: var(--kbd-border, rgba(255, 255, 255, 0.14));
-  --st-kbd-lip: var(--kbd-lip, rgba(0, 0, 0, 0.58));
-  --st-kbd-active-lip: rgba(10, 132, 255, 0.45);
-  --st-kbd-shift-fill: rgba(10, 132, 255, 0.24);
-  --st-kbd-shift-stroke: #409cff;
-  --st-kbd-shift-lip: rgba(10, 132, 255, 0.34);
+  --st-kbd-surface: #34383e;
+  --st-kbd-mod-surface: #292c30;
+  --st-kbd-border: #494c51;
+  --st-kbd-lip: #101114;
+  --st-kbd-active-lip: rgba(255, 135, 67, 0.45);
+  --st-kbd-shift-fill: rgba(255, 135, 67, 0.24);
+  --st-kbd-shift-stroke: #ff9767;
+  --st-kbd-shift-lip: rgba(255, 135, 67, 0.34);
   --st-kbd-backspace-fill: #ff453a;
   --st-kbd-backspace-lip: rgba(255, 69, 58, 0.42);
   --st-kbd-caps-fill: rgba(255, 159, 10, 0.24);
@@ -52,9 +52,9 @@
   --st-err-border: rgba(255, 69, 58, 0.36);
   --st-hanzi-pending: #9c9ca6;
   --st-char-pending: #9898a2;
-  --st-hanzi-active-bg: rgba(10, 132, 255, 0.15);
-  --st-hanzi-active-border: rgba(10, 132, 255, 0.36);
-  --st-word-active-bg: rgba(10, 132, 255, 0.13);
+  --st-hanzi-active-bg: rgba(255, 135, 67, 0.15);
+  --st-hanzi-active-border: rgba(255, 135, 67, 0.36);
+  --st-word-active-bg: rgba(255, 135, 67, 0.13);
 }
 
 /* ---------- Animations ---------- */
@@ -221,7 +221,7 @@
   width: 100%;
   height: 100%;
   min-height: 0;
-  max-height: max(168px, calc(100vh - 456px));
+  max-height: 100%;
   padding: clamp(10px, 2.4vh, 24px) 20px 18px;
   border-bottom: 1px solid var(--border-hairline);
   overflow-y: auto;
@@ -454,17 +454,7 @@
   color: var(--accent);
 }
 
-.st-zh-pinyin-char.is-cursor::after {
-  content: "";
-  position: absolute;
-  left: 1px;
-  right: 1px;
-  bottom: 0;
-  height: 2.5px;
-  border-radius: 999px;
-  background: var(--accent);
-  animation: st-cursor-pulse 1.15s ease-in-out infinite;
-}
+
 
 /* Monospaced English / Number / Symbol rows */
 .st-mono-line {
@@ -566,17 +556,7 @@
   color: var(--accent);
 }
 
-.st-mono-char.is-cursor::after {
-  content: "";
-  position: absolute;
-  left: 1px;
-  right: 1px;
-  bottom: 0;
-  height: 2.5px;
-  border-radius: 999px;
-  background: var(--accent);
-  animation: st-cursor-pulse 1.15s ease-in-out infinite;
-}
+
 
 /* ---------- KeyboardHandGuide ---------- */
 
@@ -694,7 +674,7 @@
   transition: fill 120ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-/* Primary active target key (solid Apple Blue) */
+/* Primary active target key (orange) */
 .st-kbd-key.is-active .st-kbd-key-cap {
   fill: var(--accent);
   stroke: var(--accent);

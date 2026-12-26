@@ -1,6 +1,6 @@
 [package]
 name = "stealth-type-monitor"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "StealthType desktop typing telemetry monitor"
 
@@ -12,7 +12,7 @@ crate-type = ["lib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }

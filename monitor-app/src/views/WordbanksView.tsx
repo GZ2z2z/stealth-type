@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { WordbankOverview } from '../types';
 import { formatLastPracticed, formatPercent } from '../utils/dashboard';
@@ -20,6 +20,7 @@ export function WordbanksView({
   onRetry,
   onSelectBank
 }: WordbanksViewProps) {
+  const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<BankFilter>('all');
 
   const banks = data?.banks ?? [];
@@ -40,25 +41,25 @@ export function WordbanksView({
   }, [banks]);
 
   const visibleBanks = useMemo(() => {
-    if (filter === 'practiced') {
-      return banks.filter((b) => b.linesCount > 0);
-    }
-    if (filter === 'unpracticed') {
-      return banks.filter((b) => b.linesCount === 0);
-    }
-    return banks;
-  }, [banks, filter]);
+    const term = query.trim().toLowerCase();
+    return banks.filter(b => {
+      const matches = (b.bankName + ' ' + b.bankId).toLowerCase().includes(term);
+      return matches && (filter === 'all' || (filter === 'practiced') === (b.linesCount > 0));
+    });
+  }, [banks, filter, query]);
 
   return (
-    <div>
+    <div className="library">
       <div className="page-header">
         <div>
-          <h1 className="page-title">词库统计</h1>
+          <h1 className="page-title">练习词库</h1>
           <p className="page-sub">
-            共 {banks.length} 个词库（含动态「强化弱项」），点击任意词库即可进入桌面练习，或在 VS Code 中按 Alt+R / Alt+T 切换
+            已练习 {counts.practiced} / {counts.all} 个词库
           </p>
         </div>
 
+        <div className="page-header-actions">
+          <label className="bank-search"><Search size={16}/><input type="search" value={query} placeholder="搜索词库" aria-label="搜索词库" onChange={e=>setQuery(e.target.value)}/></label>
         <div className="segmented" role="tablist" aria-label="词库筛选">
           {([
             { id: 'all', label: `全部 (${counts.all})` },
@@ -76,7 +77,7 @@ export function WordbanksView({
               {opt.label}
             </button>
           ))}
-        </div>
+        </div></div>
       </div>
 
       {error && (
@@ -93,7 +94,7 @@ export function WordbanksView({
           <div className="empty-state">
             {loading && banks.length === 0
               ? '正在加载词库统计…'
-              : filter === 'practiced'
+              : query.trim() ? '没有匹配的词库，请更换关键词或筛选条件' : filter === 'practiced'
                 ? '尚无已练习词库，点击上方「全部」挑选一个词库开始练习'
                 : filter === 'unpracticed'
                   ? '全部词库均已练习过，继续保持！'
@@ -103,6 +104,9 @@ export function WordbanksView({
       ) : (
         <div className="bank-grid">
           {visibleBanks.map((b) => {
+            const symbol = b.bankId.startsWith('zh') ? '字' : b.bankId === 'weak-drill' ? '↻'
+              : b.bankId.includes('shift') ? '⇧' : b.bankId.startsWith('num') ? '09'
+              : b.bankId.startsWith('en') ? 'Aa' : b.bankId==='mixed-all' ? '拼' : '#';
             const practiced = b.linesCount > 0;
             const accClass = !practiced
               ? ''
@@ -120,10 +124,10 @@ export function WordbanksView({
                 aria-label={`${b.bankName}，点击开始练习`}
               >
                 <div className="bank-card-head">
+                  <span className="bank-symbol" aria-hidden="true">{symbol}</span>
                   <div className="bank-name">{b.bankName}</div>
                   <span className="bank-launch-cta" aria-hidden="true">
-                    练习
-                    <ArrowUpRight size={13} />
+                    <ArrowUpRight size={17} />
                   </span>
                 </div>
                 <div className="bank-meta tabular">
