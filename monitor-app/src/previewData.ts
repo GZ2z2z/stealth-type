@@ -293,18 +293,20 @@ const PREVIEW_FINGERS: ReadonlyArray<{ code: string; name: string; count: number
 export function getPreviewFingerKeyStats(): FingerKeyStats {
   return {
     keys: [
-      { key: "'", count: 320, errorCount: 28, errorRate: 0.0875, firstTryRate: 0.9125, avgLatencyMs: 312, finger: '右5' },
-      { key: '[', count: 280, errorCount: 21, errorRate: 0.075, firstTryRate: 0.925, avgLatencyMs: 288, finger: '右5' },
-      { key: '=', count: 260, errorCount: 16, errorRate: 0.0615, firstTryRate: 0.9385, avgLatencyMs: 274, finger: '右5' },
-      { key: '0', count: 290, errorCount: 14, errorRate: 0.048, firstTryRate: 0.952, avgLatencyMs: 245, finger: '右5' },
-      { key: 'a', count: 980, errorCount: 12, errorRate: 0.012, firstTryRate: 0.988, avgLatencyMs: 134, finger: '左1' },
-      { key: 's', count: 1040, errorCount: 10, errorRate: 0.0096, firstTryRate: 0.9904, avgLatencyMs: 128, finger: '左2' },
-      { key: 'd', count: 1120, errorCount: 8, errorRate: 0.007, firstTryRate: 0.993, avgLatencyMs: 122, finger: '左3' },
-      { key: 'f', count: 1180, errorCount: 0, errorRate: 0, firstTryRate: 1, avgLatencyMs: 114, finger: '左4' },
-      { key: 'j', count: 1210, errorCount: 0, errorRate: 0, firstTryRate: 1, avgLatencyMs: 118, finger: '右2' },
-      { key: 'k', count: 1060, errorCount: 9, errorRate: 0.0085, firstTryRate: 0.9915, avgLatencyMs: 126, finger: '右3' },
-      { key: 'l', count: 920, errorCount: 14, errorRate: 0.015, firstTryRate: 0.985, avgLatencyMs: 142, finger: '右4' },
-      { key: ' ', count: 2940, errorCount: 22, errorRate: 0.0075, firstTryRate: 0.9925, avgLatencyMs: 118, finger: '右1' }
+      { key: "'", count: 320, errorCount: 28, errorRate: 0.0875, firstTryRate: 0.9125, avgLatencyMs: 312, p50LatencyMs: 284, p90LatencyMs: 420, relativeLatencyRatio: 1.97, finger: '右5' },
+      { key: '[', count: 280, errorCount: 21, errorRate: 0.075, firstTryRate: 0.925, avgLatencyMs: 288, p50LatencyMs: 262, p90LatencyMs: 390, relativeLatencyRatio: 1.82, finger: '右5' },
+      { key: '=', count: 260, errorCount: 16, errorRate: 0.0615, firstTryRate: 0.9385, avgLatencyMs: 274, p50LatencyMs: 250, p90LatencyMs: 365, relativeLatencyRatio: 1.74, finger: '右5' },
+      { key: 'o', count: 640, errorCount: 24, errorRate: 0.0375, firstTryRate: 0.9625, avgLatencyMs: 168, p50LatencyMs: 158, p90LatencyMs: 238, relativeLatencyRatio: 1.1, finger: '右4' },
+      { key: 'p', count: 480, errorCount: 22, errorRate: 0.0458, firstTryRate: 0.9542, avgLatencyMs: 212, p50LatencyMs: 196, p90LatencyMs: 310, relativeLatencyRatio: 1.36, finger: '右5' },
+      { key: '0', count: 290, errorCount: 14, errorRate: 0.048, firstTryRate: 0.952, avgLatencyMs: 245, p50LatencyMs: 228, p90LatencyMs: 340, relativeLatencyRatio: 1.58, finger: '右5' },
+      { key: 'a', count: 980, errorCount: 12, errorRate: 0.012, firstTryRate: 0.988, avgLatencyMs: 134, p50LatencyMs: 128, p90LatencyMs: 192, relativeLatencyRatio: 0.89, finger: '左1' },
+      { key: 's', count: 1040, errorCount: 10, errorRate: 0.0096, firstTryRate: 0.9904, avgLatencyMs: 128, p50LatencyMs: 122, p90LatencyMs: 182, relativeLatencyRatio: 0.85, finger: '左2' },
+      { key: 'd', count: 1120, errorCount: 8, errorRate: 0.007, firstTryRate: 0.993, avgLatencyMs: 122, p50LatencyMs: 118, p90LatencyMs: 175, relativeLatencyRatio: 0.82, finger: '左3' },
+      { key: 'f', count: 1180, errorCount: 0, errorRate: 0, firstTryRate: 1, avgLatencyMs: 114, p50LatencyMs: 110, p90LatencyMs: 162, relativeLatencyRatio: 0.76, finger: '左4' },
+      { key: 'j', count: 1210, errorCount: 0, errorRate: 0, firstTryRate: 1, avgLatencyMs: 118, p50LatencyMs: 112, p90LatencyMs: 168, relativeLatencyRatio: 0.78, finger: '右2' },
+      { key: 'k', count: 1060, errorCount: 9, errorRate: 0.0085, firstTryRate: 0.9915, avgLatencyMs: 126, p50LatencyMs: 120, p90LatencyMs: 180, relativeLatencyRatio: 0.83, finger: '右3' },
+      { key: 'l', count: 920, errorCount: 14, errorRate: 0.015, firstTryRate: 0.985, avgLatencyMs: 142, p50LatencyMs: 136, p90LatencyMs: 205, relativeLatencyRatio: 0.94, finger: '右4' },
+      { key: ' ', count: 2940, errorCount: 22, errorRate: 0.0075, firstTryRate: 0.9925, avgLatencyMs: 118, p50LatencyMs: 112, p90LatencyMs: 166, relativeLatencyRatio: 0.78, finger: '右1' }
     ],
     fingers: PREVIEW_FINGERS.map((f) => ({
       code: f.code,
@@ -312,7 +314,9 @@ export function getPreviewFingerKeyStats(): FingerKeyStats {
       count: f.count,
       errorCount: f.err,
       errorRate: f.count > 0 ? f.err / f.count : 0,
-      avgLatencyMs: f.lat
+      avgLatencyMs: f.lat,
+      p50LatencyMs: f.lat > 0 ? Math.round(f.lat * 0.92) : 0,
+      dragScore: f.count > 0 ? Math.round(((f.err / f.count) * 140 + Math.max(0, (f.lat * 0.92) / 144 - 1) * 80) * 10) / 10 : 0
     })),
     shiftCombos: [
       { shiftFinger: '左1', count: 420, errorCount: 24, possibleShiftMissCount: 15 },
@@ -322,7 +326,21 @@ export function getPreviewFingerKeyStats(): FingerKeyStats {
       { pair: "p'", count: 62, errorCount: 9, errorRate: 0.145, avgLatencyMs: 326, sameFinger: true },
       { pair: '[]', count: 84, errorCount: 10, errorRate: 0.119, avgLatencyMs: 294, sameFinger: true },
       { pair: 'de', count: 240, errorCount: 11, errorRate: 0.046, avgLatencyMs: 224, sameFinger: true }
-    ]
+    ],
+    globalP50LatencyMs: 144,
+    globalP90LatencyMs: 256,
+    consistency: 79.4,
+    ikiP50Ms: 144,
+    ikiP90Ms: 256,
+    confusionPairs: [
+      { expected: 'o', actual: 'p', count: 14, keyErrorShare: 0.58, expectedFinger: '右4', actualFinger: '右5', category: '邻键误触' },
+      { expected: "'", actual: ';', count: 11, keyErrorShare: 0.39, expectedFinger: '右5', actualFinger: '右5', category: '同指滑偏' },
+      { expected: '[', actual: 'p', count: 9, keyErrorShare: 0.43, expectedFinger: '右5', actualFinger: '右5', category: '同指滑偏' }
+    ],
+    keyConfusions: {
+      o: [{ expected: 'o', actual: 'p', count: 14, keyErrorShare: 0.58, expectedFinger: '右4', actualFinger: '右5', category: '邻键误触' }],
+      "'": [{ expected: "'", actual: ';', count: 11, keyErrorShare: 0.39, expectedFinger: '右5', actualFinger: '右5', category: '同指滑偏' }]
+    }
   };
 }
 
@@ -370,7 +388,10 @@ export function getPreviewSessions(): SessionSummaryRow[] {
       avgWpm: 56.8,
       accuracy: 0.978,
       keystrokeAccuracy: 0.974,
-      linesCount: 8
+      linesCount: 8,
+      consistency: 81.2,
+      ikiP50Ms: 142,
+      ikiP90Ms: 238
     },
     {
       id: 'preview-s2',
@@ -388,7 +409,10 @@ export function getPreviewSessions(): SessionSummaryRow[] {
       avgWpm: 46.4,
       accuracy: 0.962,
       keystrokeAccuracy: 0.956,
-      linesCount: 6
+      linesCount: 6,
+      consistency: 74.6,
+      ikiP50Ms: 168,
+      ikiP90Ms: 312
     }
   ];
 }

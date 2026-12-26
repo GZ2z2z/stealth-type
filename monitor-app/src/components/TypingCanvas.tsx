@@ -10,6 +10,7 @@ export interface TypingCanvasProps {
   cursorIndex: number;
   mode: 'zh' | 'en' | 'mixed';
   showPinyin: boolean;
+  showGloss?: boolean;
   errorShakeSeq: number;
   paused: boolean;
   onStageClick: () => void;
@@ -267,6 +268,7 @@ const MonoLine = memo(function MonoLine({
   charStates,
   typedChars,
   cursorIndex,
+  showGloss,
   errorShakeSeq,
   depth
 }: {
@@ -275,11 +277,16 @@ const MonoLine = memo(function MonoLine({
   charStates: CharState[];
   typedChars?: string[];
   cursorIndex: number;
+  showGloss: boolean;
   errorShakeSeq: number;
   depth: 0 | 1 | 2;
 }) {
   const positioned = useMemo(() => positionTokens(item), [item]);
   const shakeClass = errorShakeSeq % 2 === 0 ? 'st-shake-a' : 'st-shake-b';
+  const hasAnyGloss = useMemo(
+    () => showGloss && item.tokens.some((t) => Boolean(t.gloss)),
+    [showGloss, item.tokens]
+  );
 
   // Group contiguous non-space tokens into soft highlightable words
   const groups = useMemo(() => {
@@ -299,7 +306,7 @@ const MonoLine = memo(function MonoLine({
 
   return (
     <div
-      className={`st-mono-line${isCurrent ? ' is-current st-line-in' : ` is-preview preview-${depth}`}`}
+      className={`st-mono-line${hasAnyGloss ? ' has-gloss' : ''}${isCurrent ? ' is-current st-line-in' : ` is-preview preview-${depth}`}`}
     >
       {groups.map((grp, gi) => {
         if (grp.isSpace) {
@@ -332,30 +339,46 @@ const MonoLine = memo(function MonoLine({
         }
 
         const wordActive = isCurrent && cursorIndex >= grp.start && cursorIndex < grp.end;
+        const wordGloss = hasAnyGloss
+          ? (grp.items.find((p) => p.token.gloss)?.token.gloss ?? '')
+          : '';
+        const wordChars = grp.items.map((pt) =>
+          Array.from(pt.token.keys).map((expectedCh, kOffset) => {
+            const absIdx = pt.start + kOffset;
+            const st = isCurrent ? (charStates[absIdx] ?? 'pending') : 'pending';
+            const isActive = isCurrent && cursorIndex === absIdx;
+            const wrongBadge =
+              st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
+
+            return (
+              <span
+                key={absIdx}
+                className={`st-mono-char state-${st}${isActive ? ' is-cursor' : ''}${
+                  st === 'error' ? ` ${shakeClass}` : ''
+                }`}
+                data-wrong={wrongBadge}
+                data-active-cursor={isActive ? 'true' : undefined}
+              >
+                {expectedCh}
+              </span>
+            );
+          })
+        );
+
+        if (hasAnyGloss) {
+          return (
+            <span key={gi} className={`st-en-col${wordActive ? ' is-active' : ''}`}>
+              <span className="st-en-gloss" title={wordGloss || undefined}>
+                {wordGloss || '\u00a0'}
+              </span>
+              <span className={`st-mono-word${wordActive ? ' is-active' : ''}`}>{wordChars}</span>
+            </span>
+          );
+        }
+
         return (
           <span key={gi} className={`st-mono-word${wordActive ? ' is-active' : ''}`}>
-            {grp.items.map((pt) =>
-              Array.from(pt.token.keys).map((expectedCh, kOffset) => {
-                const absIdx = pt.start + kOffset;
-                const st = isCurrent ? (charStates[absIdx] ?? 'pending') : 'pending';
-                const isActive = isCurrent && cursorIndex === absIdx;
-                const wrongBadge =
-                  st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
-
-                return (
-                  <span
-                    key={absIdx}
-                    className={`st-mono-char state-${st}${isActive ? ' is-cursor' : ''}${
-                      st === 'error' ? ` ${shakeClass}` : ''
-                    }`}
-                    data-wrong={wrongBadge}
-                    data-active-cursor={isActive ? 'true' : undefined}
-                  >
-                    {expectedCh}
-                  </span>
-                );
-              })
-            )}
+            {wordChars}
           </span>
         );
       })}
@@ -371,6 +394,7 @@ export function TypingCanvas({
   cursorIndex,
   mode,
   showPinyin,
+  showGloss = true,
   errorShakeSeq,
   paused,
   onStageClick
@@ -407,7 +431,7 @@ export function TypingCanvas({
     const observer = new ResizeObserver(place);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [currentIndex, cursorIndex, items, showPinyin, paused]);
+  }, [currentIndex, cursorIndex, items, showPinyin, showGloss, paused]);
 
   if (visibleSlice.length === 0) {
     return (
@@ -452,6 +476,7 @@ export function TypingCanvas({
               charStates={isCurrent ? charStates : EMPTY_CHAR_STATES}
               typedChars={isCurrent ? typedChars : undefined}
               cursorIndex={isCurrent ? cursorIndex : -1}
+              showGloss={showGloss}
               errorShakeSeq={isCurrent ? errorShakeSeq : 0}
               depth={depth}
             />

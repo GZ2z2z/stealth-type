@@ -34,6 +34,7 @@ import {
 import { SessionEngine, type SessionSnapshot, type SessionSummary } from '../typing/sessionEngine';
 import { ALL_SOUND_PROFILES, normalizeSoundProfile, sharedSoundEngine } from '../typing/soundEngine';
 import type {
+  AdaptiveCoachPlan,
   DeskThemeId,
   HandMaterialId,
   HintMode,
@@ -90,6 +91,7 @@ const DEFAULT_PREFS: PracticePrefs = {
   showHands: true,
   activeHandOnly: false,
   showPinyin: true,
+  showGloss: true,
   soundEnabled: false,
   soundVolume: 0.75,
   soundProfile: 'thock',
@@ -175,6 +177,7 @@ function loadPrefs(): PracticePrefs {
       activeHandOnly: parsed.activeHandOnly === true,
       showHands: typeof parsed.showHands === 'boolean' ? parsed.showHands : DEFAULT_PREFS.showHands,
       showPinyin: typeof parsed.showPinyin === 'boolean' ? parsed.showPinyin : DEFAULT_PREFS.showPinyin,
+      showGloss: typeof parsed.showGloss === 'boolean' ? parsed.showGloss : DEFAULT_PREFS.showGloss,
       soundEnabled:
         typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : DEFAULT_PREFS.soundEnabled,
       soundVolume: rawVol,
@@ -227,6 +230,13 @@ function pickSetSlice(bank: WordbankData, count: number, offset: number): Wordba
 }
 
 function resolveAvailableBankId(requestedId: string, metas: WordbankMeta[], stageIndex?: number): string {
+  if (
+    requestedId.startsWith('confusion:') ||
+    requestedId === 'full-benchmark' ||
+    requestedId === 'weak-drill'
+  ) {
+    return requestedId;
+  }
   if (metas.length === 0) {
     return requestedId;
   }
@@ -260,6 +270,7 @@ export function PracticeView({
   onExamFinished
 }: PracticeViewProps) {
   const [prefs, setPrefs] = useState<PracticePrefs>(() => loadPrefs());
+  const [adaptivePlan, setAdaptivePlan] = useState<AdaptiveCoachPlan | null>(null);
   const [bankMetas, setBankMetas] = useState<WordbankMeta[]>([]);
   const [bankMetasReady, setBankMetasReady] = useState(false);
   const [activeBank, setActiveBank] = useState<WordbankData | null>(null);
@@ -546,7 +557,15 @@ export function PracticeView({
           }
         }
 
-        const bank = await api.getWordbankItems(bankId);
+        let bank: WordbankData;
+        if (bankId.startsWith('confusion:')) {
+          const parts = bankId.split(':');
+          const exp = parts[1] || 'o';
+          const act = parts[2] || 'p';
+          bank = await api.getConfusionDrill(exp, act, 14);
+        } else {
+          bank = await api.getWordbankItems(bankId);
+        }
         if (reqId !== loadSeqRef.current || unmountedRef.current) {
           return;
         }
@@ -1600,6 +1619,23 @@ export function PracticeView({
 
   const bankMode = activeBank?.mode ?? 'en';
   const showPinyinToggle = bankMode === 'zh' || bankMode === 'mixed';
+  const showGlossToggle =
+    bankMode === 'en' ||
+    sessionItems.some((it) => it.tokens.some((t) => Boolean(t.gloss)));
+
+  useEffect(() => {
+    if (!prefs.autoMode || activeExam) return;
+    let cancelled = false;
+    void api
+      .getAdaptiveCoachPlan()
+      .then((plan) => {
+        if (!cancelled) setAdaptivePlan(plan);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [prefs.autoMode, activeExam, sessionLinesDone]);
 
   const progressRatio = useMemo(() => {
     const totalLines = sessionItems.length || stageTargetRef.current;
@@ -1776,6 +1812,38 @@ export function PracticeView({
               }}
             >
               拼音
+            </button>
+          )}
+
+          {showGlossToggle && (
+            <button
+              type="button"
+              className={`pv-icon-btn ${prefs.showGloss !== false ? 'active' : ''}`}
+              aria-pressed={prefs.showGloss !== false}
+              title={prefs.showGloss !== false ? '隐藏英文中文释义' : '在英文词上方显示中文释义'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                releaseControlFocus();
+                setPrefs((p) => ({ ...p, showGloss: p.showGloss === false }));
+              }}
+            >
+              释义
+            </button>
+          )}
+
+          {!activeExam && (
+            <button
+              type="button"
+              className={`pv-icon-btn ${activeBank?.id === 'full-benchmark' ? 'active' : ''}`}
+              title="全面测试：跨全库随机抽题（词池/名言/诗词/混排/代码/数符/Shift）"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                releaseControlFocus();
+                setPrefs((p) => ({ ...p, autoMode: false, selectedBankId: 'full-benchmark' }));
+                void startBankSession('full-benchmark', { isAuto: false, targetLines: 20 });
+              }}
+            >
+              全面测试
             </button>
           )}
 
@@ -2000,6 +2068,17 @@ export function PracticeView({
         )
       )}
 
+      {prefs.autoMode && !activeExam && adaptivePlan && adaptivePlan.diagnosisBullets.length > 0 && (
+        <div className="pv-adaptive-strip" role="status" aria-label="智能弱项诊断">
+          <span className="pv-adaptive-chip">
+            {adaptivePlan.isColdStart ? '冷启动诊断' : '今日智能处方'}
+          </span>
+          {adaptivePlan.diagnosisBullets.slice(0, 3).map((b, i) => (
+            <span key={i}>{i > 0 ? '· ' : ''}{b}</span>
+          ))}
+        </div>
+      )}
+
       <div
         className={`pv-sheet${
           lineCelebrateSeq > 0
@@ -2112,6 +2191,7 @@ export function PracticeView({
               cursorIndex={snapshot?.cursorIndex ?? 0}
               mode={bankMode}
               showPinyin={prefs.showPinyin}
+              showGloss={prefs.showGloss !== false}
               errorShakeSeq={errorShakeSeq}
               paused={paused && !loading && !completedSet}
               onStageClick={handleStageClick}

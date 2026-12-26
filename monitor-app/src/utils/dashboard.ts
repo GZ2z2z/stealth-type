@@ -640,6 +640,9 @@ export interface MergedKeyStat {
   errRate: number;
   lat: number;
   hasLatency: boolean;
+  p50: number;
+  p90: number;
+  relRatio: number;
 }
 
 export function mergeKeyStats(
@@ -650,6 +653,11 @@ export function mergeKeyStats(
   let err = 0;
   let latSum = 0;
   let latCount = 0;
+  let p50Sum = 0;
+  let p50Count = 0;
+  let p90Max = 0;
+  let relSum = 0;
+  let relCount = 0;
   for (const ch of matchChars) {
     const st = byKey.get(ch);
     if (!st) {
@@ -658,28 +666,49 @@ export function mergeKeyStats(
     const c = Math.max(0, safeFinite(st.count, 0));
     const e = Math.max(0, safeFinite(st.errorCount, 0));
     const l = safeFinite(st.avgLatencyMs, 0);
+    const p50 = safeFinite(st.p50LatencyMs ?? 0, 0);
+    const p90 = safeFinite(st.p90LatencyMs ?? 0, 0);
+    const rel = safeFinite(st.relativeLatencyRatio ?? 0, 0);
     count += c;
     err += e;
     if (l > 0 && c > 0) {
       latSum += l * c;
       latCount += c;
     }
+    if (p50 > 0 && c > 0) {
+      p50Sum += p50 * c;
+      p50Count += c;
+    }
+    if (p90 > p90Max) {
+      p90Max = p90;
+    }
+    if (rel > 0 && c > 0) {
+      relSum += rel * c;
+      relCount += c;
+    }
   }
   const lat = latCount > 0 ? latSum / latCount : 0;
+  const p50 = p50Count > 0 ? p50Sum / p50Count : lat;
+  const relRatio = relCount > 0 ? relSum / relCount : 0;
   return {
     count,
     err,
     errRate: count > 0 ? err / count : 0,
     lat,
-    hasLatency: latCount > 0 && lat > 0
+    hasLatency: (latCount > 0 && lat > 0) || (p50Count > 0 && p50 > 0),
+    p50,
+    p90: p90Max,
+    relRatio
   };
 }
 
 export type KeyHeatTier = 'empty' | 'good' | 'info' | 'warn' | 'bad' | 'severe';
 
+export type HeatmapMetric = 'errorRate' | 'latency' | 'drag';
+
 export function getKeyHeatTier(
   stat: MergedKeyStat,
-  metric: 'errorRate' | 'latency'
+  metric: HeatmapMetric
 ): KeyHeatTier {
   if (stat.count <= 0) {
     return 'empty';
@@ -690,11 +719,19 @@ export function getKeyHeatTier(
     if (stat.errRate < 0.14) return 'bad';
     return 'severe';
   }
+  if (metric === 'drag') {
+    if (!stat.hasLatency || stat.relRatio <= 0) return 'empty';
+    if (stat.relRatio <= 1.0) return 'good';
+    if (stat.relRatio <= 1.25) return 'info';
+    if (stat.relRatio <= 1.6) return 'warn';
+    return 'severe';
+  }
   if (!stat.hasLatency) {
     return 'empty';
   }
-  if (stat.lat <= 140) return 'good';
-  if (stat.lat <= 240) return 'info';
-  if (stat.lat <= 380) return 'warn';
+  const val = stat.p50 > 0 ? stat.p50 : stat.lat;
+  if (val <= 140) return 'good';
+  if (val <= 240) return 'info';
+  if (val <= 380) return 'warn';
   return 'severe';
 }

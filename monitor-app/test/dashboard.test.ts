@@ -294,23 +294,27 @@ test('KeyboardHeatmap ANSI layout rows sum to exact 15u and zero-latency keys st
   assert.equal(getKeyHeatTier(merged, 'errorRate'), 'bad');
 
   assert.equal(
-    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 120, hasLatency: true }, 'latency'),
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 120, hasLatency: true, p50: 120, p90: 180, relRatio: 0.85 }, 'latency'),
     'good'
   );
   assert.equal(
-    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 200, hasLatency: true }, 'latency'),
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 200, hasLatency: true, p50: 200, p90: 280, relRatio: 1.2 }, 'latency'),
     'info'
   );
   assert.equal(
-    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 320, hasLatency: true }, 'latency'),
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 320, hasLatency: true, p50: 320, p90: 420, relRatio: 1.5 }, 'latency'),
     'warn'
   );
   assert.equal(
-    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 450, hasLatency: true }, 'latency'),
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 450, hasLatency: true, p50: 450, p90: 600, relRatio: 2.0 }, 'latency'),
     'severe'
   );
   assert.equal(
-    getKeyHeatTier({ count: 10, err: 2, errRate: 0.2, lat: 150, hasLatency: true }, 'errorRate'),
+    getKeyHeatTier({ count: 10, err: 2, errRate: 0.2, lat: 150, hasLatency: true, p50: 150, p90: 200, relRatio: 1.0 }, 'errorRate'),
+    'severe'
+  );
+  assert.equal(
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 220, hasLatency: true, p50: 220, p90: 310, relRatio: 1.7 }, 'drag'),
     'severe'
   );
 });

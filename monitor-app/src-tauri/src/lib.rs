@@ -1,5 +1,7 @@
+pub mod coach;
 pub mod db;
 pub mod ingest;
+pub mod pools;
 pub mod progression;
 pub mod stats;
 pub mod sync_client;
@@ -234,6 +236,48 @@ async fn get_wordbank_items(
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         wordbanks::get_wordbank_items(&db, &data_dir, &bank_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_adaptive_coach_plan(
+    state: State<'_, AppState>,
+) -> Result<coach::AdaptiveCoachPlan, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || Ok(coach::build_adaptive_coach_plan(&db)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_confusion_drill(
+    expected: String,
+    actual: String,
+    lines: Option<usize>,
+) -> Result<wordbanks::WordbankData, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(pools::build_confusion_drill(
+            &expected,
+            &actual,
+            lines.unwrap_or(14),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn import_custom_wordbank(
+    state: State<'_, AppState>,
+    name: String,
+    content: String,
+    mode: String,
+) -> Result<wordbanks::WordbankMeta, String> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        wordbanks::import_custom_wordbank(&data_dir, &name, &content, &mode)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -491,6 +535,9 @@ pub fn run() {
             clear_history,
             list_wordbanks,
             get_wordbank_items,
+            get_adaptive_coach_plan,
+            get_confusion_drill,
+            import_custom_wordbank,
             ingest_local_events,
             get_progression,
             claim_daily_checkin,

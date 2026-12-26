@@ -60,6 +60,9 @@ export interface KeyStat {
   errorRate: number;
   firstTryRate: number;
   avgLatencyMs: number;
+  p50LatencyMs?: number;
+  p90LatencyMs?: number;
+  relativeLatencyRatio?: number;
   finger: string;
 }
 
@@ -70,6 +73,18 @@ export interface FingerStat {
   errorCount: number;
   errorRate: number;
   avgLatencyMs: number;
+  p50LatencyMs?: number;
+  dragScore?: number;
+}
+
+export interface ConfusionPairStat {
+  expected: string;
+  actual: string;
+  count: number;
+  keyErrorShare: number;
+  expectedFinger: string;
+  actualFinger: string;
+  category: string;
 }
 
 export interface ShiftComboStat {
@@ -93,6 +108,13 @@ export interface FingerKeyStats {
   fingers: FingerStat[];
   shiftCombos: ShiftComboStat[];
   bigrams: BigramStat[];
+  globalP50LatencyMs?: number;
+  globalP90LatencyMs?: number;
+  consistency?: number | null;
+  ikiP50Ms?: number;
+  ikiP90Ms?: number;
+  confusionPairs?: ConfusionPairStat[];
+  keyConfusions?: Record<string, ConfusionPairStat[]>;
 }
 
 export interface WordbankStat {
@@ -138,6 +160,9 @@ export interface SessionSummaryRow {
   accuracy: number;
   keystrokeAccuracy: number;
   linesCount: number;
+  consistency?: number | null;
+  ikiP50Ms?: number;
+  ikiP90Ms?: number;
 }
 
 export interface LineDetailRow {
@@ -486,6 +511,7 @@ export interface PromptToken {
   keys: string;
   kind: 'zh' | 'en' | 'num' | 'punct' | 'space';
   pinyin?: string;
+  gloss?: string;
 }
 
 export interface WordbankItem {
@@ -501,6 +527,28 @@ export interface WordbankMeta {
   mode: 'zh' | 'en' | 'mixed';
   itemCount: number;
   description: string;
+  layer?: 'muscle' | 'vocab' | 'corpus' | 'dynamic' | string;
+  hasGloss?: boolean;
+}
+
+export interface AdaptiveCoachStage {
+  id: string;
+  label: string;
+  bankId: string;
+  targetLines: number;
+  tip: string;
+  reason: string;
+}
+
+export interface AdaptiveCoachPlan {
+  isColdStart: boolean;
+  sampledKeystrokes: number;
+  globalP50Ms: number;
+  weakFingers: string[];
+  slowKeys: string[];
+  topConfusion: { expected: string; actual: string; count: number } | null;
+  diagnosisBullets: string[];
+  stages: AdaptiveCoachStage[];
 }
 
 export interface WordbankData {
@@ -515,6 +563,7 @@ export interface PracticePrefs {
   showHands: boolean;
   activeHandOnly: boolean;
   showPinyin: boolean;
+  showGloss?: boolean;
   soundEnabled: boolean;
   soundVolume?: number;
   soundProfile?: SoundProfile;

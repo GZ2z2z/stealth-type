@@ -147,6 +147,9 @@ uv run monitor-app/scripts/sync_wordbanks.py --check
 - [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords)（MIT）：中英文高频日常词汇
 - [fxsjy/jieba](https://github.com/fxsjy/jieba)（MIT）：中文词频参考
 - [pwxcoo/chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua)（MIT）：常用成语与拼音标注
+- [skywind3000/ECDICT](https://github.com/skywind3000/ECDICT)（MIT）：英汉释义与考试/词频分级标签
+- [chinese-poetry/chinese-poetry](https://github.com/chinese-poetry/chinese-poetry)（MIT）：唐诗三百首与宋词三百首语料
+- [quotable-io/data](https://github.com/quotable-io/data)（源自 MIT 项目 `lukePeavey/quotable`）：英文名言 Quotes 语料
 - [lzw10168/sentence-structure](https://github.com/lzw10168/sentence-structure)（CC BY 4.0）：日常中英双语例句
 - [mozillazg/pypinyin](https://github.com/mozillazg/python-pinyin)（MIT）：中文短句声调拼音生成
 

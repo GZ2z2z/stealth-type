@@ -49,6 +49,32 @@ fn bank_display_name(bank_id: &str) -> &'static str {
         "numbers-symbols" => "数字与符号",
         "mixed-all" => "综合混打",
         "weak-drill" => "强化弱项",
+        "full-benchmark" => "全面测试",
+        "en-ngrams" => "英文高频组合",
+        "zh-pinyin-contrast" => "中文易混声韵母",
+        "en-top-200" => "英文 Top 200",
+        "en-top-1k" => "英文 Top 1000",
+        "en-top-5k" => "英文 Top 5000",
+        "en-top-10k" => "英文 Top 10k",
+        "en-top-25k" => "英文 Top 25k",
+        "en-top-50k" => "英文全量 50k",
+        "en-cet4" => "四级 CET-4",
+        "en-cet6" => "六级 CET-6",
+        "en-ky" => "考研英语",
+        "en-ielts" => "雅思 IELTS",
+        "en-toefl" => "托福 TOEFL",
+        "en-gre" => "GRE 词汇",
+        "en-business" => "商务职场英语",
+        "en-double" => "双字母高频词",
+        "en-misspelled" => "易拼错难词",
+        "en-dev-vocab" => "编程与命名风格",
+        "zh-chars-3500" => "常用规范单字",
+        "zh-words-5k" => "中文常用 5k",
+        "zh-words-25k" => "中文进阶 25k",
+        "zh-words-50k" => "中文全量词海",
+        "zh-idioms" => "万条四字成语",
+        "en-quotes" => "英文名言 Quotes",
+        "zh-poetry" => "唐诗宋词名句",
         _ => "自定义词库",
     }
 }
@@ -123,6 +149,9 @@ pub struct KeyStat {
     pub error_rate: f64,
     pub first_try_rate: f64,
     pub avg_latency_ms: f64,
+    pub p50_latency_ms: f64,
+    pub p90_latency_ms: f64,
+    pub relative_latency_ratio: f64,
     pub finger: String,
 }
 
@@ -135,6 +164,20 @@ pub struct FingerStat {
     pub error_count: i64,
     pub error_rate: f64,
     pub avg_latency_ms: f64,
+    pub p50_latency_ms: f64,
+    pub drag_score: f64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfusionPairStat {
+    pub expected: String,
+    pub actual: String,
+    pub count: i64,
+    pub key_error_share: f64,
+    pub expected_finger: String,
+    pub actual_finger: String,
+    pub category: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -164,6 +207,13 @@ pub struct FingerKeyStats {
     pub fingers: Vec<FingerStat>,
     pub shift_combos: Vec<ShiftComboStat>,
     pub bigrams: Vec<BigramStat>,
+    pub global_p50_latency_ms: f64,
+    pub global_p90_latency_ms: f64,
+    pub consistency: Option<f64>,
+    pub iki_p50_ms: f64,
+    pub iki_p90_ms: f64,
+    pub confusion_pairs: Vec<ConfusionPairStat>,
+    pub key_confusions: HashMap<String, Vec<ConfusionPairStat>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -217,6 +267,9 @@ pub struct SessionSummaryRow {
     pub accuracy: f64,
     pub keystroke_accuracy: f64,
     pub lines_count: i64,
+    pub consistency: Option<f64>,
+    pub iki_p50_ms: f64,
+    pub iki_p90_ms: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -841,6 +894,241 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
     })
 }
 
+fn base_physical_key(ch: char) -> char {
+    match ch {
+        '~' => '`',
+        '!' => '1',
+        '@' => '2',
+        '#' => '3',
+        '$' => '4',
+        '%' => '5',
+        '^' => '6',
+        '&' => '7',
+        '*' => '8',
+        '(' => '9',
+        ')' => '0',
+        '_' => '-',
+        '+' => '=',
+        '{' => '[',
+        '}' => ']',
+        '|' => '\\',
+        ':' => ';',
+        '"' => '\'',
+        '<' => ',',
+        '>' => '.',
+        '?' => '/',
+        other => other.to_ascii_lowercase(),
+    }
+}
+
+fn ansi_key_info(ch: char) -> Option<(f64, f64, &'static str)> {
+    let base = base_physical_key(ch);
+    let info = match base {
+        '`' => (0.0, 0.0, "左1"),
+        '1' => (0.0, 1.0, "左1"),
+        '2' => (0.0, 2.0, "左2"),
+        '3' => (0.0, 3.0, "左3"),
+        '4' => (0.0, 4.0, "左4"),
+        '5' => (0.0, 5.0, "左4"),
+        '6' => (0.0, 6.0, "右2"),
+        '7' => (0.0, 7.0, "右2"),
+        '8' => (0.0, 8.0, "右3"),
+        '9' => (0.0, 9.0, "右4"),
+        '0' => (0.0, 10.0, "右5"),
+        '-' => (0.0, 11.0, "右5"),
+        '=' => (0.0, 12.0, "右5"),
+        'q' => (1.0, 1.5, "左1"),
+        'w' => (1.0, 2.5, "左2"),
+        'e' => (1.0, 3.5, "左3"),
+        'r' => (1.0, 4.5, "左4"),
+        't' => (1.0, 5.5, "左4"),
+        'y' => (1.0, 6.5, "右2"),
+        'u' => (1.0, 7.5, "右2"),
+        'i' => (1.0, 8.5, "右3"),
+        'o' => (1.0, 9.5, "右4"),
+        'p' => (1.0, 10.5, "右5"),
+        '[' => (1.0, 11.5, "右5"),
+        ']' => (1.0, 12.5, "右5"),
+        '\\' => (1.0, 13.5, "右5"),
+        'a' => (2.0, 1.75, "左1"),
+        's' => (2.0, 2.75, "左2"),
+        'd' => (2.0, 3.75, "左3"),
+        'f' => (2.0, 4.75, "左4"),
+        'g' => (2.0, 5.75, "左4"),
+        'h' => (2.0, 6.75, "右2"),
+        'j' => (2.0, 7.75, "右2"),
+        'k' => (2.0, 8.75, "右3"),
+        'l' => (2.0, 9.75, "右4"),
+        ';' => (2.0, 10.75, "右5"),
+        '\'' => (2.0, 11.75, "右5"),
+        'z' => (3.0, 2.25, "左1"),
+        'x' => (3.0, 3.25, "左2"),
+        'c' => (3.0, 4.25, "左3"),
+        'v' => (3.0, 5.25, "左4"),
+        'b' => (3.0, 6.25, "左4"),
+        'n' => (3.0, 7.25, "右2"),
+        'm' => (3.0, 8.25, "右2"),
+        ',' => (3.0, 9.25, "右3"),
+        '.' => (3.0, 10.25, "右4"),
+        '/' => (3.0, 11.25, "右5"),
+        ' ' => (4.0, 6.5, "右1"),
+        _ => return None,
+    };
+    Some(info)
+}
+
+fn mirror_finger(code: &str) -> Option<&'static str> {
+    match code {
+        "左1" => Some("右5"),
+        "左2" => Some("右4"),
+        "左3" => Some("右3"),
+        "左4" => Some("右2"),
+        "右2" => Some("左4"),
+        "右3" => Some("左3"),
+        "右4" => Some("左2"),
+        "右5" => Some("左1"),
+        _ => None,
+    }
+}
+
+pub(crate) fn percentile_sorted(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    if sorted.len() == 1 {
+        return sorted[0];
+    }
+    let idx = p.clamp(0.0, 1.0) * ((sorted.len() - 1) as f64);
+    let lo = idx.floor() as usize;
+    let hi = idx.ceil() as usize;
+    let frac = idx - lo as f64;
+    sorted[lo] * (1.0 - frac) + sorted[hi] * frac
+}
+
+/// Monkeytype kogasa mapping over per-second raw speed CV (stddev / mean).
+pub(crate) fn compute_consistency_score(buckets: &[f64]) -> Option<f64> {
+    if buckets.len() < 2 {
+        return None;
+    }
+    let n = buckets.len() as f64;
+    let mean = buckets.iter().sum::<f64>() / n;
+    if mean <= 0.0 || !mean.is_finite() {
+        return None;
+    }
+    let variance = buckets
+        .iter()
+        .map(|v| {
+            let d = v - mean;
+            d * d
+        })
+        .sum::<f64>()
+        / n;
+    let cv = variance.sqrt() / mean;
+    let mapped = 100.0 * (1.0 - (cv + cv.powi(3) / 3.0 + cv.powi(5) / 5.0).tanh());
+    Some((mapped.clamp(0.0, 100.0) * 10.0).round() / 10.0)
+}
+
+/// Given chronological `(ts_ms, latency_ms)` samples within a single session,
+/// returns `(consistency_pct, iki_p50_ms, iki_p90_ms)`.
+pub(crate) fn compute_session_consistency(samples: &[(i64, i64)]) -> (Option<f64>, f64, f64) {
+    if samples.is_empty() {
+        return (None, 0.0, 0.0);
+    }
+    let mut ikis: Vec<f64> = samples
+        .iter()
+        .filter(|(_, lat)| *lat > 0 && *lat <= 2000)
+        .map(|(_, lat)| *lat as f64)
+        .collect();
+    ikis.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p50 = percentile_sorted(&ikis, 0.5).round();
+    let p90 = percentile_sorted(&ikis, 0.9).round();
+
+    let mut min_ts = i64::MAX;
+    let mut max_ts = i64::MIN;
+    for &(ts, _) in samples {
+        if ts < min_ts {
+            min_ts = ts;
+        }
+        if ts > max_ts {
+            max_ts = ts;
+        }
+    }
+    if max_ts <= min_ts {
+        return (None, p50, p90);
+    }
+    // Split contiguous active typing into 1s windows, skipping >2s pauses so breaks
+    // between lines do not artificially tank rhythm consistency.
+    let mut ordered: Vec<i64> = samples.iter().map(|&(ts, _)| ts).collect();
+    ordered.sort_unstable();
+    let mut active_sec_counts: Vec<f64> = Vec::new();
+    let mut cur_sec = 0i64;
+    let mut cur_count = 0f64;
+    let mut elapsed_ms = 0i64;
+    let mut prev_ts = ordered[0];
+    for ts in ordered {
+        let gap = (ts - prev_ts).max(0);
+        if gap <= 2000 {
+            elapsed_ms += gap;
+        } else {
+            // Pause boundary: start a new active second cleanly
+            if cur_count > 0.0 {
+                active_sec_counts.push(cur_count * 60.0);
+            }
+            cur_sec += 1;
+            cur_count = 0.0;
+            elapsed_ms = cur_sec * 1000;
+        }
+        let sec = elapsed_ms / 1000;
+        if sec != cur_sec {
+            if cur_count > 0.0 {
+                active_sec_counts.push(cur_count * 60.0);
+            }
+            cur_sec = sec;
+            cur_count = 0.0;
+        }
+        cur_count += 1.0;
+        prev_ts = ts;
+    }
+    if cur_count >= 1.0 && !active_sec_counts.is_empty() {
+        // Include trailing partial second only if it's representative (>= 2 keys)
+        if cur_count >= 2.0 {
+            active_sec_counts.push(cur_count * 60.0);
+        }
+    }
+    let consistency = compute_consistency_score(&active_sec_counts);
+    (consistency, p50, p90)
+}
+
+pub(crate) fn classify_confusion(
+    expected: &str,
+    actual: &str,
+    possible_shift_miss: bool,
+) -> &'static str {
+    let exp_ch = expected.chars().next();
+    let act_ch = actual.chars().next();
+    if possible_shift_miss {
+        return "漏按 Shift";
+    }
+    if let (Some(e), Some(a)) = (exp_ch, act_ch) {
+        if e != a && base_physical_key(e) == base_physical_key(a) {
+            return "漏按 Shift";
+        }
+        if let (Some((er, ec, ef)), Some((ar, ac, af))) = (ansi_key_info(e), ansi_key_info(a)) {
+            if ef == af {
+                return "同指滑偏";
+            }
+            let dist = ((er - ar).powi(2) + (ec - ac).powi(2)).sqrt();
+            if dist <= 1.55 {
+                return "邻键误触";
+            }
+            if mirror_finger(ef) == Some(af) && (er - ar).abs() < 0.01 {
+                return "左右镜像";
+            }
+        }
+    }
+    "其他错敲"
+}
+
 pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<FingerKeyStats, String> {
     let today = Local::now().date_naive();
     let since = range_days
@@ -882,10 +1170,135 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
                     1.0
                 },
                 avg_latency_ms: lat.unwrap_or(0.0).round(),
+                p50_latency_ms: 0.0,
+                p90_latency_ms: 0.0,
+                relative_latency_ratio: 0.0,
             })
         })
         .map_err(|e| e.to_string())?;
-    let keys: Vec<KeyStat> = key_rows.flatten().collect();
+    let mut keys: Vec<KeyStat> = key_rows.flatten().collect();
+
+    // Collect recent latency samples + error confusion pairs in a single bounded pass
+    let mut global_lats: Vec<f64> = Vec::new();
+    let mut key_lats: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut finger_lats: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut confusion_counts: HashMap<(String, String), (i64, i64, String)> = HashMap::new();
+    let mut session_samples: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+    {
+        let mut s_stmt = conn
+            .prepare(
+                "SELECT session_id, ts, expected, actual, correct, finger, possible_shift_miss, latency_ms
+                 FROM keystrokes
+                 WHERE ts >= ?1
+                 ORDER BY ts DESC
+                 LIMIT 30000",
+            )
+            .map_err(|e| e.to_string())?;
+        let s_rows = s_stmt
+            .query_map(params![since], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for (sid, ts, exp, act, correct, finger, shift_miss, lat) in s_rows.flatten() {
+            if lat > 0 && lat <= 2000 {
+                let lf = lat as f64;
+                global_lats.push(lf);
+                key_lats.entry(exp.clone()).or_default().push(lf);
+                finger_lats.entry(finger.clone()).or_default().push(lf);
+            }
+            if correct == 0 && !exp.is_empty() && !act.is_empty() && exp != act {
+                let entry = confusion_counts
+                    .entry((exp, act))
+                    .or_insert_with(|| (0, 0, finger));
+                entry.0 += 1;
+                if shift_miss != 0 {
+                    entry.1 += 1;
+                }
+            }
+            session_samples.entry(sid).or_default().push((ts, lat));
+        }
+    }
+    global_lats.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let global_p50_latency_ms = percentile_sorted(&global_lats, 0.5).round();
+    let global_p90_latency_ms = percentile_sorted(&global_lats, 0.9).round();
+
+    for ks in &mut keys {
+        if let Some(vals) = key_lats.get_mut(&ks.key) {
+            vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            ks.p50_latency_ms = percentile_sorted(vals, 0.5).round();
+            ks.p90_latency_ms = percentile_sorted(vals, 0.9).round();
+            if global_p50_latency_ms > 0.0 && ks.p50_latency_ms > 0.0 {
+                ks.relative_latency_ratio =
+                    ((ks.p50_latency_ms / global_p50_latency_ms) * 100.0).round() / 100.0;
+            }
+        }
+    }
+
+    // Aggregate weighted session consistency across sampled sessions
+    let mut weighted_cons = 0.0f64;
+    let mut total_cons_w = 0.0f64;
+    for samples in session_samples.values() {
+        if samples.len() >= 10 {
+            if let (Some(c), _, _) = compute_session_consistency(samples) {
+                let w = samples.len() as f64;
+                weighted_cons += c * w;
+                total_cons_w += w;
+            }
+        }
+    }
+    let consistency = if total_cons_w > 0.0 {
+        Some(((weighted_cons / total_cons_w) * 10.0).round() / 10.0)
+    } else {
+        None
+    };
+
+    // Build global & per-key confusion pairs
+    let mut errors_by_key: HashMap<String, i64> = HashMap::new();
+    for ((exp, _), (cnt, _, _)) in &confusion_counts {
+        *errors_by_key.entry(exp.clone()).or_insert(0) += *cnt;
+    }
+    let mut all_confusions: Vec<ConfusionPairStat> = confusion_counts
+        .into_iter()
+        .map(|((exp, act), (cnt, shift_miss_cnt, exp_finger))| {
+            let denom = errors_by_key.get(&exp).copied().unwrap_or(cnt).max(1);
+            let act_finger = act
+                .chars()
+                .next()
+                .and_then(ansi_key_info)
+                .map(|(_, _, f)| f.to_string())
+                .unwrap_or_else(|| "未知".to_string());
+            let category = classify_confusion(&exp, &act, shift_miss_cnt * 2 >= cnt).to_string();
+            ConfusionPairStat {
+                expected: exp,
+                actual: act,
+                count: cnt,
+                key_error_share: cnt as f64 / denom as f64,
+                expected_finger: exp_finger,
+                actual_finger: act_finger,
+                category,
+            }
+        })
+        .collect();
+    all_confusions.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.expected.cmp(&b.expected)));
+
+    let mut key_confusions: HashMap<String, Vec<ConfusionPairStat>> = HashMap::new();
+    for pair in &all_confusions {
+        let bucket = key_confusions.entry(pair.expected.clone()).or_default();
+        if bucket.len() < 5 {
+            bucket.push(pair.clone());
+        }
+    }
+    let mut confusion_pairs = all_confusions;
+    confusion_pairs.truncate(20);
 
     // 10-finger main bars: ALWAYS attributed to base target finger
     let mut f_map: HashMap<String, (i64, i64, f64)> = HashMap::new();
@@ -917,17 +1330,37 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
         .iter()
         .map(|code| {
             let (cnt, err, lat) = f_map.get(*code).copied().unwrap_or((0, 0, 0.0));
+            let err_rate = if cnt > 0 {
+                err as f64 / cnt as f64
+            } else {
+                0.0
+            };
+            let p50 = finger_lats
+                .get_mut(*code)
+                .map(|vals| {
+                    vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    percentile_sorted(vals, 0.5).round()
+                })
+                .unwrap_or(0.0);
+            let rel_excess = if global_p50_latency_ms > 0.0 && p50 > 0.0 {
+                ((p50 / global_p50_latency_ms) - 1.0).max(0.0)
+            } else {
+                0.0
+            };
+            let drag_score = if cnt > 0 {
+                ((err_rate * 100.0 * 1.4 + rel_excess * 100.0 * 0.8) * 10.0).round() / 10.0
+            } else {
+                0.0
+            };
             FingerStat {
                 code: (*code).to_string(),
                 name: finger_name(code).to_string(),
                 count: cnt,
                 error_count: err,
-                error_rate: if cnt > 0 {
-                    err as f64 / cnt as f64
-                } else {
-                    0.0
-                },
+                error_rate: err_rate,
                 avg_latency_ms: lat.round(),
+                p50_latency_ms: p50,
+                drag_score,
             }
         })
         .collect();
@@ -1123,6 +1556,13 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
         fingers,
         shift_combos,
         bigrams,
+        global_p50_latency_ms,
+        global_p90_latency_ms,
+        consistency,
+        iki_p50_ms: global_p50_latency_ms,
+        iki_p90_ms: global_p90_latency_ms,
+        confusion_pairs,
+        key_confusions,
     })
 }
 
@@ -1295,9 +1735,12 @@ fn query_sessions(
             accuracy: r.get(13)?,
             keystroke_accuracy: r.get(14)?,
             lines_count: r.get(15)?,
+            consistency: None,
+            iki_p50_ms: 0.0,
+            iki_p90_ms: 0.0,
         })
     };
-    let collected: Vec<SessionSummaryRow> = if let Some(lim) = limit {
+    let mut collected: Vec<SessionSummaryRow> = if let Some(lim) = limit {
         stmt.query_map(params![lim, offset], map_row)
             .map_err(|e| e.to_string())?
             .flatten()
@@ -1308,6 +1751,45 @@ fn query_sessions(
             .flatten()
             .collect()
     };
+
+    // Single batched query to attach consistency & IKI P50/P90 per returned session.
+    if !collected.is_empty() {
+        let placeholders = collected
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(",");
+        let ks_sql = format!(
+            "SELECT session_id, ts, latency_ms FROM keystrokes WHERE session_id IN ({})",
+            placeholders
+        );
+        if let Ok(mut ks_stmt) = conn.prepare(&ks_sql) {
+            let params_vec: Vec<&dyn rusqlite::ToSql> = collected
+                .iter()
+                .map(|s| &s.id as &dyn rusqlite::ToSql)
+                .collect();
+            let mut per_sess: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+            if let Ok(rows) = ks_stmt.query_map(params_vec.as_slice(), |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            }) {
+                for (sid, ts, lat) in rows.flatten() {
+                    per_sess.entry(sid).or_default().push((ts, lat));
+                }
+            }
+            for s in &mut collected {
+                if let Some(samples) = per_sess.get(&s.id) {
+                    let (cons, p50, p90) = compute_session_consistency(samples);
+                    s.consistency = cons;
+                    s.iki_p50_ms = p50;
+                    s.iki_p90_ms = p90;
+                }
+            }
+        }
+    }
     Ok(collected)
 }
 
@@ -1741,5 +2223,86 @@ mod tests {
         let wb = get_wordbank_stats(&db).unwrap();
         let custom = wb.banks.iter().find(|b| b.bank_id == "my-custom").unwrap();
         assert_eq!(custom.bank_name, "我的自定义");
+    }
+
+    #[test]
+    fn phase1_consistency_latency_percentiles_and_confusion_matrix() {
+        assert_eq!(percentile_sorted(&[], 0.5), 0.0);
+        assert_eq!(percentile_sorted(&[100.0, 200.0, 300.0], 0.5), 200.0);
+        assert!((percentile_sorted(&[100.0, 200.0, 300.0, 400.0], 0.9) - 370.0).abs() < 0.01);
+
+        let steady = compute_consistency_score(&[250.0, 250.0, 250.0, 250.0]).unwrap();
+        let erratic = compute_consistency_score(&[100.0, 400.0, 120.0, 380.0]).unwrap();
+        assert_eq!(steady, 100.0);
+        assert!(erratic < 55.0, "expected erratic < 55, got {}", erratic);
+
+        assert_eq!(classify_confusion("o", "p", false), "邻键误触");
+        assert_eq!(classify_confusion("f", "j", false), "左右镜像");
+        assert_eq!(classify_confusion("e", "d", false), "同指滑偏");
+        assert_eq!(classify_confusion("$", "4", true), "漏按 Shift");
+
+        let db = AppDb::open_memory().unwrap();
+        let now = Local::now().timestamp_millis();
+        crate::ingest::ingest_events_batch_with_source(
+            &db,
+            &[
+                serde_json::json!({
+                    "id": "ps1", "ts": now - 6000, "sessionId": "s-p1", "epoch": 0,
+                    "type": "session_start", "bankId": "en-common", "bankName": "英文常用",
+                    "languageId": "stealthtype-studio"
+                }),
+                serde_json::json!({
+                    "id": "pk1", "ts": now - 5800, "sessionId": "s-p1", "epoch": 0,
+                    "type": "keystroke", "bankId": "en-common", "lineId": "lp1", "idx": 0,
+                    "expected": "o", "actual": "p", "correct": false, "wasCorrected": false,
+                    "finger": "右4", "shiftFinger": null, "possibleShiftMiss": false,
+                    "latencyMs": 260, "bigram": null, "sameFinger": false
+                }),
+                serde_json::json!({
+                    "id": "pk2", "ts": now - 5500, "sessionId": "s-p1", "epoch": 0,
+                    "type": "keystroke", "bankId": "en-common", "lineId": "lp1", "idx": 0,
+                    "expected": "o", "actual": "p", "correct": false, "wasCorrected": false,
+                    "finger": "右4", "shiftFinger": null, "possibleShiftMiss": false,
+                    "latencyMs": 240, "bigram": null, "sameFinger": false
+                }),
+                serde_json::json!({
+                    "id": "pk3", "ts": now - 5200, "sessionId": "s-p1", "epoch": 0,
+                    "type": "keystroke", "bankId": "en-common", "lineId": "lp1", "idx": 0,
+                    "expected": "o", "actual": "o", "correct": true, "wasCorrected": true,
+                    "finger": "右4", "shiftFinger": null, "possibleShiftMiss": false,
+                    "latencyMs": 140, "bigram": null, "sameFinger": false
+                }),
+                serde_json::json!({
+                    "id": "pk4", "ts": now - 4000, "sessionId": "s-p1", "epoch": 0,
+                    "type": "keystroke", "bankId": "en-common", "lineId": "lp1", "idx": 1,
+                    "expected": "f", "actual": "f", "correct": true, "wasCorrected": false,
+                    "finger": "左4", "shiftFinger": null, "possibleShiftMiss": false,
+                    "latencyMs": 120, "bigram": "of", "sameFinger": false
+                }),
+                serde_json::json!({
+                    "id": "pl1", "ts": now - 3500, "sessionId": "s-p1", "epoch": 0,
+                    "type": "line_complete", "bankId": "en-common", "lineId": "lp1",
+                    "promptText": "of", "targetText": "of", "charCount": 2, "hanziCount": 0,
+                    "totalKeystrokes": 4, "errorCount": 2, "correctedCount": 1,
+                    "durationMs": 1800, "cpm": 66.7, "wpm": 13.3,
+                    "accuracy": 0.5, "keystrokeAccuracy": 0.5, "avgErrorLagChars": 1.0
+                }),
+            ],
+            false,
+        )
+        .unwrap();
+
+        let fk = get_finger_key_stats(&db, None).unwrap();
+        assert!(fk.global_p50_latency_ms > 0.0);
+        assert_eq!(fk.confusion_pairs.len(), 1);
+        assert_eq!(fk.confusion_pairs[0].expected, "o");
+        assert_eq!(fk.confusion_pairs[0].actual, "p");
+        assert_eq!(fk.confusion_pairs[0].count, 2);
+        assert_eq!(fk.confusion_pairs[0].category, "邻键误触");
+        assert!(fk.key_confusions.contains_key("o"));
+
+        let sessions = get_sessions(&db, 10, 0).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert!(sessions[0].iki_p50_ms > 0.0);
     }
 }

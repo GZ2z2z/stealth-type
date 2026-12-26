@@ -62,6 +62,8 @@ pub struct PromptToken {
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinyin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -81,6 +83,10 @@ pub struct WordbankMeta {
     pub mode: String,
     pub item_count: usize,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_gloss: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -118,6 +124,7 @@ struct RawToken {
     keys: Option<String>,
     kind: Option<String>,
     pinyin: Option<String>,
+    gloss: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,11 +356,16 @@ fn normalize_raw_item(raw: RawItem, mode: &str) -> Option<WordbankItem> {
                     .pinyin
                     .map(|p| p.trim().to_string())
                     .filter(|p| !p.is_empty());
+                let gloss = rt
+                    .gloss
+                    .map(|g| g.trim().to_string())
+                    .filter(|g| !g.is_empty());
                 tokens.push(PromptToken {
                     display,
                     keys,
                     kind,
                     pinyin,
+                    gloss,
                 });
             }
             return make_item_from_tokens(tokens);
@@ -373,6 +385,7 @@ fn normalize_raw_item(raw: RawItem, mode: &str) -> Option<WordbankItem> {
                 keys: " ".to_string(),
                 kind: "space".to_string(),
                 pinyin: None,
+                gloss: None,
             });
             continue;
         }
@@ -400,6 +413,7 @@ fn normalize_raw_item(raw: RawItem, mode: &str) -> Option<WordbankItem> {
             keys: mapped,
             kind: kind.to_string(),
             pinyin: None,
+            gloss: None,
         });
     }
     make_item_from_tokens(tokens)
@@ -1018,6 +1032,7 @@ fn build_combo_lines(
                         keys: ",".to_string(),
                         kind: "punct".to_string(),
                         pinyin: None,
+                        gloss: None,
                     });
                 } else {
                     line_tokens.push(PromptToken {
@@ -1025,6 +1040,7 @@ fn build_combo_lines(
                         keys: " ".to_string(),
                         kind: "space".to_string(),
                         pinyin: None,
+                        gloss: None,
                     });
                 }
             }
@@ -1299,10 +1315,111 @@ fn get_or_build_weak_drill(
     (bank, summary)
 }
 
+fn builtin_layer(bank_id: &str) -> &'static str {
+    match bank_id {
+        "num-pure" | "sym-pure" | "num-ladder" | "pinky-symbols" | "right-shift" | "left-shift" => {
+            "muscle"
+        }
+        "zh-words" | "en-words" | "punct-zh-en" | "numbers-symbols" => "vocab",
+        "weak-drill" | "full-benchmark" => "dynamic",
+        _ => "corpus",
+    }
+}
+
+pub fn import_custom_wordbank(
+    data_dir: &Path,
+    name: &str,
+    content: &str,
+    mode: &str,
+) -> Result<WordbankMeta, String> {
+    let clean_name = name.trim();
+    if clean_name.is_empty() {
+        return Err("词库名称不能为空".to_string());
+    }
+    let clean_mode = match mode.trim() {
+        "zh" => "zh",
+        "mixed" => "mixed",
+        _ => "en",
+    };
+    let mut items = Vec::new();
+    for raw_line in content.lines() {
+        let line = raw_line
+            .replace('\t', "  ")
+            .replace(['\u{2018}', '\u{2019}'], "'")
+            .replace(['\u{201c}', '\u{201d}'], "\"")
+            .trim()
+            .to_string();
+        if line.len() < 4 {
+            continue;
+        }
+        // Slice long lines cleanly into ~72-char segments while preserving ASCII safety
+        let chars: Vec<char> = line.chars().collect();
+        let mut start = 0usize;
+        while start < chars.len() && items.len() < 500 {
+            let end = (start + 72).min(chars.len());
+            let chunk: String = chars[start..end].iter().collect();
+            let trimmed = chunk.trim();
+            if trimmed.len() >= 4 && trimmed.is_ascii() {
+                items.push(serde_json::json!({ "text": trimmed }));
+            }
+            start = end;
+        }
+        if items.len() >= 500 {
+            break;
+        }
+    }
+    if items.is_empty() {
+        return Err("未解析到可用的练习文本行（目前仅支持纯 ASCII 文本/代码/Markdown 行导入）".to_string());
+    }
+    let slug: String = clean_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(24)
+        .collect();
+    let id = format!(
+        "custom-{}-{}",
+        if slug.is_empty() { "import" } else { &slug },
+        &uuid::Uuid::new_v4().simple().to_string()[..6]
+    );
+    let wb_dir = data_dir.join("wordbanks");
+    fs::create_dir_all(&wb_dir).map_err(|e| e.to_string())?;
+    let payload = serde_json::json!({
+        "id": id,
+        "name": clean_name,
+        "mode": clean_mode,
+        "description": format!("本地导入 · {} 行", items.len()),
+        "items": items,
+    });
+    let dest = wb_dir.join(format!("{}.json", id));
+    fs::write(
+        &dest,
+        serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(WordbankMeta {
+        id,
+        name: clean_name.to_string(),
+        mode: clean_mode.to_string(),
+        item_count: items.len(),
+        description: format!("本地导入 · {} 行", items.len()),
+        layer: Some("dynamic".to_string()),
+        has_gloss: Some(false),
+    })
+}
+
 pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
     let (banks_map, custom_fp) = load_static_banks_map(data_dir);
     let (weak_bank, weak_desc) = get_or_build_weak_drill(db, data_dir, &banks_map, &custom_fp);
-    let mut metas = Vec::with_capacity(banks_map.len() + 1);
+    let mut metas = Vec::with_capacity(banks_map.len() + crate::pools::POOL_BANK_SPECS.len() + 2);
     let mut seen = HashSet::new();
 
     for id in BANK_ORDER {
@@ -1314,6 +1431,8 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
                 mode: weak_bank.mode.clone(),
                 item_count: weak_bank.items.len(),
                 description: weak_desc.clone(),
+                layer: Some("dynamic".to_string()),
+                has_gloss: Some(false),
             });
         } else if let Some(bank) = banks_map.get(id) {
             seen.insert(id);
@@ -1326,7 +1445,29 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
                     .description
                     .clone()
                     .unwrap_or_else(|| builtin_description(&bank.id).to_string()),
+                layer: Some(builtin_layer(&bank.id).to_string()),
+                has_gloss: Some(false),
             });
+        }
+    }
+
+    // Dynamic full-benchmark entry
+    seen.insert("full-benchmark");
+    metas.push(WordbankMeta {
+        id: "full-benchmark".to_string(),
+        name: "全面测试".to_string(),
+        mode: "mixed".to_string(),
+        item_count: 20,
+        description: "跨全库随机抽样（词池/名言/诗词/中英混排/代码/数符/Shift），出具诊断报告"
+            .to_string(),
+        layer: Some("dynamic".to_string()),
+        has_gloss: Some(true),
+    });
+
+    // Dual-engine compressed pools (118,822+ entries)
+    for meta in crate::pools::list_pool_metas() {
+        if !seen.contains(meta.id.as_str()) {
+            metas.push(meta);
         }
     }
 
@@ -1346,6 +1487,8 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
                 .description
                 .clone()
                 .unwrap_or_else(|| builtin_description(&bank.id).to_string()),
+            layer: Some("dynamic".to_string()),
+            has_gloss: Some(false),
         });
     }
     metas
@@ -1360,6 +1503,13 @@ pub fn get_wordbank_items(
     if bank_id == "weak-drill" {
         let (weak_bank, _) = get_or_build_weak_drill(db, data_dir, &banks_map, &custom_fp);
         return Ok(weak_bank.as_ref().clone());
+    }
+    if bank_id == "full-benchmark" {
+        return Ok(crate::pools::build_full_benchmark(&banks_map, 20));
+    }
+    if crate::pools::pool_spec(bank_id).is_some() {
+        return crate::pools::build_pool_bank(bank_id, 40)
+            .ok_or_else(|| format!("加载词池失败: {}", bank_id));
     }
     banks_map
         .get(bank_id)
@@ -1389,7 +1539,8 @@ mod tests {
         assert_eq!(builtins.len(), 16);
 
         let metas = list_wordbanks(&db, &dir);
-        assert_eq!(metas.len(), 17);
+        let expected_total = 17 + 1 + crate::pools::POOL_BANK_SPECS.len();
+        assert_eq!(metas.len(), expected_total);
         let first_seven: Vec<&str> = metas.iter().take(7).map(|m| m.id.as_str()).collect();
         assert_eq!(
             first_seven,
@@ -1411,7 +1562,11 @@ mod tests {
                 meta.id
             );
             let data = get_wordbank_items(&db, &dir, &meta.id).unwrap();
-            assert_eq!(data.items.len(), meta.item_count);
+            if crate::pools::pool_spec(&meta.id).is_some() {
+                assert!(!data.items.is_empty() && data.items.len() <= 60);
+            } else {
+                assert_eq!(data.items.len(), meta.item_count);
+            }
             assert!(data.description.is_some());
             for item in &data.items {
                 assert!(!item.tokens.is_empty());
@@ -1740,7 +1895,7 @@ mod tests {
 
         let db = AppDb::open_memory().unwrap();
         let metas = list_wordbanks(&db, &dir);
-        assert_eq!(metas.len(), 18);
+        assert_eq!(metas.len(), 18 + 1 + crate::pools::POOL_BANK_SPECS.len());
         let custom = get_wordbank_items(&db, &dir, "my-custom").unwrap();
         assert_eq!(custom.name, "我的专项");
         assert_eq!(custom.description.as_deref(), Some("专项说明"));
@@ -1757,7 +1912,10 @@ mod tests {
             r#"{"id":"my-custom-2","name":"第二个专项","mode":"en","items":[{"text":"xyz 789"}]}"#,
         )
         .unwrap();
-        assert_eq!(list_wordbanks(&db, &dir).len(), 19);
+        assert_eq!(
+            list_wordbanks(&db, &dir).len(),
+            19 + 1 + crate::pools::POOL_BANK_SPECS.len()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

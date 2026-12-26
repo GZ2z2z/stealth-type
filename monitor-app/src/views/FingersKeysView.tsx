@@ -1,8 +1,15 @@
-import { Target } from 'lucide-react';
-import { useState } from 'react';
+import { Activity, Gauge, Target } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { KeyboardHeatmap } from '../components/KeyboardHeatmap';
-import type { FingerKeyStats } from '../types';
-import { formatPercent, safeFinite } from '../utils/dashboard';
+import type { ConfusionPairStat, FingerKeyStats } from '../types';
+import { computeStabilityRatio, formatConsistencyLabel } from '../utils/analytics';
+import {
+  type AnsiHeatmapKeyDef,
+  type HeatmapMetric,
+  type MergedKeyStat,
+  formatPercent,
+  safeFinite
+} from '../utils/dashboard';
 
 interface FingersKeysViewProps {
   data: FingerKeyStats | null;
@@ -14,6 +21,11 @@ interface FingersKeysViewProps {
   onStartPractice: (bankId?: string) => void;
 }
 
+function prettyKey(raw: string): string {
+  if (raw === ' ') return '空格';
+  return raw;
+}
+
 export function FingersKeysView({
   data,
   loading,
@@ -23,43 +35,91 @@ export function FingersKeysView({
   onRetry,
   onStartPractice
 }: FingersKeysViewProps) {
-  const [metric, setMetric] = useState<'errorRate' | 'latency'>('errorRate');
+  const [metric, setMetric] = useState<HeatmapMetric>('drag');
+  const [selectedKey, setSelectedKey] = useState<{
+    def: AnsiHeatmapKeyDef;
+    stat: MergedKeyStat;
+  } | null>(null);
 
   const fingers = data?.fingers ?? [];
-  const maxErr = Math.max(0.05, ...fingers.map((f) => safeFinite(f.errorRate, 0)));
-  const maxLat = Math.max(200, ...fingers.map((f) => safeFinite(f.avgLatencyMs, 0)));
+  const confusions = data?.confusionPairs ?? [];
+  const globalP50 = data?.globalP50LatencyMs ?? 0;
+  const globalP90 = data?.globalP90LatencyMs ?? 0;
+  const stabilityRatio = computeStabilityRatio(globalP50, globalP90);
 
-  const ranking = (data?.keys ?? []).filter(k=>k.count && (metric==='errorRate'?k.errorCount:k.avgLatencyMs))
-    .sort((a,b)=>metric==='errorRate' ? b.errorRate-a.errorRate || b.count-a.count : b.avgLatencyMs-a.avgLatencyMs)
-    .slice(0,5);
+  const maxErr = Math.max(0.05, ...fingers.map((f) => safeFinite(f.errorRate, 0)));
+  const maxLat = Math.max(200, ...fingers.map((f) => safeFinite(f.p50LatencyMs ?? f.avgLatencyMs, 0)));
+  const maxDrag = Math.max(10, ...fingers.map((f) => safeFinite(f.dragScore ?? 0, 0)));
+
+  const slowestFinger = useMemo(() => {
+    const active = fingers.filter((f) => f.count > 0 && safeFinite(f.dragScore ?? 0) > 0);
+    if (active.length === 0) return null;
+    return active.reduce((best, curr) =>
+      safeFinite(curr.dragScore ?? 0) > safeFinite(best.dragScore ?? 0) ? curr : best
+    );
+  }, [fingers]);
+
+  const ranking = useMemo(() => {
+    const all = data?.keys ?? [];
+    return all
+      .filter((k) => {
+        if (!k.count) return false;
+        if (metric === 'errorRate') return k.errorCount > 0;
+        if (metric === 'drag') return (k.relativeLatencyRatio ?? 0) > 0;
+        return (k.p50LatencyMs ?? k.avgLatencyMs) > 0;
+      })
+      .sort((a, b) => {
+        if (metric === 'errorRate') return b.errorRate - a.errorRate || b.count - a.count;
+        if (metric === 'drag') {
+          return (b.relativeLatencyRatio ?? 0) - (a.relativeLatencyRatio ?? 0);
+        }
+        return (b.p50LatencyMs ?? b.avgLatencyMs) - (a.p50LatencyMs ?? a.avgLatencyMs);
+      })
+      .slice(0, 6);
+  }, [data?.keys, metric]);
+
+  const selectedKeyConfusions = useMemo<ConfusionPairStat[]>(() => {
+    if (!selectedKey?.def.match || !data?.keyConfusions) return [];
+    const out: ConfusionPairStat[] = [];
+    for (const ch of selectedKey.def.match) {
+      const list = data.keyConfusions[ch];
+      if (list) out.push(...list);
+    }
+    return out.sort((a, b) => b.count - a.count).slice(0, 4);
+  }, [selectedKey, data?.keyConfusions]);
+
+  const selectedKeyBigrams = useMemo(() => {
+    if (!selectedKey?.def.match || !data?.bigrams) return [];
+    const chars = new Set(selectedKey.def.match);
+    return data.bigrams.filter((bg) => Array.from(bg.pair).some((c) => chars.has(c))).slice(0, 3);
+  }, [selectedKey, data?.bigrams]);
+
   return (
     <div className="finger-page">
       <div className="page-header">
         <div>
           <h1 className="page-title">指法分析</h1>
-          <p className="page-sub">比较左右手的速度与准确率</p>
+          <p className="page-sub">定位拖后腿手指、易错键位映射与打字节奏一致性</p>
         </div>
 
         <div className="page-header-actions">
           <div className="segmented" role="tablist" aria-label="着色指标">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={metric === 'errorRate'}
-              className={metric === 'errorRate' ? 'active' : ''}
-              onClick={() => setMetric('errorRate')}
-            >
-              错误率
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={metric === 'latency'}
-              className={metric === 'latency' ? 'active' : ''}
-              onClick={() => setMetric('latency')}
-            >
-              平均延迟
-            </button>
+            {([
+              { id: 'drag', label: '拖后腿指数' },
+              { id: 'latency', label: '中位延迟 P50' },
+              { id: 'errorRate', label: '错误率' }
+            ] as const).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={metric === opt.id}
+                className={metric === opt.id ? 'active' : ''}
+                onClick={() => setMetric(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
           <div className="segmented" role="tablist" aria-label="统计周期">
@@ -101,24 +161,208 @@ export function FingersKeysView({
         </div>
       )}
 
-      <div className="key-report">
-      <div className="card">
-        <h2 className="card-title">键盘热力图</h2>
-        <KeyboardHeatmap keys={data?.keys ?? []} metric={metric} />
+      <div className="finger-kpi-strip tabular">
+        <div className="card finger-kpi-tile">
+          <span className="finger-kpi-label">
+            <Activity size={14} aria-hidden="true" /> 击键一致性
+          </span>
+          <strong>{formatConsistencyLabel(data?.consistency)}</strong>
+          <small>
+            {data?.consistency != null
+              ? data.consistency >= 80
+                ? '节奏均匀丝滑'
+                : data.consistency >= 60
+                  ? '节奏基本稳定'
+                  : '忽快忽慢需稳节奏'
+              : '样本不足'}
+          </small>
+        </div>
+        <div className="card finger-kpi-tile">
+          <span className="finger-kpi-label">
+            <Gauge size={14} aria-hidden="true" /> 中位延迟 P50 / P90
+          </span>
+          <strong>
+            {globalP50 > 0 ? `${Math.round(globalP50)} ms` : '--'}
+            {globalP90 > 0 && <span className="finger-kpi-sub"> / {Math.round(globalP90)}</span>}
+          </strong>
+          <small>排除 &gt;2s 停顿的真实响应</small>
+        </div>
+        <div className="card finger-kpi-tile">
+          <span className="finger-kpi-label">节奏稳定度 (P90/P50)</span>
+          <strong>{stabilityRatio !== null ? `${stabilityRatio.toFixed(2)}×` : '--'}</strong>
+          <small>{stabilityRatio !== null && stabilityRatio <= 1.8 ? '分布紧致' : '存在卡顿长尾'}</small>
+        </div>
+        <div className="card finger-kpi-tile">
+          <span className="finger-kpi-label">最拖后腿手指</span>
+          <strong>{slowestFinger ? `${slowestFinger.code} ${slowestFinger.name.replace('左手', '').replace('右手', '')}` : '--'}</strong>
+          <small>
+            {slowestFinger
+              ? `阻力分 ${(slowestFinger.dragScore ?? 0).toFixed(1)} · 错率 ${formatPercent(slowestFinger.errorRate)}`
+              : '暂无足够数据'}
+          </small>
+        </div>
       </div>
-      <section className="card key-rank">
-        <h2 className="card-title">{metric==='errorRate'?'易错按键':'反应最慢的按键'}</h2>
-        {!ranking.length && <div className="empty-state">{loading?'正在读取记录…':'暂无相应记录'}</div>}
-        {ranking.map(k=><div className="rank-row" key={k.key}>
-          <kbd>{k.key===' '?'空格':k.key}</kbd>
-          <div>{k.finger}<small>{k.count.toLocaleString()} 次</small></div>
-          <b>{metric==='errorRate'?formatPercent(k.errorRate):Math.round(k.avgLatencyMs)+' ms'}</b>
-        </div>)}
-      </section>
+
+      <div className="key-report">
+        <div className="card">
+          <h2 className="card-title">单键延迟与错误热力图</h2>
+          <KeyboardHeatmap
+            keys={data?.keys ?? []}
+            metric={metric}
+            selectedKeyId={selectedKey?.def.id ?? null}
+            onSelectKey={setSelectedKey}
+          />
+        </div>
+
+        <section className="card key-rank">
+          <h2 className="card-title">
+            {selectedKey
+              ? `按键「${selectedKey.def.label}」下钻`
+              : metric === 'errorRate'
+                ? '易错按键'
+                : metric === 'drag'
+                  ? '最拖后腿的按键'
+                  : '反应最慢的按键'}
+          </h2>
+          {selectedKey ? (
+            <div className="key-drilldown tabular">
+              <div className="key-drilldown-head">
+                <kbd>{selectedKey.def.label}</kbd>
+                <div>
+                  <strong>{selectedKey.def.finger}</strong>
+                  <small>
+                    {selectedKey.stat.count.toLocaleString()} 次 · 错率{' '}
+                    {formatPercent(selectedKey.stat.errRate)}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary is-compact"
+                  onClick={() => setSelectedKey(null)}
+                >
+                  返回排行
+                </button>
+              </div>
+              <div className="key-drilldown-metrics">
+                <span>P50：{selectedKey.stat.p50 > 0 ? `${Math.round(selectedKey.stat.p50)} ms` : '--'}</span>
+                <span>P90：{selectedKey.stat.p90 > 0 ? `${Math.round(selectedKey.stat.p90)} ms` : '--'}</span>
+                <span>基线比：{selectedKey.stat.relRatio > 0 ? `${selectedKey.stat.relRatio.toFixed(2)}×` : '--'}</span>
+              </div>
+              <div className="key-drilldown-block">
+                <div className="key-drilldown-title">最常误敲成</div>
+                {selectedKeyConfusions.length === 0 ? (
+                  <small className="text-muted">暂无误敲映射</small>
+                ) : (
+                  selectedKeyConfusions.map((c) => (
+                    <div key={`${c.expected}-${c.actual}`} className="key-drilldown-row">
+                      <span>
+                        <kbd>{prettyKey(c.expected)}</kbd> → <kbd>{prettyKey(c.actual)}</kbd>
+                      </span>
+                      <span className="text-muted">{c.category}</span>
+                      <strong>{c.count} 次</strong>
+                    </div>
+                  ))
+                )}
+              </div>
+              {selectedKeyBigrams.length > 0 && (
+                <div className="key-drilldown-block">
+                  <div className="key-drilldown-title">关联慢连击</div>
+                  {selectedKeyBigrams.map((b) => (
+                    <div key={b.pair} className="key-drilldown-row">
+                      <span style={{ fontWeight: 600 }}>{b.pair}</span>
+                      <span className="text-muted">{b.sameFinger ? '同指' : '异指'}</span>
+                      <strong>{Math.round(b.avgLatencyMs)} ms</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {!ranking.length && (
+                <div className="empty-state">{loading ? '正在读取记录…' : '暂无相应记录'}</div>
+              )}
+              {ranking.map((k) => (
+                <div className="rank-row" key={k.key}>
+                  <kbd>{prettyKey(k.key)}</kbd>
+                  <div>
+                    {k.finger}
+                    <small>{k.count.toLocaleString()} 次</small>
+                  </div>
+                  <b>
+                    {metric === 'errorRate'
+                      ? formatPercent(k.errorRate)
+                      : metric === 'drag'
+                        ? `${(k.relativeLatencyRatio ?? 0).toFixed(2)}×`
+                        : `${Math.round(k.p50LatencyMs ?? k.avgLatencyMs)} ms`}
+                  </b>
+                </div>
+              ))}
+            </>
+          )}
+        </section>
       </div>
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <h2 className="card-title">十指表现</h2>
+        <h2 className="card-title">易错键位映射表（Confusion Matrix）</h2>
+        {confusions.length === 0 ? (
+          <div className="empty-state" style={{ padding: '20px 12px' }}>
+            暂无误敲映射记录，继续练习后将自动识别你常混淆的按键对
+          </div>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>预期 → 误敲</th>
+                  <th>次数</th>
+                  <th>占该键错误比</th>
+                  <th>归因类型</th>
+                  <th>涉及手指</th>
+                  <th>针对练习</th>
+                </tr>
+              </thead>
+              <tbody>
+                {confusions.map((c) => (
+                  <tr key={`${c.expected}-${c.actual}`}>
+                    <td className="confusion-pair-cell">
+                      <kbd>{prettyKey(c.expected)}</kbd>
+                      <span className="text-muted"> → </span>
+                      <kbd className="is-wrong">{prettyKey(c.actual)}</kbd>
+                    </td>
+                    <td className="text-bad">{c.count}</td>
+                    <td>{formatPercent(c.keyErrorShare)}</td>
+                    <td className={c.category === '邻键误触' || c.category === '漏按 Shift' ? 'text-warn' : 'text-muted'}>
+                      {c.category}
+                    </td>
+                    <td className="text-muted">
+                      {c.expectedFinger} → {c.actualFinger}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn-secondary is-compact"
+                        onClick={() =>
+                          onStartPractice(
+                            c.category === '漏按 Shift'
+                              ? 'right-shift'
+                              : `confusion:${c.expected}:${c.actual}`
+                          )
+                        }
+                      >
+                        专练此对
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{ marginBottom: 16 }}>
+        <h2 className="card-title">十指表现与阻力对比</h2>
         {fingers.length === 0 ? (
           <div className="empty-state" style={{ padding: '20px 12px' }}>
             {loading ? '正在加载十指统计…' : '暂无十指统计数据'}
@@ -126,13 +370,17 @@ export function FingersKeysView({
         ) : (
           <div className="finger-grid">
             {fingers.map((f) => {
-              const hasLat = f.count > 0 && safeFinite(f.avgLatencyMs) > 0;
+              const p50 = safeFinite(f.p50LatencyMs ?? f.avgLatencyMs, 0);
+              const drag = safeFinite(f.dragScore ?? 0, 0);
+              const hasLat = f.count > 0 && p50 > 0;
               const pct =
                 metric === 'errorRate'
                   ? Math.min(100, (safeFinite(f.errorRate) / maxErr) * 100)
-                  : hasLat
-                    ? Math.min(100, (safeFinite(f.avgLatencyMs) / maxLat) * 100)
-                    : 0;
+                  : metric === 'drag'
+                    ? Math.min(100, (drag / maxDrag) * 100)
+                    : hasLat
+                      ? Math.min(100, (p50 / maxLat) * 100)
+                      : 0;
               const fillColor =
                 metric === 'errorRate'
                   ? f.count === 0
@@ -142,17 +390,27 @@ export function FingersKeysView({
                       : f.errorRate > 0.05
                         ? 'var(--amber)'
                         : 'var(--green)'
-                  : !hasLat
-                    ? 'var(--border-strong)'
-                    : f.avgLatencyMs > 300
-                      ? 'var(--amber)'
-                      : 'var(--accent)';
+                  : metric === 'drag'
+                    ? f.count === 0
+                      ? 'var(--border-strong)'
+                      : drag > 25
+                        ? 'var(--red)'
+                        : drag > 12
+                          ? 'var(--amber)'
+                          : 'var(--green)'
+                    : !hasLat
+                      ? 'var(--border-strong)'
+                      : p50 > 300
+                        ? 'var(--amber)'
+                        : 'var(--accent)';
               const barWidth =
                 metric === 'errorRate'
                   ? Math.max(f.count > 0 ? 4 : 0, pct)
-                  : hasLat
-                    ? Math.max(4, pct)
-                    : 0;
+                  : metric === 'drag'
+                    ? Math.max(f.count > 0 ? 4 : 0, pct)
+                    : hasLat
+                      ? Math.max(4, pct)
+                      : 0;
               const emptyText = f.code === '左5' ? '备用拇指' : '暂无';
 
               return (
@@ -173,9 +431,11 @@ export function FingersKeysView({
                     {f.count > 0
                       ? metric === 'errorRate'
                         ? `${formatPercent(f.errorRate)} · ${f.count}次`
-                        : hasLat
-                          ? `${Math.round(f.avgLatencyMs)}ms · ${f.count}次`
-                          : `-- · ${f.count}次`
+                        : metric === 'drag'
+                          ? `阻力 ${drag.toFixed(1)} · ${hasLat ? `${Math.round(p50)}ms` : '--'}`
+                          : hasLat
+                            ? `P50 ${Math.round(p50)}ms · ${f.count}次`
+                            : `-- · ${f.count}次`
                       : emptyText}
                   </div>
                 </div>

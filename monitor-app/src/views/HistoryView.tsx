@@ -9,6 +9,7 @@ import {
   formatFixed,
   formatPercent
 } from '../utils/dashboard';
+import { formatConsistencyLabel } from '../utils/analytics';
 
 interface HistoryViewProps {
   statsVersion: number;
@@ -237,6 +238,7 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
                     <th>有效时长</th>
                     <th>总击键 / 字符</th>
                     <th>速度 (CPM / WPM)</th>
+                    <th>一致性</th>
                     <th>一次 / 击键准度</th>
                     <th>错敲 / 修正</th>
                   </tr>
@@ -289,6 +291,7 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
                           <td>
                             {Math.round(s.avgCpm)} / {formatFixed(s.avgWpm)}
                           </td>
+                          <td>{formatConsistencyLabel(s.consistency)}</td>
                           <td>
                             <span className={accClass}>{formatPercent(s.accuracy)}</span>
                             <span className="text-muted"> / {formatPercent(s.keystrokeAccuracy)}</span>
@@ -302,7 +305,7 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
                         </tr>
                         {isOpen && (
                           <tr>
-                            <td colSpan={7} className="history-detail-cell">
+                            <td colSpan={8} className="history-detail-cell">
                               {isDetailLoading && !lineRows ? (
                                 <div className="text-muted">正在加载逐行明细…</div>
                               ) : errMsg ? (

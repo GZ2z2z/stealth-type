@@ -1,6 +1,7 @@
-import { ArrowUpRight, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import type { WordbankOverview } from '../types';
+import { ArrowUpRight, Search, Upload } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, isTauriEnv } from '../api';
+import type { WordbankMeta, WordbankOverview, WordbankStat } from '../types';
 import { formatLastPracticed, formatPercent } from '../utils/dashboard';
 
 interface WordbanksViewProps {
@@ -11,7 +12,34 @@ interface WordbanksViewProps {
   onSelectBank: (bankId: string) => void;
 }
 
-type BankFilter = 'all' | 'practiced' | 'unpracticed';
+type LayerFilter = 'all' | 'muscle' | 'vocab' | 'corpus' | 'dynamic';
+type StatusFilter = 'all' | 'practiced' | 'unpracticed';
+
+const LAYER_TABS: ReadonlyArray<{ id: LayerFilter; label: string }> = [
+  { id: 'all', label: '全部词库' },
+  { id: 'muscle', label: '肌记忆与弱指' },
+  { id: 'vocab', label: '词频与场景词池' },
+  { id: 'corpus', label: '真实语料与实战' },
+  { id: 'dynamic', label: '动态与自定义' }
+];
+
+const LAYER_LABELS: Record<string, string> = {
+  muscle: '肌记忆',
+  vocab: '词池',
+  corpus: '语料',
+  dynamic: '动态'
+};
+
+interface MergedBankEntry {
+  id: string;
+  name: string;
+  mode: string;
+  layer: string;
+  description: string;
+  poolCount: number;
+  hasGloss: boolean;
+  stat: WordbankStat | null;
+}
 
 export function WordbanksView({
   data,
@@ -21,64 +49,209 @@ export function WordbanksView({
   onSelectBank
 }: WordbanksViewProps) {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<BankFilter>('all');
+  const [layerFilter, setLayerFilter] = useState<LayerFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [catalog, setCatalog] = useState<WordbankMeta[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const banks = data?.banks ?? [];
+  const loadCatalog = useCallback(async () => {
+    try {
+      const list = await api.listWordbanks();
+      setCatalog(list);
+    } catch {
+      // Fallback to stats list if catalog fails
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const mergedBanks = useMemo<MergedBankEntry[]>(() => {
+    const statMap = new Map<string, WordbankStat>();
+    for (const b of data?.banks ?? []) {
+      statMap.set(b.bankId, b);
+    }
+    const entries: MergedBankEntry[] = [];
+    const seen = new Set<string>();
+    for (const meta of catalog) {
+      seen.add(meta.id);
+      entries.push({
+        id: meta.id,
+        name: meta.name,
+        mode: meta.mode,
+        layer: meta.layer ?? 'corpus',
+        description: meta.description,
+        poolCount: meta.itemCount,
+        hasGloss: Boolean(meta.hasGloss),
+        stat: statMap.get(meta.id) ?? null
+      });
+    }
+    for (const b of data?.banks ?? []) {
+      if (!seen.has(b.bankId)) {
+        entries.push({
+          id: b.bankId,
+          name: b.bankName,
+          mode: b.bankId.startsWith('zh') ? 'zh' : 'en',
+          layer: b.bankId === 'weak-drill' || b.bankId === 'full-benchmark' ? 'dynamic' : 'corpus',
+          description: '',
+          poolCount: 0,
+          hasGloss: false,
+          stat: b
+        });
+      }
+    }
+    return entries;
+  }, [catalog, data?.banks]);
+
   const topMissed = data?.topMissed ?? [];
 
   const counts = useMemo(() => {
     let practiced = 0;
-    for (const b of banks) {
-      if (b.linesCount > 0) {
-        practiced += 1;
+    let totalEntries = 0;
+    for (const b of mergedBanks) {
+      if ((b.stat?.linesCount ?? 0) > 0) practiced += 1;
+      if (b.id !== 'weak-drill' && b.id !== 'full-benchmark') {
+        totalEntries += b.poolCount;
       }
     }
     return {
-      all: banks.length,
+      all: mergedBanks.length,
       practiced,
-      unpracticed: banks.length - practiced
+      unpracticed: mergedBanks.length - practiced,
+      totalEntries
     };
-  }, [banks]);
+  }, [mergedBanks]);
 
   const visibleBanks = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return banks.filter(b => {
-      const matches = (b.bankName + ' ' + b.bankId).toLowerCase().includes(term);
-      return matches && (filter === 'all' || (filter === 'practiced') === (b.linesCount > 0));
+    return mergedBanks.filter((b) => {
+      if (layerFilter !== 'all' && b.layer !== layerFilter) return false;
+      const practiced = (b.stat?.linesCount ?? 0) > 0;
+      if (statusFilter === 'practiced' && !practiced) return false;
+      if (statusFilter === 'unpracticed' && practiced) return false;
+      if (term) {
+        const hay = `${b.name} ${b.id} ${b.description}`.toLowerCase();
+        if (!hay.includes(term)) return false;
+      }
+      return true;
     });
-  }, [banks, filter, query]);
+  }, [mergedBanks, layerFilter, statusFilter, query]);
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    setImportNotice(null);
+    try {
+      const content = await file.text();
+      const baseName = file.name.replace(/\.[^.]+$/, '') || '导入词库';
+      const meta = await api.importCustomWordbank(baseName, content, 'en');
+      await loadCatalog();
+      setLayerFilter('dynamic');
+      setImportNotice({
+        kind: 'ok',
+        text: `已导入「${meta.name}」（${meta.itemCount} 行），点击即可开始练习`
+      });
+    } catch (err) {
+      setImportNotice({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err)
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
 
   return (
     <div className="library">
       <div className="page-header">
         <div>
           <h1 className="page-title">练习词库</h1>
-          <p className="page-sub">
-            已练习 {counts.practiced} / {counts.all} 个词库
+          <p className="page-sub tabular">
+            四层双擎体系 · 共 {counts.all} 个词库/词池（累计约 {counts.totalEntries.toLocaleString()} 条内容）· 已练 {counts.practiced}
           </p>
         </div>
 
         <div className="page-header-actions">
-          <label className="bank-search"><Search size={16}/><input type="search" value={query} placeholder="搜索词库" aria-label="搜索词库" onChange={e=>setQuery(e.target.value)}/></label>
-        <div className="segmented" role="tablist" aria-label="词库筛选">
-          {([
-            { id: 'all', label: `全部 (${counts.all})` },
-            { id: 'practiced', label: `已练 (${counts.practiced})` },
-            { id: 'unpracticed', label: `未练 (${counts.unpracticed})` }
-          ] as const).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              role="tab"
-              aria-selected={filter === opt.id}
-              className={filter === opt.id ? 'active' : ''}
-              onClick={() => setFilter(opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div></div>
+          <label className="bank-search">
+            <Search size={16} />
+            <input
+              type="search"
+              value={query}
+              placeholder="搜索词库、CET4、雅思、诗词…"
+              aria-label="搜索词库"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            hidden
+            accept=".txt,.md,.ts,.tsx,.js,.jsx,.rs,.py,.c,.h,.cpp,.go,.java,.sql,.json,.toml,.yaml,.yml,.sh,.ps1,.css,.html"
+            onChange={(e) => void handleImportFile(e)}
+          />
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!isTauriEnv() || importing}
+            title={isTauriEnv() ? '导入本地 .txt / .md / 源码文件作为练习词库' : '仅桌面端支持本地导入'}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={15} aria-hidden="true" />
+            {importing ? '导入中…' : '导入文件'}
+          </button>
+
+          <div className="segmented" role="tablist" aria-label="练习状态筛选">
+            {([
+              { id: 'all', label: `全部 (${counts.all})` },
+              { id: 'practiced', label: `已练 (${counts.practiced})` },
+              { id: 'unpracticed', label: `未练 (${counts.unpracticed})` }
+            ] as const).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === opt.id}
+                className={statusFilter === opt.id ? 'active' : ''}
+                onClick={() => setStatusFilter(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
+
+      <div className="wb-layer-bar" role="tablist" aria-label="词库层级筛选">
+        {LAYER_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={layerFilter === t.id}
+            className={`wb-layer-pill${layerFilter === t.id ? ' active' : ''}`}
+            onClick={() => setLayerFilter(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {importNotice && (
+        <div
+          className={`inline-alert ${importNotice.kind === 'err' ? 'is-error' : 'is-celebrate'}`}
+          role="status"
+        >
+          <span>{importNotice.text}</span>
+        </div>
+      )}
 
       {error && (
         <div className="inline-alert is-error" role="alert">
@@ -92,60 +265,88 @@ export function WordbanksView({
       {visibleBanks.length === 0 ? (
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="empty-state">
-            {loading && banks.length === 0
-              ? '正在加载词库统计…'
-              : query.trim() ? '没有匹配的词库，请更换关键词或筛选条件' : filter === 'practiced'
-                ? '尚无已练习词库，点击上方「全部」挑选一个词库开始练习'
-                : filter === 'unpracticed'
-                  ? '全部词库均已练习过，继续保持！'
-                  : '暂无可用词库数据'}
+            {loading && mergedBanks.length === 0
+              ? '正在加载词库…'
+              : query.trim()
+                ? '没有匹配的词库，请更换关键词或层级筛选'
+                : '当前筛选条件下暂无词库'}
           </div>
         </div>
       ) : (
         <div className="bank-grid">
           {visibleBanks.map((b) => {
-            const symbol = b.bankId.startsWith('zh') ? '字' : b.bankId === 'weak-drill' ? '↻'
-              : b.bankId.includes('shift') ? '⇧' : b.bankId.startsWith('num') ? '09'
-              : b.bankId.startsWith('en') ? 'Aa' : b.bankId==='mixed-all' ? '拼' : '#';
-            const practiced = b.linesCount > 0;
+            const symbol =
+              b.id === 'full-benchmark'
+                ? '测'
+                : b.id === 'weak-drill'
+                  ? '↻'
+                  : b.mode === 'zh'
+                    ? '字'
+                    : b.id.includes('shift')
+                      ? '⇧'
+                      : b.id.startsWith('num')
+                        ? '09'
+                        : b.mode === 'en'
+                          ? 'Aa'
+                          : b.id === 'mixed-all'
+                            ? '拼'
+                            : '#';
+            const st = b.stat;
+            const practiced = (st?.linesCount ?? 0) > 0;
             const accClass = !practiced
               ? ''
-              : b.accuracy >= 0.95
+              : (st?.accuracy ?? 1) >= 0.95
                 ? 'text-good'
-                : b.accuracy >= 0.85
+                : (st?.accuracy ?? 1) >= 0.85
                   ? 'text-warn'
                   : 'text-bad';
             return (
               <button
-                key={b.bankId}
+                key={b.id}
                 type="button"
-                className={`card bank-card ${practiced ? '' : 'is-unpracticed'}`}
-                onClick={() => onSelectBank(b.bankId)}
-                aria-label={`${b.bankName}，点击开始练习`}
+                className={`card bank-card ${practiced ? '' : 'is-unpracticed'}${b.id === 'full-benchmark' ? ' is-benchmark' : ''}`}
+                onClick={() => onSelectBank(b.id)}
+                aria-label={`${b.name}，点击开始练习`}
               >
                 <div className="bank-card-head">
-                  <span className="bank-symbol" aria-hidden="true">{symbol}</span>
-                  <div className="bank-name">{b.bankName}</div>
+                  <span className="bank-symbol" aria-hidden="true">
+                    {symbol}
+                  </span>
+                  <div className="bank-name">{b.name}</div>
                   <span className="bank-launch-cta" aria-hidden="true">
                     <ArrowUpRight size={17} />
                   </span>
                 </div>
+                <div className="bank-tags-row">
+                  <span className="bank-mini-tag">{LAYER_LABELS[b.layer] ?? '词库'}</span>
+                  {b.hasGloss && <span className="bank-mini-tag is-gloss">含中文释义</span>}
+                  {b.poolCount > 0 && (
+                    <span className="bank-mini-tag tabular">
+                      {b.poolCount.toLocaleString()} {b.id === 'full-benchmark' ? '题' : '条'}
+                    </span>
+                  )}
+                </div>
+                {b.description && <div className="bank-desc">{b.description}</div>}
                 <div className="bank-meta tabular">
-                  {practiced ? `${b.linesCount} 行 · ${formatLastPracticed(b.lastPracticedAt)}` : '尚未练习'}
+                  {practiced
+                    ? `${st!.linesCount} 行 · ${formatLastPracticed(st!.lastPracticedAt)}`
+                    : '尚未练习'}
                 </div>
                 <div className="bank-stats-row">
                   <div>
-                    <strong>{b.avgCpm > 0 ? Math.round(b.avgCpm) : '--'}</strong>
+                    <strong>{st && st.avgCpm > 0 ? Math.round(st.avgCpm) : '--'}</strong>
                     <span className="text-muted">CPM</span>
                   </div>
                   <div>
-                    <strong className={accClass}>{practiced ? formatPercent(b.accuracy) : '--'}</strong>
+                    <strong className={accClass}>
+                      {practiced ? formatPercent(st!.accuracy) : '--'}
+                    </strong>
                     <span className="text-muted">准确率</span>
                   </div>
                   <div>
-                    <strong>{b.totalChars.toLocaleString()}</strong>
+                    <strong>{st ? st.totalChars.toLocaleString() : '0'}</strong>
                     <span className="text-muted">
-                      {b.totalHanzi > 0 ? `字符 (${b.totalHanzi}字)` : '字符'}
+                      {st && st.totalHanzi > 0 ? `字符 (${st.totalHanzi}字)` : '字符'}
                     </span>
                   </div>
                 </div>

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Update } from '@tauri-apps/plugin-updater';
 import type {
+  AdaptiveCoachPlan,
   AppSettings,
   ClaimResult,
   FingerKeyStats,
@@ -137,6 +138,67 @@ export const api = {
       return mod.getPreviewWordbankData(bankId);
     }
     return invoke<WordbankData>('get_wordbank_items', { bankId });
+  },
+  getAdaptiveCoachPlan: async (): Promise<AdaptiveCoachPlan> => {
+    if (!isTauriEnv()) {
+      return {
+        isColdStart: false,
+        sampledKeystrokes: 48920,
+        globalP50Ms: 144,
+        weakFingers: ['右5', '右4'],
+        slowKeys: ["'", '[', '=', 'p'],
+        topConfusion: { expected: 'o', actual: 'p', count: 14 },
+        diagnosisBullets: [
+          '最需关照手指：右5（中位延迟 246 ms，基线 144 ms）',
+          '最高频易混键位：「o → p」近期误触 14 次',
+          "相对最慢按键：' / [ / = / p"
+        ],
+        stages: [
+          {
+            id: 'adaptive-warmup',
+            label: '热身 · 弱指激活',
+            bankId: 'pinky-symbols',
+            targetLines: 2,
+            tip: "先唤醒右小指 [] \\ / ' ; - =",
+            reason: '预览模拟数据'
+          },
+          {
+            id: 'adaptive-blast',
+            label: '靶向弱项爆破',
+            bankId: 'weak-drill',
+            targetLines: 5,
+            tip: '重点纠正「o → p」误触与慢连击',
+            reason: '五维综合打分'
+          },
+          {
+            id: 'adaptive-transfer',
+            label: '实战 · 中英混排',
+            bankId: 'mixed-all',
+            targetLines: 3,
+            tip: '把刚矫正的肌肉记忆迁入真实语境',
+            reason: '综合巩固'
+          }
+        ]
+      };
+    }
+    return invoke<AdaptiveCoachPlan>('get_adaptive_coach_plan');
+  },
+  getConfusionDrill: async (expected: string, actual: string, lines = 14): Promise<WordbankData> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.getPreviewWordbankData('weak-drill');
+    }
+    return invoke<WordbankData>('get_confusion_drill', { expected, actual, lines });
+  },
+  importCustomWordbank: async (
+    name: string,
+    content: string,
+    mode: 'en' | 'zh' | 'mixed'
+  ): Promise<WordbankMeta> => {
+    if (!isTauriEnv()) {
+      throw new Error(DESKTOP_ONLY_ERROR);
+    }
+    return invoke<WordbankMeta>('import_custom_wordbank', { name, content, mode });
   },
   ingestLocalEvents: async (events: ReadonlyArray<TypingEventPayload>): Promise<void> => {
     if (!isTauriEnv() || events.length === 0) {
