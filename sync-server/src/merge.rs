@@ -1,0 +1,574 @@
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+fn deserialize_bool_or_int<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    match val {
+        Value::Bool(b) => Ok(b),
+        Value::Number(n) => Ok(n.as_i64().unwrap_or(0) != 0),
+        Value::Null => Ok(false),
+        other => Err(serde::de::Error::custom(format!(
+            "expected boolean or integer for usedShield, got {}",
+            other
+        ))),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckinSync {
+    pub date: String,
+    pub claimed_at: i64,
+    pub xp_awarded: i64,
+    pub coins_awarded: i64,
+    pub streak_day: i64,
+    #[serde(default, deserialize_with = "deserialize_bool_or_int")]
+    pub used_shield: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimedRewardSync {
+    pub claim_key: String,
+    pub kind: String,
+    pub xp_awarded: i64,
+    pub coins_awarded: i64,
+    pub claimed_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnlockedItemSync {
+    pub item_id: String,
+    pub category: String,
+    pub cost_coins: i64,
+    pub unlocked_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EquippedItemSync {
+    pub item_id: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StreakShieldsSync {
+    #[serde(default)]
+    pub count: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressionSyncState {
+    #[serde(default)]
+    pub checkins: Vec<CheckinSync>,
+    #[serde(default)]
+    pub claimed_rewards: Vec<ClaimedRewardSync>,
+    #[serde(default)]
+    pub unlocked_items: Vec<UnlockedItemSync>,
+    #[serde(default)]
+    pub equipped_items: BTreeMap<String, EquippedItemSync>,
+    #[serde(default)]
+    pub streak_shields: StreakShieldsSync,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInfo {
+    pub device_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub app_version: String,
+    pub last_seen_at: i64,
+    pub last_sync_at: i64,
+    pub total_events_pushed: i64,
+}
+
+/// Merge incoming progression state into SQLite inside an active transaction using
+/// order-independent CRDT semantics:
+/// - `checkins`: union by `date`, keeping earliest `claimed_at`.
+/// - `claimed_rewards`: union by `claim_key`, keeping earliest `claimed_at`.
+/// - `unlocked_items`: union by `item_id`, keeping earliest `unlocked_at`.
+/// - `equipped_items`: LWW by `updated_at` (deterministic tie-break on `item_id`).
+/// - `streak_shields`: LWW by `updated_at` (tie-break at `updated_at == 0` preserves higher count).
+pub fn merge_progression_in_tx(
+    tx: &Transaction<'_>,
+    incoming: &ProgressionSyncState,
+) -> Result<(), String> {
+    for c in &incoming.checkins {
+        let date = c.date.trim();
+        if date.is_empty() {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO progression_checkins (
+                date, claimed_at, xp_awarded, coins_awarded, streak_day, used_shield
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(date) DO UPDATE SET
+                claimed_at = excluded.claimed_at,
+                xp_awarded = excluded.xp_awarded,
+                coins_awarded = excluded.coins_awarded,
+                streak_day = excluded.streak_day,
+                used_shield = excluded.used_shield
+             WHERE excluded.claimed_at < progression_checkins.claimed_at",
+            params![
+                date,
+                c.claimed_at.max(0),
+                c.xp_awarded.max(0),
+                c.coins_awarded.max(0),
+                c.streak_day.max(0),
+                if c.used_shield { 1i64 } else { 0i64 },
+            ],
+        )
+        .map_err(|e| format!("merge checkins failed: {}", e))?;
+    }
+
+    for r in &incoming.claimed_rewards {
+        let claim_key = r.claim_key.trim();
+        if claim_key.is_empty() {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO progression_claims (
+                claim_key, kind, xp_awarded, coins_awarded, claimed_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(claim_key) DO UPDATE SET
+                kind = excluded.kind,
+                xp_awarded = excluded.xp_awarded,
+                coins_awarded = excluded.coins_awarded,
+                claimed_at = excluded.claimed_at
+             WHERE excluded.claimed_at < progression_claims.claimed_at",
+            params![
+                claim_key,
+                r.kind.trim(),
+                r.xp_awarded.max(0),
+                r.coins_awarded.max(0),
+                r.claimed_at.max(0),
+            ],
+        )
+        .map_err(|e| format!("merge claimed_rewards failed: {}", e))?;
+    }
+
+    for u in &incoming.unlocked_items {
+        let item_id = u.item_id.trim();
+        if item_id.is_empty() {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO progression_unlocks (
+                item_id, category, cost_coins, unlocked_at
+             ) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(item_id) DO UPDATE SET
+                category = excluded.category,
+                cost_coins = excluded.cost_coins,
+                unlocked_at = excluded.unlocked_at
+             WHERE excluded.unlocked_at < progression_unlocks.unlocked_at",
+            params![
+                item_id,
+                u.category.trim(),
+                u.cost_coins.max(0),
+                u.unlocked_at.max(0),
+            ],
+        )
+        .map_err(|e| format!("merge unlocked_items failed: {}", e))?;
+    }
+
+    for (slot, eq) in &incoming.equipped_items {
+        let slot = slot.trim();
+        let item_id = eq.item_id.trim();
+        if slot.is_empty() || item_id.is_empty() {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO progression_equipped (slot, item_id, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(slot) DO UPDATE SET
+                item_id = excluded.item_id,
+                updated_at = excluded.updated_at
+             WHERE excluded.updated_at > progression_equipped.updated_at
+                OR (
+                    excluded.updated_at = progression_equipped.updated_at
+                    AND excluded.item_id > progression_equipped.item_id
+                )",
+            params![slot, item_id, eq.updated_at.max(0)],
+        )
+        .map_err(|e| format!("merge equipped_items failed: {}", e))?;
+    }
+
+    let shields_count = incoming.streak_shields.count.max(0);
+    let shields_updated = incoming.streak_shields.updated_at.max(0);
+    if shields_updated > 0 || shields_count > 0 {
+        let existing: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT value_json, updated_at FROM progression_meta WHERE key = 'streak_shields'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|e| format!("read streak_shields failed: {}", e))?;
+
+        let should_write = match existing {
+            None => true,
+            Some((existing_json, existing_updated)) => {
+                if shields_updated > existing_updated {
+                    true
+                } else if shields_updated == existing_updated {
+                    let existing_count = parse_shield_count(&existing_json);
+                    shields_count > existing_count
+                } else {
+                    false
+                }
+            }
+        };
+
+        if should_write {
+            let value_json = serde_json::json!({ "count": shields_count }).to_string();
+            tx.execute(
+                "INSERT INTO progression_meta (key, value_json, updated_at)
+                 VALUES ('streak_shields', ?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at",
+                params![value_json, shields_updated],
+            )
+            .map_err(|e| format!("merge streak_shields failed: {}", e))?;
+        }
+    }
+
+    Ok(())
+}
+
+fn parse_shield_count(value_json: &str) -> i64 {
+    serde_json::from_str::<Value>(value_json)
+        .ok()
+        .and_then(|v| {
+            v.get("count")
+                .and_then(|c| c.as_i64())
+                .or_else(|| v.as_i64())
+        })
+        .unwrap_or(0)
+        .max(0)
+}
+
+/// Read the complete canonical `ProgressionSyncState` from SQLite.
+pub fn read_progression(conn: &Connection) -> Result<ProgressionSyncState, String> {
+    let mut checkins = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT date, claimed_at, xp_awarded, coins_awarded, streak_day, used_shield
+                 FROM progression_checkins
+                 ORDER BY date ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(CheckinSync {
+                    date: row.get(0)?,
+                    claimed_at: row.get(1)?,
+                    xp_awarded: row.get(2)?,
+                    coins_awarded: row.get(3)?,
+                    streak_day: row.get(4)?,
+                    used_shield: row.get::<_, i64>(5)? != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            checkins.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+
+    let mut claimed_rewards = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT claim_key, kind, xp_awarded, coins_awarded, claimed_at
+                 FROM progression_claims
+                 ORDER BY claimed_at ASC, claim_key ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(ClaimedRewardSync {
+                    claim_key: row.get(0)?,
+                    kind: row.get(1)?,
+                    xp_awarded: row.get(2)?,
+                    coins_awarded: row.get(3)?,
+                    claimed_at: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            claimed_rewards.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+
+    let mut unlocked_items = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT item_id, category, cost_coins, unlocked_at
+                 FROM progression_unlocks
+                 ORDER BY unlocked_at ASC, item_id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(UnlockedItemSync {
+                    item_id: row.get(0)?,
+                    category: row.get(1)?,
+                    cost_coins: row.get(2)?,
+                    unlocked_at: row.get(3)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            unlocked_items.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+
+    let mut equipped_items = BTreeMap::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT slot, item_id, updated_at
+                 FROM progression_equipped
+                 ORDER BY slot ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    EquippedItemSync {
+                        item_id: row.get(1)?,
+                        updated_at: row.get(2)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (slot, item) = row.map_err(|e| e.to_string())?;
+            equipped_items.insert(slot, item);
+        }
+    }
+
+    let streak_shields = conn
+        .query_row(
+            "SELECT value_json, updated_at FROM progression_meta WHERE key = 'streak_shields'",
+            [],
+            |row| {
+                let raw: String = row.get(0)?;
+                let updated_at: i64 = row.get(1)?;
+                Ok(StreakShieldsSync {
+                    count: parse_shield_count(&raw),
+                    updated_at,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+
+    Ok(ProgressionSyncState {
+        checkins,
+        claimed_rewards,
+        unlocked_items,
+        equipped_items,
+        streak_shields,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::SyncDb;
+
+    fn sample_state_a() -> ProgressionSyncState {
+        let mut equipped = BTreeMap::new();
+        equipped.insert(
+            "hand_material".to_string(),
+            EquippedItemSync {
+                item_id: "aurora".to_string(),
+                updated_at: 2_000,
+            },
+        );
+        equipped.insert(
+            "desk_theme".to_string(),
+            EquippedItemSync {
+                item_id: "matcha".to_string(),
+                updated_at: 1_500,
+            },
+        );
+        ProgressionSyncState {
+            checkins: vec![
+                CheckinSync {
+                    date: "2026-12-25".to_string(),
+                    claimed_at: 1_000,
+                    xp_awarded: 60,
+                    coins_awarded: 20,
+                    streak_day: 1,
+                    used_shield: false,
+                },
+                CheckinSync {
+                    date: "2026-12-26".to_string(),
+                    claimed_at: 2_000,
+                    xp_awarded: 80,
+                    coins_awarded: 25,
+                    streak_day: 2,
+                    used_shield: true,
+                },
+            ],
+            claimed_rewards: vec![ClaimedRewardSync {
+                claim_key: "daily:2026-12-26:daily_keys".to_string(),
+                kind: "quest".to_string(),
+                xp_awarded: 80,
+                coins_awarded: 30,
+                claimed_at: 2_100,
+            }],
+            unlocked_items: vec![UnlockedItemSync {
+                item_id: "aurora".to_string(),
+                category: "hand_material".to_string(),
+                cost_coins: 240,
+                unlocked_at: 1_900,
+            }],
+            equipped_items: equipped,
+            streak_shields: StreakShieldsSync {
+                count: 2,
+                updated_at: 3_000,
+            },
+        }
+    }
+
+    fn sample_state_b() -> ProgressionSyncState {
+        let mut equipped = BTreeMap::new();
+        equipped.insert(
+            "hand_material".to_string(),
+            EquippedItemSync {
+                item_id: "ember".to_string(),
+                updated_at: 1_000, // older -> must NOT overwrite aurora (2000)
+            },
+        );
+        equipped.insert(
+            "desk_theme".to_string(),
+            EquippedItemSync {
+                item_id: "graphite".to_string(),
+                updated_at: 4_000, // newer -> MUST overwrite matcha (1500)
+            },
+        );
+        ProgressionSyncState {
+            checkins: vec![
+                CheckinSync {
+                    date: "2026-12-25".to_string(),
+                    claimed_at: 500, // earlier -> MUST win over 1000
+                    xp_awarded: 60,
+                    coins_awarded: 20,
+                    streak_day: 1,
+                    used_shield: false,
+                },
+                CheckinSync {
+                    date: "2026-12-27".to_string(),
+                    claimed_at: 5_000,
+                    xp_awarded: 100,
+                    coins_awarded: 30,
+                    streak_day: 3,
+                    used_shield: false,
+                },
+            ],
+            claimed_rewards: vec![
+                ClaimedRewardSync {
+                    claim_key: "daily:2026-12-26:daily_keys".to_string(),
+                    kind: "quest".to_string(),
+                    xp_awarded: 80,
+                    coins_awarded: 30,
+                    claimed_at: 2_500, // later duplicate -> ignored
+                },
+                ClaimedRewardSync {
+                    claim_key: "ach:first_1k".to_string(),
+                    kind: "achievement".to_string(),
+                    xp_awarded: 120,
+                    coins_awarded: 50,
+                    claimed_at: 4_500,
+                },
+            ],
+            unlocked_items: vec![UnlockedItemSync {
+                item_id: "graphite".to_string(),
+                category: "desk_theme".to_string(),
+                cost_coins: 280,
+                unlocked_at: 3_900,
+            }],
+            equipped_items: equipped,
+            streak_shields: StreakShieldsSync {
+                count: 0, // consumed all shields at newer timestamp
+                updated_at: 5_000,
+            },
+        }
+    }
+
+    #[test]
+    fn progression_merge_is_commutative_union_and_lww() {
+        let db1 = SyncDb::open_memory().unwrap();
+        let db2 = SyncDb::open_memory().unwrap();
+        let a = sample_state_a();
+        let b = sample_state_b();
+
+        // Order A then B
+        {
+            let conn = db1.lock_conn().unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            merge_progression_in_tx(&tx, &a).unwrap();
+            merge_progression_in_tx(&tx, &b).unwrap();
+            tx.commit().unwrap();
+        }
+        // Order B then A
+        {
+            let conn = db2.lock_conn().unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            merge_progression_in_tx(&tx, &b).unwrap();
+            merge_progression_in_tx(&tx, &a).unwrap();
+            tx.commit().unwrap();
+        }
+
+        let res1 = read_progression(&db1.lock_conn().unwrap()).unwrap();
+        let res2 = read_progression(&db2.lock_conn().unwrap()).unwrap();
+        assert_eq!(res1, res2, "CRDT merge must be order-independent");
+
+        assert_eq!(res1.checkins.len(), 3);
+        assert_eq!(res1.checkins[0].date, "2026-12-25");
+        assert_eq!(res1.checkins[0].claimed_at, 500);
+        assert!(res1.checkins[1].used_shield);
+        assert_eq!(res1.claimed_rewards.len(), 2);
+        assert_eq!(res1.claimed_rewards[0].claimed_at, 2_100);
+        assert_eq!(res1.unlocked_items.len(), 2);
+        assert_eq!(res1.equipped_items["hand_material"].item_id, "aurora");
+        assert_eq!(res1.equipped_items["desk_theme"].item_id, "graphite");
+        assert_eq!(res1.streak_shields.count, 0);
+        assert_eq!(res1.streak_shields.updated_at, 5_000);
+    }
+
+    #[test]
+    fn used_shield_deserializes_bool_and_int() {
+        let from_int: CheckinSync = serde_json::from_value(serde_json::json!({
+            "date": "2026-12-26",
+            "claimedAt": 1000,
+            "xpAwarded": 60,
+            "coinsAwarded": 20,
+            "streakDay": 1,
+            "usedShield": 1
+        }))
+        .unwrap();
+        assert!(from_int.used_shield);
+
+        let serialized = serde_json::to_value(&from_int).unwrap();
+        assert_eq!(serialized["usedShield"], Value::Bool(true));
+    }
+}

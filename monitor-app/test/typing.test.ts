@@ -14,13 +14,18 @@ import {
   isOverShiftError,
   isPossibleShiftMiss,
   isWrongHandShift,
-  resolvePressedKeyId
+  resolvePressedKeyId,
+  resolveReleaseKeyIds
 } from '../src/typing/fingerMap';
 import {
   IDLE_PAUSE_THRESHOLD_MS,
   SessionEngine
 } from '../src/typing/sessionEngine';
-import { SoundEngine } from '../src/typing/soundEngine';
+import {
+  ALL_SOUND_PROFILES,
+  SoundEngine,
+  normalizeSoundProfile
+} from '../src/typing/soundEngine';
 import type { WordbankItem } from '../src/types';
 
 function makeItem(text: string): WordbankItem {
@@ -277,6 +282,9 @@ describe('fingerMap', () => {
     assert.equal(resolvePressedKeyId('Control', 'ControlRight'), 'ctrl-right');
     assert.equal(resolvePressedKeyId('Alt', 'AltRight'), 'alt-right');
     assert.equal(resolvePressedKeyId('Backspace', 'Backspace'), 'backspace');
+    assert.equal(resolvePressedKeyId('Process', 'KeyE'), 'e');
+    assert.deepEqual(resolveReleaseKeyIds('A', 'KeyA'), ['a']);
+    assert.deepEqual(resolveReleaseKeyIds('Process', 'Digit5'), ['5']);
 
     const bang = formatFingerInstruction('!');
     assert.ok(bang.includes('↑2'), `Expected reach arrow in shifted caption, got: ${bang}`);
@@ -394,13 +402,22 @@ describe('SoundEngine', () => {
       mockEngine.playKeyClick(false);
       assert.equal(oscStarts, 0);
 
-      // Once running, synthesis fires cleanly
+      // Once running, synthesis fires cleanly across all 5 profiles (including marble & tactile)
       ctxState = 'running';
-      mockEngine.playKeyClick(false);
-      mockEngine.playBackspace();
-      mockEngine.playErrorThud();
-      mockEngine.playLineComplete();
-      assert.equal(oscStarts, 5); // 1 click + 1 backspace + 1 error + 2 chime notes
+      assert.deepEqual(ALL_SOUND_PROFILES, ['thock', 'click', 'soft', 'marble', 'tactile']);
+      assert.equal(normalizeSoundProfile('marble'), 'marble');
+      assert.equal(normalizeSoundProfile('tactile'), 'tactile');
+      assert.equal(normalizeSoundProfile('unknown-pack'), 'thock');
+
+      mockEngine.playKeyClick(false); // thock: 1 osc
+      mockEngine.setProfile('marble');
+      mockEngine.playKeyClick(false); // marble: 2 oscs (resonant pop + sub-thump)
+      mockEngine.setProfile('tactile');
+      mockEngine.playKeyClick(true); // tactile: 2 oscs (early snap + bottom-out)
+      mockEngine.playBackspace(); // 1 osc
+      mockEngine.playErrorThud(); // 1 osc
+      mockEngine.playLineComplete(); // 2 chime notes
+      assert.equal(oscStarts, 9);
 
       // Disabling suspends the active AudioContext
       mockEngine.setEnabled(false);

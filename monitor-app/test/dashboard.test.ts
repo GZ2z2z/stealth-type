@@ -2,11 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   CANONICAL_BANK_CATALOG,
+  claimPreviewDailyCheckin,
+  claimPreviewReward,
+  equipPreviewRewardItem,
   getPreviewFingerKeyStats,
   getPreviewOverview,
+  getPreviewProgression,
+  getPreviewSyncStatus,
   getPreviewWordbankData,
   getPreviewWordbankMetas,
-  getPreviewWordbankOverview
+  getPreviewWordbankOverview,
+  purchasePreviewRewardItem,
+  runPreviewSyncNow,
+  testPreviewSyncConnection,
+  updatePreviewSyncConfig
 } from '../src/previewData';
 import type { DailyPoint, KeyStat, OverviewStats, TypingEventPayload } from '../src/types';
 import {
@@ -26,13 +35,16 @@ import {
   classifySessionSource,
   clearStoredAutoCoach,
   computeActivityRingProgress,
+  countUnclaimedProgression,
   formatDateTime,
   formatDuration,
   formatFixed,
   formatLastPracticed,
   formatPercent,
+  formatRelativeTime,
   getHeatmapLevel,
   getKeyHeatTier,
+  getSyncBadgeSummary,
   hasDailyPractice,
   hasOverviewRangeActivity,
   isDailyPointActive,
@@ -43,6 +55,7 @@ import {
   resolveTheme,
   sanitizeLocalEvents,
   sanitizeSettings,
+  sanitizeSyncConfig,
   sanitizeTheme,
   shouldShowXAxisLabel,
   writeStoredSpeedUnit
@@ -386,4 +399,71 @@ test('formatters, source classification, and overview helpers handle edge cases 
   };
   assert.equal(hasOverviewRangeActivity(fakeOverview), true);
   assert.equal(hasOverviewRangeActivity(null), false);
+});
+
+test('v0.6.0 progression & cloud sync helpers and interactive preview stores behave consistently', () => {
+  const cleanSync = sanitizeSyncConfig({
+    enabled: true,
+    serverUrl: '  http://127.0.0.1:37890///  ',
+    token: '  tok_abc  ',
+    deviceId: ' dev-1 ',
+    deviceName: '  办公机  ',
+    autoSyncOnComplete: false,
+    autoSyncOnStartup: true
+  });
+  assert.equal(cleanSync.serverUrl, 'http://127.0.0.1:37890');
+  assert.equal(cleanSync.token, 'tok_abc');
+  assert.equal(cleanSync.deviceName, '办公机');
+  assert.equal(cleanSync.autoSyncOnComplete, false);
+
+  const now = 1_770_000_000_000;
+  assert.equal(formatRelativeTime(null, now), '尚未同步');
+  assert.equal(formatRelativeTime(now - 10_000, now), '刚刚');
+  assert.equal(formatRelativeTime(now - 180_000, now), '3 分钟前');
+  assert.equal(formatRelativeTime(now - 7_200_000, now), '2 小时前');
+
+  const syncSt = getPreviewSyncStatus();
+  assert.equal(getSyncBadgeSummary(syncSt, false).tone, 'synced');
+  assert.equal(getSyncBadgeSummary(syncSt, true).tone, 'syncing');
+  assert.equal(
+    getSyncBadgeSummary({ ...syncSt, pendingOutbox: 5 }, false).label,
+    '待同步 5'
+  );
+  assert.equal(
+    getSyncBadgeSummary({ ...syncSt, state: 'offline', pendingOutbox: 3 }, false).tone,
+    'offline'
+  );
+  assert.equal(
+    getSyncBadgeSummary({ ...syncSt, config: { ...syncSt.config, enabled: false } }, false).tone,
+    'disabled'
+  );
+
+  const testRes = testPreviewSyncConnection('http://127.0.0.1:37890', 'tok');
+  assert.equal(testRes.ok, true);
+  assert.equal(testRes.authenticated, true);
+  const updatedSync = updatePreviewSyncConfig({ ...syncSt.config, deviceName: '测试主机' });
+  assert.equal(updatedSync.config.deviceName, '测试主机');
+  assert.equal(runPreviewSyncNow().ok, true);
+
+  const prog0 = getPreviewProgression();
+  const initialUnclaimed = countUnclaimedProgression(prog0);
+  assert.ok(initialUnclaimed >= 1);
+  const checkinRes = claimPreviewDailyCheckin();
+  assert.equal(checkinRes.progression.checkedInToday, true);
+  assert.ok(checkinRes.xpAwarded > 0);
+  assert.equal(countUnclaimedProgression(checkinRes.progression), initialUnclaimed - 1);
+
+  const claimableQuest = checkinRes.progression.dailyQuests.find((q) => q.completed && !q.claimed);
+  assert.ok(claimableQuest);
+  const questRes = claimPreviewReward(claimableQuest.claimKey);
+  assert.ok(questRes.xpAwarded > 0);
+  assert.equal(
+    questRes.progression.dailyQuests.find((q) => q.claimKey === claimableQuest.claimKey)?.claimed,
+    true
+  );
+
+  const afterPurchase = purchasePreviewRewardItem('aurora');
+  assert.equal(afterPurchase.rewards.find((r) => r.id === 'aurora')?.unlocked, true);
+  const afterEquip = equipPreviewRewardItem('aurora');
+  assert.equal(afterEquip.equipped.handMaterial, 'aurora');
 });

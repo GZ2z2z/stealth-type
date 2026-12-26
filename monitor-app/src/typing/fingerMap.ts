@@ -197,6 +197,56 @@ const CODE_TO_KEY_ID: Record<string, string> = {
   Space: ' '
 };
 
+const PHYSICAL_CODE_TO_KEY_ID: Record<string, string> = {
+  Backquote: '`',
+  Digit1: '1',
+  Digit2: '2',
+  Digit3: '3',
+  Digit4: '4',
+  Digit5: '5',
+  Digit6: '6',
+  Digit7: '7',
+  Digit8: '8',
+  Digit9: '9',
+  Digit0: '0',
+  Minus: '-',
+  Equal: '=',
+  KeyQ: 'q',
+  KeyW: 'w',
+  KeyE: 'e',
+  KeyR: 'r',
+  KeyT: 't',
+  KeyY: 'y',
+  KeyU: 'u',
+  KeyI: 'i',
+  KeyO: 'o',
+  KeyP: 'p',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  KeyA: 'a',
+  KeyS: 's',
+  KeyD: 'd',
+  KeyF: 'f',
+  KeyG: 'g',
+  KeyH: 'h',
+  KeyJ: 'j',
+  KeyK: 'k',
+  KeyL: 'l',
+  Semicolon: ';',
+  Quote: "'",
+  KeyZ: 'z',
+  KeyX: 'x',
+  KeyC: 'c',
+  KeyV: 'v',
+  KeyB: 'b',
+  KeyN: 'n',
+  KeyM: 'm',
+  Comma: ',',
+  Period: '.',
+  Slash: '/'
+};
+
 export function getBaseKeyAndShift(ch: string): { baseKey: string; shifted: boolean } {
   if (ch.length === 1 && ch >= 'A' && ch <= 'Z') {
     return { baseKey: ch.toLowerCase(), shifted: true };
@@ -291,25 +341,53 @@ export function resolvePressedKeyId(rawKey: string, code?: string): string | nul
   if (code && Object.prototype.hasOwnProperty.call(CODE_TO_KEY_ID, code)) {
     return CODE_TO_KEY_ID[code];
   }
-  if (!rawKey) return null;
   if (rawKey === ' ') return ' ';
-  const lower = rawKey.toLowerCase();
-  if (lower === 'backspace') return 'backspace';
-  if (lower === 'enter') return 'enter';
-  if (lower === 'tab') return 'tab';
-  if (lower === 'capslock') return 'caps';
-  if (lower === 'shift') return 'shift-left';
-  if (lower === 'control') return 'ctrl-left';
-  if (lower === 'alt') return 'alt-left';
-  if (lower === 'meta' || lower === 'os') return 'meta-left';
-  if (lower === 'contextmenu') return 'menu-right';
-  if (rawKey.length === 1) {
-    const { baseKey } = getBaseKeyAndShift(rawKey);
-    if (KEY_BY_ID.has(baseKey)) {
-      return baseKey;
+  if (rawKey) {
+    const lower = rawKey.toLowerCase();
+    if (lower === 'backspace') return 'backspace';
+    if (lower === 'enter') return 'enter';
+    if (lower === 'tab') return 'tab';
+    if (lower === 'capslock') return 'caps';
+    if (lower === 'shift') return 'shift-left';
+    if (lower === 'control') return 'ctrl-left';
+    if (lower === 'alt') return 'alt-left';
+    if (lower === 'meta' || lower === 'os') return 'meta-left';
+    if (lower === 'contextmenu') return 'menu-right';
+    if (rawKey.length === 1) {
+      const { baseKey } = getBaseKeyAndShift(rawKey);
+      if (KEY_BY_ID.has(baseKey)) {
+        return baseKey;
+      }
+    }
+    if (KEY_BY_ID.has(lower)) {
+      return lower;
     }
   }
-  return KEY_BY_ID.has(lower) ? lower : null;
+  if (code && Object.prototype.hasOwnProperty.call(PHYSICAL_CODE_TO_KEY_ID, code)) {
+    return PHYSICAL_CODE_TO_KEY_ID[code];
+  }
+  return null;
+}
+
+/**
+ * Returns every keycap id associated with a keyup event so physical release never
+ * leaves a 3D keycap stuck down when Shift, CapsLock, or IME changes mid-press.
+ */
+export function resolveReleaseKeyIds(rawKey: string, code?: string): string[] {
+  const out = new Set<string>();
+  const primary = resolvePressedKeyId(rawKey, code);
+  if (primary) {
+    out.add(primary);
+  }
+  if (code) {
+    if (Object.prototype.hasOwnProperty.call(CODE_TO_KEY_ID, code)) {
+      out.add(CODE_TO_KEY_ID[code]);
+    }
+    if (Object.prototype.hasOwnProperty.call(PHYSICAL_CODE_TO_KEY_ID, code)) {
+      out.add(PHYSICAL_CODE_TO_KEY_ID[code]);
+    }
+  }
+  return Array.from(out);
 }
 
 export function getKeyCenterUnits(keyId: string): { row: number; x: number; w: number; cx: number } | null {

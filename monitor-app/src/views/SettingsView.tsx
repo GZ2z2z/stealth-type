@@ -1,21 +1,43 @@
-import { SlidersHorizontal, Database, Download, FolderOpen, Trash2 } from 'lucide-react';
+import {
+  Check,
+  Cloud,
+  CloudOff,
+  Copy,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Laptop,
+  PlugZap,
+  RefreshCw,
+  SlidersHorizontal,
+  Trash2
+} from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
-import type { AppSettings } from '../types';
+import type { AppSettings, SyncConfig, SyncStatus, SyncTestResult } from '../types';
 import {
   DAILY_GOAL_CHARS_MAX,
   DAILY_GOAL_CHARS_MIN,
   DAILY_GOAL_MINUTES_MAX,
   DAILY_GOAL_MINUTES_MIN,
+  DEFAULT_SYNC_CONFIG,
   clampDailyGoalChars,
-  clampDailyGoalMinutes
+  clampDailyGoalMinutes,
+  formatRelativeTime,
+  sanitizeSyncConfig
 } from '../utils/dashboard';
 
 interface SettingsViewProps {
   settings: AppSettings;
+  syncStatus: SyncStatus | null;
+  syncing: boolean;
   dataDir: string;
   isPreview: boolean;
   onUpdate: (next: AppSettings) => Promise<void>;
+  onUpdateSyncConfig: (next: SyncConfig) => Promise<SyncStatus>;
+  onSyncNow: () => Promise<void>;
   onCleared: () => Promise<void>;
 }
 
@@ -24,13 +46,26 @@ interface NoticeState {
   text: string;
 }
 
-type BusyAction = 'save' | 'open-dir' | 'export-csv' | 'export-json' | 'backup' | 'clear' | null;
+type BusyAction =
+  | 'save'
+  | 'sync-save'
+  | 'sync-test'
+  | 'open-dir'
+  | 'export-csv'
+  | 'export-json'
+  | 'backup'
+  | 'clear'
+  | null;
 
 export function SettingsView({
   settings,
+  syncStatus,
+  syncing,
   dataDir,
   isPreview,
   onUpdate,
+  onUpdateSyncConfig,
+  onSyncNow,
   onCleared
 }: SettingsViewProps) {
   const [notice, setNotice] = useState<NoticeState | null>(null);
@@ -39,8 +74,18 @@ export function SettingsView({
   const [charsDraft, setCharsDraft] = useState(String(settings.dailyGoalChars));
   const [minsDraft, setMinsDraft] = useState(String(settings.dailyGoalMinutes));
 
+  const [syncDraft, setSyncDraft] = useState<SyncConfig>(
+    () => syncStatus?.config ?? { ...DEFAULT_SYNC_CONFIG }
+  );
+  const [showToken, setShowToken] = useState(false);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [testResult, setTestResult] = useState<SyncTestResult | null>(null);
+
   const charsInputId = useId();
   const minsInputId = useId();
+  const serverUrlId = useId();
+  const tokenId = useId();
+  const deviceNameId = useId();
 
   const timerRef = useRef<number | null>(null);
   const charsDebounceRef = useRef<number | null>(null);
@@ -64,6 +109,12 @@ export function SettingsView({
     setMinsDraft(String(settings.dailyGoalMinutes));
   }, [settings.dailyGoalMinutes]);
 
+  useEffect(() => {
+    if (syncStatus?.config) {
+      setSyncDraft(syncStatus.config);
+    }
+  }, [syncStatus?.config]);
+
   const flash = (kind: 'ok' | 'err', text: string) => {
     setNotice({ kind, text });
     if (timerRef.current !== null) {
@@ -72,7 +123,7 @@ export function SettingsView({
     timerRef.current = window.setTimeout(() => {
       setNotice(null);
       timerRef.current = null;
-    }, 4200);
+    }, 4500);
   };
 
   const applySettingUpdate = async (next: AppSettings, errorPrefix = '保存设置失败') => {
@@ -118,6 +169,61 @@ export function SettingsView({
     setMinsDraft(String(clamped));
     if (clamped !== settingsRef.current.dailyGoalMinutes) {
       void applySettingUpdate({ ...settingsRef.current, dailyGoalMinutes: clamped });
+    }
+  };
+
+  const saveSyncDraft = async (nextDraft: SyncConfig, silent = false) => {
+    setBusy('sync-save');
+    try {
+      const saved = await onUpdateSyncConfig(sanitizeSyncConfig(nextDraft));
+      setSyncDraft(saved.config);
+      if (!silent) {
+        flash('ok', '远程云端同步配置已保存');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      flash('err', `保存同步配置失败：${msg}`);
+    } finally {
+      setBusy((curr) => (curr === 'sync-save' ? null : curr));
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setBusy('sync-test');
+    setTestResult(null);
+    try {
+      const clean = sanitizeSyncConfig(syncDraft);
+      await onUpdateSyncConfig(clean);
+      const res = await api.testSyncConnection(clean.serverUrl, clean.token);
+      setTestResult(res);
+      flash(res.ok && res.authenticated ? 'ok' : 'err', res.message);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      flash('err', `连接测试失败：${msg}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleTriggerSync = async () => {
+    try {
+      const clean = sanitizeSyncConfig(syncDraft);
+      await onUpdateSyncConfig(clean);
+      await onSyncNow();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      flash('err', `同步失败：${msg}`);
+    }
+  };
+
+  const handleCopyToken = async () => {
+    if (!syncDraft.token) return;
+    try {
+      await navigator.clipboard.writeText(syncDraft.token);
+      setCopiedToken(true);
+      window.setTimeout(() => setCopiedToken(false), 1800);
+    } catch {
+      flash('err', '复制令牌失败，请手动选中复制');
     }
   };
 
@@ -174,12 +280,17 @@ export function SettingsView({
     }
   };
 
+  const syncOnline = syncStatus?.state === 'synced' || syncStatus?.state === 'idle';
+  const devices = syncStatus?.devices ?? [];
+
   return (
     <div className="settings-page">
       <div className="page-header">
         <div>
-          <h1 className="page-title">设置</h1>
-          <p className="page-sub">关闭窗口即退出，VS Code 离线记录在下次启动时补录。</p>
+          <h1 className="page-title">云端同步与设置</h1>
+          <p className="page-sub">
+            通过 OpenSSH 隧道直连 Windows 自建 `stealth-type-server.exe`，多机增量同步打字与成长档案
+          </p>
         </div>
         {notice && (
           <span
@@ -194,247 +305,468 @@ export function SettingsView({
 
       {isPreview && (
         <div className="inline-alert" role="note">
-          当前处于浏览器预览模式，数据目录、导出、备份与清空操作仅在 StealthType 桌面端可用。
+          当前处于浏览器预览模式，数据目录、导出、备份与清空仅在 StealthType 桌面端可用；同步控件运行在本地模拟模式。
         </div>
       )}
 
-      <div className="settings-layout">
-      <div className="settings-group">
-        <h2><SlidersHorizontal/>练习偏好</h2>
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <div className="settings-row-label">外观模式</div>
-            <div className="settings-row-desc">选择界面配色</div>
+      {/* Prominent Remote Cloud Sync Console */}
+      <section className="sync-hero-card stagger-1">
+        <div className="sync-hero-head">
+          <div className="sync-hero-title-group">
+            <div className={`sync-orb ${syncDraft.enabled && syncOnline ? 'is-online' : 'is-offline'}`}>
+              {syncDraft.enabled && syncOnline ? (
+                <Cloud size={20} aria-hidden="true" />
+              ) : (
+                <CloudOff size={20} aria-hidden="true" />
+              )}
+              {syncDraft.enabled && syncOnline && <span className="sync-orbit-dot" aria-hidden="true" />}
+            </div>
+            <div>
+              <div className="sync-hero-title-row">
+                <h2>云端增量同步总控</h2>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={syncDraft.enabled}
+                  aria-label="启用云端同步"
+                  disabled={busy === 'sync-save'}
+                  className={`switch ${syncDraft.enabled ? 'on' : ''}`}
+                  onClick={() => {
+                    const next = { ...syncDraft, enabled: !syncDraft.enabled };
+                    setSyncDraft(next);
+                    void saveSyncDraft(next, true);
+                  }}
+                />
+              </div>
+              <div className="sync-hero-meta tabular">
+                {syncDraft.enabled ? (
+                  <>
+                    <span className={syncStatus?.lastError ? 'text-bad' : 'text-good'}>
+                      {syncStatus?.lastError
+                        ? `离线：${syncStatus.lastError}`
+                        : `状态正常 · 上次同步 ${formatRelativeTime(syncStatus?.lastSyncAt)}`}
+                    </span>
+                    {syncStatus?.serverVersion && <span>· 服务端 v{syncStatus.serverVersion}</span>}
+                    <span>· 离线队列 {syncStatus?.pendingOutbox ?? 0} 条</span>
+                  </>
+                ) : (
+                  <span className="text-muted">未开启 · 打开开关并填入 SSH 隧道地址与 Bearer Token 即可多机同步</span>
+                )}
+              </div>
+            </div>
           </div>
-          <div className="segmented" role="tablist" aria-label="外观模式">
-            {([
-              { id: 'system', label: '跟随系统' },
-              { id: 'light', label: '浅色' },
-              { id: 'dark', label: '深色' }
-            ] as const).map((opt) => (
+
+          <div className="sync-hero-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={busy !== null || syncing}
+              onClick={() => void handleTestConnection()}
+            >
+              <PlugZap size={15} aria-hidden="true" />
+              {busy === 'sync-test' ? '测试中…' : '测试连接'}
+            </button>
+            <button
+              type="button"
+              className="sync-now-btn"
+              disabled={busy !== null || syncing || !syncDraft.enabled}
+              onClick={() => void handleTriggerSync()}
+            >
+              <RefreshCw size={15} className={syncing ? 'spin-icon' : ''} aria-hidden="true" />
+              {syncing ? '增量同步中…' : '立即增量同步'}
+            </button>
+          </div>
+        </div>
+
+        {testResult && (
+          <div className={`sync-test-banner ${testResult.ok && testResult.authenticated ? 'is-ok' : 'is-err'} tabular`}>
+            <span>{testResult.message}</span>
+            {testResult.ok && (
+              <span>
+                延迟 {testResult.latencyMs}ms · 服务端 v{testResult.serverVersion ?? '?'} · 已连 {testResult.devicesCount} 台设备 · 云端 {testResult.totalEvents.toLocaleString()} 事件
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="sync-form-grid">
+          <div className="sync-field sync-field-wide">
+            <label htmlFor={serverUrlId}>服务器地址（SSH 隧道本地端口）</label>
+            <input
+              id={serverUrlId}
+              className="text-input mono"
+              type="text"
+              value={syncDraft.serverUrl}
+              placeholder="http://127.0.0.1:37890"
+              onChange={(e) => setSyncDraft((prev) => ({ ...prev, serverUrl: e.target.value }))}
+              onBlur={() => void saveSyncDraft(syncDraft, true)}
+            />
+            <span className="sync-field-hint">
+              推荐复用 OpenSSH 本地转发 `ssh -N -L 37890:127.0.0.1:37890 user@host`，无需公网端口或域名
+            </span>
+          </div>
+
+          <div className="sync-field">
+            <label htmlFor={tokenId}>鉴权令牌 (Bearer Token)</label>
+            <div className="input-with-actions">
+              <input
+                id={tokenId}
+                className="text-input mono"
+                type={showToken ? 'text' : 'password'}
+                value={syncDraft.token}
+                placeholder="来自服务端 data/server-token.txt"
+                onChange={(e) => setSyncDraft((prev) => ({ ...prev, token: e.target.value }))}
+                onBlur={() => void saveSyncDraft(syncDraft, true)}
+              />
               <button
-                key={opt.id}
                 type="button"
-                role="tab"
-                aria-selected={settings.theme === opt.id}
-                className={settings.theme === opt.id ? 'active' : ''}
-                disabled={busy === 'save'}
-                onClick={() => void applySettingUpdate({ ...settings, theme: opt.id })}
+                className="icon-btn"
+                aria-label={showToken ? '隐藏令牌' : '显示令牌'}
+                onClick={() => setShowToken((v) => !v)}
               >
-                {opt.label}
+                {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
-            ))}
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="复制令牌"
+                disabled={!syncDraft.token}
+                onClick={() => void handleCopyToken()}
+              >
+                {copiedToken ? <Check size={15} /> : <Copy size={15} />}
+              </button>
+            </div>
+          </div>
+
+          <div className="sync-field">
+            <label htmlFor={deviceNameId}>本机设备名称</label>
+            <input
+              id={deviceNameId}
+              className="text-input"
+              type="text"
+              value={syncDraft.deviceName}
+              placeholder="公司主力机 · Win11"
+              onChange={(e) => setSyncDraft((prev) => ({ ...prev, deviceName: e.target.value }))}
+              onBlur={() => void saveSyncDraft(syncDraft, true)}
+            />
           </div>
         </div>
 
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <label htmlFor={charsInputId} className="settings-row-label">
-              每日击键目标
-            </label>
-            <div className="settings-row-desc">
-              目标范围（{DAILY_GOAL_CHARS_MIN}–{DAILY_GOAL_CHARS_MAX.toLocaleString()}）
+        <div className="sync-policy-row">
+          <label className="sync-policy-tile">
+            <span>每完成一组练习自动增量同步</span>
+            <input
+              type="checkbox"
+              checked={syncDraft.autoSyncOnComplete}
+              onChange={(e) => {
+                const next = { ...syncDraft, autoSyncOnComplete: e.target.checked };
+                setSyncDraft(next);
+                void saveSyncDraft(next, true);
+              }}
+            />
+          </label>
+          <label className="sync-policy-tile">
+            <span>应用启动时自动拉取云端进度</span>
+            <input
+              type="checkbox"
+              checked={syncDraft.autoSyncOnStartup}
+              onChange={(e) => {
+                const next = { ...syncDraft, autoSyncOnStartup: e.target.checked };
+                setSyncDraft(next);
+                void saveSyncDraft(next, true);
+              }}
+            />
+          </label>
+          <div className="sync-policy-tile is-readonly tabular">
+            <span>离线队列自动缓存（断网不丢数据）</span>
+            <strong className="text-good">待上传 {syncStatus?.pendingOutbox ?? 0}</strong>
+          </div>
+        </div>
+
+        <div className="sync-devices-box">
+          <div className="sync-devices-head">
+            <span>已连接多端设备 ({devices.length})</span>
+            <button
+              type="button"
+              className="btn-secondary is-compact"
+              disabled={busy === 'sync-save'}
+              onClick={() => void saveSyncDraft(syncDraft)}
+            >
+              {busy === 'sync-save' ? '保存中…' : '保存同步配置'}
+            </button>
+          </div>
+          {devices.length === 0 ? (
+            <div className="sync-devices-empty">
+              暂无远程设备列表，点击「立即增量同步」后将在此显示全部已同步电脑。
+            </div>
+          ) : (
+            <div className="sync-devices-list tabular">
+              {devices.map((dev) => {
+                const isSelf = dev.deviceId === syncDraft.deviceId;
+                return (
+                  <div key={dev.deviceId} className={`sync-device-row ${isSelf ? 'is-self' : ''}`}>
+                    <div className="sync-device-name">
+                      <Laptop size={15} aria-hidden="true" />
+                      <span>{dev.deviceName}</span>
+                      {isSelf && <span className="source-badge is-desktop">当前设备</span>}
+                    </div>
+                    <div className="sync-device-meta">
+                      <span>{formatRelativeTime(dev.lastSyncAt)}</span>
+                      <span>·</span>
+                      <span>累计推送 {dev.totalEventsPushed.toLocaleString()} 事件</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Preferences & Local Data Cards */}
+      <div className="settings-layout stagger-2">
+        <div className="settings-group">
+          <h2>
+            <SlidersHorizontal aria-hidden="true" />
+            练习偏好
+          </h2>
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-label">外观模式</div>
+              <div className="settings-row-desc">纯净浅色工作室 / 黑曜碳黑深色</div>
+            </div>
+            <div className="segmented" role="tablist" aria-label="外观模式">
+              {([
+                { id: 'system', label: '跟随系统' },
+                { id: 'light', label: '浅色' },
+                { id: 'dark', label: '深色' }
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={settings.theme === opt.id}
+                  className={settings.theme === opt.id ? 'active' : ''}
+                  disabled={busy === 'save'}
+                  onClick={() => void applySettingUpdate({ ...settings, theme: opt.id })}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
-          <input
-            id={charsInputId}
-            className="num-input"
-            type="number"
-            min={DAILY_GOAL_CHARS_MIN}
-            max={DAILY_GOAL_CHARS_MAX}
-            step={100}
-            value={charsDraft}
-            onChange={(e) => {
-              const raw = e.target.value;
-              setCharsDraft(raw);
-              if (charsDebounceRef.current !== null) {
-                window.clearTimeout(charsDebounceRef.current);
-              }
-              charsDebounceRef.current = window.setTimeout(() => {
-                charsDebounceRef.current = null;
-                const parsed = Number.parseInt(raw, 10);
-                if (Number.isFinite(parsed) && parsed >= DAILY_GOAL_CHARS_MIN) {
-                  const clamped = clampDailyGoalChars(parsed);
-                  if (clamped !== settingsRef.current.dailyGoalChars) {
-                    void applySettingUpdate({ ...settingsRef.current, dailyGoalChars: clamped });
-                  }
+
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <label htmlFor={charsInputId} className="settings-row-label">
+                每日击键目标
+              </label>
+              <div className="settings-row-desc">
+                目标范围（{DAILY_GOAL_CHARS_MIN}–{DAILY_GOAL_CHARS_MAX.toLocaleString()}）
+              </div>
+            </div>
+            <input
+              id={charsInputId}
+              className="num-input"
+              type="number"
+              min={DAILY_GOAL_CHARS_MIN}
+              max={DAILY_GOAL_CHARS_MAX}
+              step={100}
+              value={charsDraft}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setCharsDraft(raw);
+                if (charsDebounceRef.current !== null) {
+                  window.clearTimeout(charsDebounceRef.current);
                 }
-              }, 450);
-            }}
-            onBlur={() => commitCharsDraft(charsDraft)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                commitCharsDraft(charsDraft);
-              }
-            }}
-          />
-        </div>
-
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <label htmlFor={minsInputId} className="settings-row-label">
-              每日时长目标（分钟）
-            </label>
-            <div className="settings-row-desc">
-              自动分配训练时间（{DAILY_GOAL_MINUTES_MIN}–{DAILY_GOAL_MINUTES_MAX}）
-            </div>
-          </div>
-          <input
-            id={minsInputId}
-            className="num-input"
-            type="number"
-            min={DAILY_GOAL_MINUTES_MIN}
-            max={DAILY_GOAL_MINUTES_MAX}
-            step={5}
-            value={minsDraft}
-            onChange={(e) => {
-              const raw = e.target.value;
-              setMinsDraft(raw);
-              if (minsDebounceRef.current !== null) {
-                window.clearTimeout(minsDebounceRef.current);
-              }
-              minsDebounceRef.current = window.setTimeout(() => {
-                minsDebounceRef.current = null;
-                const parsed = Number.parseInt(raw, 10);
-                if (Number.isFinite(parsed) && parsed >= DAILY_GOAL_MINUTES_MIN) {
-                  const clamped = clampDailyGoalMinutes(parsed);
-                  if (clamped !== settingsRef.current.dailyGoalMinutes) {
-                    void applySettingUpdate({ ...settingsRef.current, dailyGoalMinutes: clamped });
+                charsDebounceRef.current = window.setTimeout(() => {
+                  charsDebounceRef.current = null;
+                  const parsed = Number.parseInt(raw, 10);
+                  if (Number.isFinite(parsed) && parsed >= DAILY_GOAL_CHARS_MIN) {
+                    const clamped = clampDailyGoalChars(parsed);
+                    if (clamped !== settingsRef.current.dailyGoalChars) {
+                      void applySettingUpdate({ ...settingsRef.current, dailyGoalChars: clamped });
+                    }
                   }
+                }, 450);
+              }}
+              onBlur={() => commitCharsDraft(charsDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitCharsDraft(charsDraft);
                 }
-              }, 450);
-            }}
-            onBlur={() => commitMinsDraft(minsDraft)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                commitMinsDraft(minsDraft);
-              }
-            }}
-          />
-        </div>
-
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <div className="settings-row-label">开机自动启动</div>
-            <div className="settings-row-desc">登录时打开主窗口。关闭窗口后将完全退出。</div>
+              }}
+            />
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.autostart}
-            aria-label="开机自动启动"
-            disabled={busy === 'save'}
-            className={`switch ${settings.autostart ? 'on' : ''}`}
-            onClick={() =>
-              void applySettingUpdate(
-                { ...settings, autostart: !settings.autostart },
-                '开机自启动设置失败'
-              )
-            }
-          />
-        </div>
-      </div>
 
-      <div className="settings-group">
-        <h2><Database/>本地数据</h2>
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <div className="settings-row-label">本地数据目录</div>
-            <div className="settings-row-desc is-path">
-              {dataDir || '%USERPROFILE%\\.stealth-type'}
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <label htmlFor={minsInputId} className="settings-row-label">
+                每日时长目标（分钟）
+              </label>
+              <div className="settings-row-desc">
+                自动分配训练时间（{DAILY_GOAL_MINUTES_MIN}–{DAILY_GOAL_MINUTES_MAX}）
+              </div>
             </div>
+            <input
+              id={minsInputId}
+              className="num-input"
+              type="number"
+              min={DAILY_GOAL_MINUTES_MIN}
+              max={DAILY_GOAL_MINUTES_MAX}
+              step={5}
+              value={minsDraft}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setMinsDraft(raw);
+                if (minsDebounceRef.current !== null) {
+                  window.clearTimeout(minsDebounceRef.current);
+                }
+                minsDebounceRef.current = window.setTimeout(() => {
+                  minsDebounceRef.current = null;
+                  const parsed = Number.parseInt(raw, 10);
+                  if (Number.isFinite(parsed) && parsed >= DAILY_GOAL_MINUTES_MIN) {
+                    const clamped = clampDailyGoalMinutes(parsed);
+                    if (clamped !== settingsRef.current.dailyGoalMinutes) {
+                      void applySettingUpdate({ ...settingsRef.current, dailyGoalMinutes: clamped });
+                    }
+                  }
+                }, 450);
+              }}
+              onBlur={() => commitMinsDraft(minsDraft)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitMinsDraft(minsDraft);
+                }
+              }}
+            />
           </div>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy !== null}
-            onClick={() => void handleOpenDir()}
-          >
-            <FolderOpen size={15} aria-hidden="true" />
-            {busy === 'open-dir' ? '打开中…' : '打开目录'}
-          </button>
+
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-label">开机自动启动</div>
+              <div className="settings-row-desc">登录时打开主窗口，关闭窗口后完全退出</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.autostart}
+              aria-label="开机自动启动"
+              disabled={busy === 'save'}
+              className={`switch ${settings.autostart ? 'on' : ''}`}
+              onClick={() =>
+                void applySettingUpdate(
+                  { ...settings, autostart: !settings.autostart },
+                  '开机自启动设置失败'
+                )
+              }
+            />
+          </div>
         </div>
 
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <div className="settings-row-label">导出报表</div>
-            <div className="settings-row-desc">导出全部会话统计至数据目录下的 exports 文件夹</div>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+        <div className="settings-group">
+          <h2>
+            <Database aria-hidden="true" />
+            本地数据
+          </h2>
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-label">本地数据目录</div>
+              <div className="settings-row-desc is-path">
+                {dataDir || '%USERPROFILE%\\.stealth-type'}
+              </div>
+            </div>
             <button
               type="button"
               className="btn-secondary"
               disabled={busy !== null}
-              onClick={() => void handleExport('csv')}
+              onClick={() => void handleOpenDir()}
             >
-              <Download size={15} aria-hidden="true" />
-              {busy === 'export-csv' ? '导出中…' : 'CSV'}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={busy !== null}
-              onClick={() => void handleExport('json')}
-            >
-              <Download size={15} aria-hidden="true" />
-              {busy === 'export-json' ? '导出中…' : 'JSON'}
+              <FolderOpen size={15} aria-hidden="true" />
+              {busy === 'open-dir' ? '打开中…' : '打开目录'}
             </button>
           </div>
-        </div>
 
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <div className="settings-row-label">备份数据库</div>
-            <div className="settings-row-desc">生成 SQLite 一致性快照至 backups 文件夹</div>
-          </div>
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={busy !== null}
-            onClick={() => void handleBackup()}
-          >
-            <Database size={15} aria-hidden="true" />
-            {busy === 'backup' ? '备份中…' : '立即备份'}
-          </button>
-        </div>
-
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <div className="settings-row-label">清空历史数据</div>
-            <div className="settings-row-desc">同时清空 stats.db、events.jsonl 与自动强化进度，无法撤销</div>
-          </div>
-          {confirmClear ? (
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-label">导出报表</div>
+              <div className="settings-row-desc">导出全部会话统计至数据目录下的 exports 文件夹</div>
+            </div>
             <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={busy === 'clear'}
-                onClick={() => setConfirmClear(false)}
+                disabled={busy !== null}
+                onClick={() => void handleExport('csv')}
               >
-                取消
+                <Download size={15} aria-hidden="true" />
+                {busy === 'export-csv' ? '导出中…' : 'CSV'}
               </button>
               <button
                 type="button"
-                className="btn-danger btn-danger-solid"
-                disabled={busy === 'clear'}
-                onClick={() => void handleClear()}
+                className="btn-secondary"
+                disabled={busy !== null}
+                onClick={() => void handleExport('json')}
               >
-                {busy === 'clear' ? '清空中…' : '确认清空'}
+                <Download size={15} aria-hidden="true" />
+                {busy === 'export-json' ? '导出中…' : 'JSON'}
               </button>
             </div>
-          ) : (
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-label">备份数据库</div>
+              <div className="settings-row-desc">生成 SQLite 一致性快照至 backups 文件夹</div>
+            </div>
             <button
               type="button"
-              className="btn-danger"
+              className="btn-secondary"
               disabled={busy !== null}
-              onClick={() => setConfirmClear(true)}
+              onClick={() => void handleBackup()}
             >
-              <Trash2 size={15} aria-hidden="true" />
-              清空历史
+              <Database size={15} aria-hidden="true" />
+              {busy === 'backup' ? '备份中…' : '立即备份'}
             </button>
-          )}
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-label">清空历史数据</div>
+              <div className="settings-row-desc">同时清空 stats.db、events.jsonl 与自动强化进度，无法撤销</div>
+            </div>
+            {confirmClear ? (
+              <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={busy === 'clear'}
+                  onClick={() => setConfirmClear(false)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger btn-danger-solid"
+                  disabled={busy === 'clear'}
+                  onClick={() => void handleClear()}
+                >
+                  {busy === 'clear' ? '清空中…' : '确认清空'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn-danger"
+                disabled={busy !== null}
+                onClick={() => setConfirmClear(true)}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                清空历史
+              </button>
+            )}
+          </div>
         </div>
-      </div>
       </div>
     </div>
   );

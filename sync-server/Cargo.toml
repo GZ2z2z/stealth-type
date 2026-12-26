@@ -1,0 +1,27 @@
+[package]
+name = "stealth-type-server"
+version = "0.6.0"
+edition = "2021"
+description = "Standalone Windows-native remote cloud sync server for StealthType"
+
+[lib]
+name = "stealth_type_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "stealth-type-server"
+path = "src/main.rs"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+tiny_http = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "s"

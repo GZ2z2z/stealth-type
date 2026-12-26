@@ -1,10 +1,14 @@
 import type {
   AppSettings,
   DailyPoint,
+  EquippedCosmetics,
   KeyStat,
   OverviewStats,
   PrescriptionStep,
+  ProgressionOverview,
   SpeedUnit,
+  SyncConfig,
+  SyncStatus,
   TypingEventPayload
 } from '../types';
 
@@ -23,6 +27,23 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dailyGoalChars: 1500,
   dailyGoalMinutes: 15,
   autostart: false
+};
+
+export const DEFAULT_EQUIPPED_COSMETICS: EquippedCosmetics = {
+  handMaterial: 'frost',
+  deskTheme: 'porcelain',
+  soundPack: 'thock',
+  rankFrame: 'default'
+};
+
+export const DEFAULT_SYNC_CONFIG: SyncConfig = {
+  enabled: false,
+  serverUrl: 'http://127.0.0.1:37890',
+  token: '',
+  deviceId: '',
+  deviceName: 'Windows 主力机',
+  autoSyncOnComplete: true,
+  autoSyncOnStartup: true
 };
 
 export function safeFinite(value: number, fallback = 0): number {
@@ -77,6 +98,30 @@ export function sanitizeSettings(
   };
 }
 
+export function sanitizeSyncConfig(
+  raw: Partial<SyncConfig> | null | undefined,
+  fallback: SyncConfig = DEFAULT_SYNC_CONFIG
+): SyncConfig {
+  if (!raw || typeof raw !== 'object') {
+    return { ...fallback };
+  }
+  const url = typeof raw.serverUrl === 'string' ? raw.serverUrl.trim().replace(/\/+$/, '') : fallback.serverUrl;
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : fallback.enabled,
+    serverUrl: url || DEFAULT_SYNC_CONFIG.serverUrl,
+    token: typeof raw.token === 'string' ? raw.token.trim() : fallback.token,
+    deviceId: typeof raw.deviceId === 'string' ? raw.deviceId.trim() : fallback.deviceId,
+    deviceName:
+      typeof raw.deviceName === 'string' && raw.deviceName.trim().length > 0
+        ? raw.deviceName.trim()
+        : fallback.deviceName,
+    autoSyncOnComplete:
+      typeof raw.autoSyncOnComplete === 'boolean' ? raw.autoSyncOnComplete : fallback.autoSyncOnComplete,
+    autoSyncOnStartup:
+      typeof raw.autoSyncOnStartup === 'boolean' ? raw.autoSyncOnStartup : fallback.autoSyncOnStartup
+  };
+}
+
 export function sanitizeLocalEvents(
   events: ReadonlyArray<TypingEventPayload>
 ): Array<Record<string, unknown>> {
@@ -84,6 +129,52 @@ export function sanitizeLocalEvents(
     const { epoch: _epoch, ...rest } = ev;
     return rest;
   });
+}
+
+export function countUnclaimedProgression(prog: ProgressionOverview | null | undefined): number {
+  if (!prog) {
+    return 0;
+  }
+  const checkIn = prog.checkedInToday ? 0 : 1;
+  const daily = prog.dailyQuests.filter((q) => q.completed && !q.claimed).length;
+  const weekly = prog.weeklyQuests.filter((q) => q.completed && !q.claimed).length;
+  const milestones = prog.milestones.filter((m) => m.unlocked && !m.claimed).length;
+  const achievements = prog.achievements.filter((a) => a.unlocked && !a.claimed).length;
+  return checkIn + daily + weekly + milestones + achievements;
+}
+
+export function formatRelativeTime(ts: number | null | undefined, nowMs = Date.now()): string {
+  if (!ts || !Number.isFinite(ts) || ts <= 0) {
+    return '尚未同步';
+  }
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 30) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  return `${Math.floor(diffSec / 86400)} 天前`;
+}
+
+export function getSyncBadgeSummary(
+  status: SyncStatus | null | undefined,
+  syncing = false
+): { label: string; tone: 'synced' | 'pending' | 'offline' | 'disabled' | 'syncing' } {
+  if (syncing || status?.state === 'syncing') {
+    return { label: '同步中', tone: 'syncing' };
+  }
+  if (!status || !status.config.enabled) {
+    return { label: '未启用同步', tone: 'disabled' };
+  }
+  if (status.state === 'offline' || status.state === 'error') {
+    return {
+      label: status.pendingOutbox > 0 ? `离线 · 待传 ${status.pendingOutbox}` : '同步离线',
+      tone: 'offline'
+    };
+  }
+  if (status.pendingOutbox > 0) {
+    return { label: `待同步 ${status.pendingOutbox}`, tone: 'pending' };
+  }
+  const count = status.devices.length;
+  return { label: count > 0 ? `已同步 · ${count}台` : '已同步', tone: 'synced' };
 }
 
 export function readCachedResolvedTheme(): 'light' | 'dark' | null {
@@ -129,7 +220,8 @@ export function writeStoredSpeedUnit(unit: SpeedUnit): void {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(PRACTICE_PREFS_STORAGE_KEY);
       const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-      const next = typeof parsed === 'object' && parsed !== null ? { ...parsed, speedUnit: unit } : { speedUnit: unit };
+      const next =
+        typeof parsed === 'object' && parsed !== null ? { ...parsed, speedUnit: unit } : { speedUnit: unit };
       localStorage.setItem(PRACTICE_PREFS_STORAGE_KEY, JSON.stringify(next));
     }
   } catch {

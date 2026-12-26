@@ -165,13 +165,235 @@ export interface AppSettings {
   autostart: boolean;
 }
 
-export type NavTab = 'practice' | 'overview' | 'fingers' | 'wordbanks' | 'history' | 'settings';
+export type NavTab =
+  | 'overview'
+  | 'practice'
+  | 'progression'
+  | 'fingers'
+  | 'wordbanks'
+  | 'history'
+  | 'settings';
 
 export type HintMode = 'always' | 'smart' | 'off';
 
 export type SpeedUnit = 'cpm' | 'wpm';
 
-export type SoundProfile = 'thock' | 'click' | 'soft';
+export type SoundProfile = 'thock' | 'click' | 'soft' | 'marble' | 'tactile';
+
+export type HandMaterialId = 'frost' | 'aurora' | 'ember' | 'obsidian_gold';
+
+export type DeskThemeId = 'porcelain' | 'matcha' | 'graphite' | 'sunset';
+
+export type RankFrameId = 'default' | 'ember_ring' | 'teal_prism' | 'obsidian_crown';
+
+export type RankTierId =
+  | 'bronze'
+  | 'silver'
+  | 'gold'
+  | 'platinum'
+  | 'diamond'
+  | 'master'
+  | 'grandmaster';
+
+export interface RankInfo {
+  tierId: RankTierId | string;
+  tierName: string;
+  division: string;
+  title: string;
+  rp: number;
+  nextTierRp: number;
+  progress: number;
+  colorToken: string;
+}
+
+export interface RankTierInfo {
+  tierId: RankTierId | string;
+  name: string;
+  title: string;
+  minRp: number;
+  unlocked: boolean;
+  current: boolean;
+}
+
+export interface CheckinDayStatus {
+  day: number;
+  label: string;
+  xpReward: number;
+  coinReward: number;
+  isBonusChest: boolean;
+  status: 'claimed' | 'today' | 'upcoming';
+  date: string | null;
+}
+
+export interface QuestItem {
+  id: string;
+  claimKey: string;
+  scope: 'daily' | 'weekly';
+  title: string;
+  description: string;
+  current: number;
+  target: number;
+  unit: string;
+  xpReward: number;
+  coinReward: number;
+  completed: boolean;
+  claimed: boolean;
+  targetBankId?: string | null;
+}
+
+export interface MilestoneItem {
+  id: string;
+  claimKey: string;
+  title: string;
+  description: string;
+  subtitle?: string;
+  category?: string;
+  current: number;
+  target: number;
+  unit: string;
+  xpReward: number;
+  coinReward: number;
+  unlocked: boolean;
+  completed?: boolean;
+  claimed: boolean;
+}
+
+export type AchievementCategory =
+  | 'speed'
+  | 'accuracy'
+  | 'streak'
+  | 'finger'
+  | 'wordbank'
+  | 'hidden';
+
+export type AchievementRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export interface AchievementItem {
+  id: string;
+  claimKey: string;
+  category: AchievementCategory | string;
+  rarity: AchievementRarity | string;
+  title: string;
+  description: string;
+  icon: string;
+  current: number;
+  target: number;
+  unlocked: boolean;
+  claimed: boolean;
+  xpReward: number;
+  coinReward: number;
+}
+
+export type RewardCategory =
+  | 'hand_material'
+  | 'desk_theme'
+  | 'sound_pack'
+  | 'rank_frame'
+  | 'consumable';
+
+export interface RewardItem {
+  id: string;
+  category: RewardCategory | string;
+  name: string;
+  description: string;
+  costCoins: number;
+  unlocked: boolean;
+  equipped: boolean;
+  repeatable?: boolean;
+  previewToken?: string;
+}
+
+export interface EquippedCosmetics {
+  handMaterial: HandMaterialId | string;
+  deskTheme: DeskThemeId | string;
+  soundPack: SoundProfile | string;
+  rankFrame: RankFrameId | string;
+}
+
+export interface ProgressionOverview {
+  totalXp: number;
+  level: number;
+  levelXp: number;
+  levelNextXp: number;
+  coins: number;
+  streakDays: number;
+  bestStreakDays: number;
+  streakShields: number;
+  checkedInToday: boolean;
+  checkinCycleDay: number;
+  checkinWeek: CheckinDayStatus[];
+  rank: RankInfo;
+  rankLadder: RankTierInfo[];
+  dailyQuests: QuestItem[];
+  weeklyQuests: QuestItem[];
+  milestones: MilestoneItem[];
+  achievements: AchievementItem[];
+  rewards: RewardItem[];
+  equipped: EquippedCosmetics;
+  unclaimedCount?: number;
+}
+
+export interface ClaimResult {
+  progression: ProgressionOverview;
+  xpAwarded: number;
+  coinsAwarded: number;
+  message: string;
+}
+
+export interface SyncConfig {
+  enabled: boolean;
+  serverUrl: string;
+  token: string;
+  deviceId: string;
+  deviceName: string;
+  autoSyncOnComplete: boolean;
+  autoSyncOnStartup: boolean;
+}
+
+export interface RemoteDeviceInfo {
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  appVersion: string;
+  lastSeenAt: number;
+  lastSyncAt: number;
+  totalEventsPushed: number;
+}
+
+export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'disabled';
+
+export interface SyncStatus {
+  config: SyncConfig;
+  state: SyncState | string;
+  pendingOutbox: number;
+  lastSyncAt: number | null;
+  lastError: string | null;
+  serverVersion: string | null;
+  devices: RemoteDeviceInfo[];
+  lastPushedSeq?: number;
+  lastPulledSeq?: number;
+}
+
+export interface SyncTestResult {
+  ok: boolean;
+  latencyMs: number;
+  serverVersion: string | null;
+  devicesCount: number;
+  totalEvents: number;
+  authenticated: boolean;
+  message: string;
+}
+
+export interface SyncRunResult {
+  ok: boolean;
+  pushed: number;
+  pulled: number;
+  duplicates: number;
+  progressionMerged?: boolean;
+  resetEpoch?: number;
+  status: SyncStatus;
+  message: string;
+}
 
 export interface PromptToken {
   display: string;
@@ -225,6 +447,10 @@ export interface PracticeViewProps {
   initialBankRequestKey?: number;
   onConsumeInitialBank?: () => void;
   active?: boolean;
+  equipped?: EquippedCosmetics;
+  onSessionCompleted?: () => void;
+  /** @deprecated Alias of onSessionCompleted */
+  onSessionSynced?: () => void;
 }
 
 export interface SessionStartEventPayload {

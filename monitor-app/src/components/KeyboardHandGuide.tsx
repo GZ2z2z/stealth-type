@@ -4,7 +4,9 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useId,
   useMemo,
+  useRef,
   useState,
   type ErrorInfo,
   type ReactNode
@@ -17,8 +19,11 @@ import {
   getFingerInfo,
   resolvePressedKeyId
 } from '../typing/fingerMap';
+import type { DeskThemeId, HandMaterialId } from '../types';
 
-const LazyHand3DOverlay = lazy(() => import('./Hand3DOverlay').then((m) => ({ default: m.Hand3DOverlay })));
+const LazyHand3DOverlay = lazy(() =>
+  import('./Hand3DOverlay').then((m) => ({ default: m.Hand3DOverlay }))
+);
 
 interface Hand3DBoundaryProps {
   onError: () => void;
@@ -51,6 +56,8 @@ class Hand3DErrorBoundary extends Component<Hand3DBoundaryProps, Hand3DBoundaryS
 export interface KeyboardHandGuideProps {
   expectedChar: string | null;
   lastPressed?: { key: string; code?: string; correct: boolean; seq: number } | null;
+  /** Physical keys currently held down (keydown -> keyup) for true live depression. */
+  heldKeyIds?: ReadonlySet<string>;
   showHands: boolean;
   activeHandOnly: boolean;
   showFingerHint: boolean;
@@ -60,6 +67,8 @@ export interface KeyboardHandGuideProps {
   needsBackspace?: boolean;
   capsLockOn?: boolean;
   heldShiftKeyId?: 'shift-left' | 'shift-right' | null;
+  handMaterial?: HandMaterialId | string;
+  deskTheme?: DeskThemeId | string;
   active?: boolean;
   theme?: 'light' | 'dark';
 }
@@ -72,7 +81,9 @@ const ROW_H = 42;
 const ROW_STEP = 47;
 const SVG_W = 760;
 const SVG_H_WITH_HANDS = 388;
-const SVG_H_COMPACT = 252;
+const SVG_H_COMPACT = 266;
+const TAP_HOLD_CORRECT_MS = 120;
+const TAP_HOLD_ERROR_MS = 180;
 
 function getKeyRect(def: KeyDef) {
   const x = PAD_X + def.x * UNIT_W + KEY_GAP / 2;
@@ -116,12 +127,75 @@ function resolvePressedFinger(rawKey: string, code?: string): FingerCode | null 
 }
 
 function isAlphaKey(def: KeyDef): boolean {
-  return !def.isModifier && !def.shiftLabel && def.label.length === 1 && def.label >= 'a' && def.label <= 'z';
+  return (
+    !def.isModifier &&
+    !def.shiftLabel &&
+    def.label.length === 1 &&
+    def.label >= 'a' &&
+    def.label <= 'z'
+  );
 }
+
+interface PaletteStops {
+  caseWall: [string, string, string];
+  caseDeck: [string, string, string];
+  plate: [string, string];
+  alphaSkirt: [string, string, string, string];
+  alphaFace: [string, string, string, string];
+  modSkirt: [string, string, string, string];
+  modFace: [string, string, string, string];
+  activeSkirt: [string, string, string, string];
+  activeFace: [string, string, string, string];
+  shiftSkirt: [string, string, string, string];
+  shiftFace: [string, string, string, string];
+  errorSkirt: [string, string, string, string];
+  errorFace: [string, string, string, string];
+  capsSkirt: [string, string, string, string];
+  capsFace: [string, string, string, string];
+}
+
+const LIGHT_PALETTE: PaletteStops = {
+  caseWall: ['#d0d5df', '#bac1ce', '#9fa8b7'],
+  caseDeck: ['#eff2f6', '#e2e6ee', '#d5dbe5'],
+  plate: ['#c6ccd7', '#d8dde6'],
+  alphaSkirt: ['#dfe3eb', '#c7cdd8', '#adb5c3', '#ced4df'],
+  alphaFace: ['#ffffff', '#f8f9fb', '#eceff4', '#f4f6f9'],
+  modSkirt: ['#cfd5e0', '#b7bfcc', '#9da6b5', '#bec5d1'],
+  modFace: ['#f2f4f8', '#e6eaf1', '#dbe0e9', '#e5e9f0'],
+  activeSkirt: ['#fa6831', '#c73e0c', '#93250b', '#e64d14'],
+  activeFace: ['#ff9c57', '#ff6d2c', '#f24b10', '#ff793f'],
+  shiftSkirt: ['#27b5a9', '#0f7a71', '#084e48', '#15948a'],
+  shiftFace: ['#4dd4c8', '#1aa499', '#118077', '#24b4a8'],
+  errorSkirt: ['#f2574d', '#c4271e', '#8c150f', '#d93329'],
+  errorFace: ['#ff7d75', '#e63b30', '#c9231a', '#f04a40'],
+  capsSkirt: ['#f2a530', '#c47406', '#8f5200', '#db880f'],
+  capsFace: ['#ffc466', '#ff9b19', '#e07f00', '#ffa733']
+};
+
+const DARK_PALETTE: PaletteStops = {
+  caseWall: ['#1b1f27', '#11141a', '#08090d'],
+  caseDeck: ['#2a2f3a', '#1e222b', '#171a21'],
+  plate: ['#0d0f14', '#14171f'],
+  alphaSkirt: ['#383e4b', '#222630', '#12141a', '#2b303b'],
+  alphaFace: ['#3c424f', '#2e333e', '#242832', '#313642'],
+  modSkirt: ['#2c313c', '#1a1d25', '#0e1015', '#21252e'],
+  modFace: ['#2d323d', '#22262f', '#1a1d25', '#252933'],
+  activeSkirt: ['#f56933', '#bf3c0c', '#822007', '#dc4c16'],
+  activeFace: ['#ff9e5c', '#ff753d', '#eb4f15', '#ff824c'],
+  shiftSkirt: ['#25a998', '#126e63', '#09453e', '#1c8a7c'],
+  shiftFace: ['#62e0cb', '#39bfa9', '#1e9684', '#46ccb6'],
+  errorSkirt: ['#eb524a', '#b8251e', '#7a120d', '#cf3229'],
+  errorFace: ['#ff8078', '#f04a40', '#cf2b22', '#fa5c52'],
+  capsSkirt: ['#eb9c26', '#b86c05', '#7d4600', '#d1800c'],
+  capsFace: ['#ffc96b', '#ffa429', '#e08509', '#ffb040']
+};
+
+const EMPTY_HELD_SET: ReadonlySet<string> = new Set();
 
 export function KeyboardHandGuide({
   expectedChar,
   lastPressed = null,
+  heldKeyIds = EMPTY_HELD_SET,
   showHands,
   activeHandOnly,
   showFingerHint,
@@ -131,26 +205,78 @@ export function KeyboardHandGuide({
   needsBackspace = false,
   capsLockOn = false,
   heldShiftKeyId = null,
+  handMaterial = 'frost',
+  deskTheme = 'porcelain',
   active = true,
   theme = 'light'
 }: KeyboardHandGuideProps) {
-  const [flash, setFlash] = useState<{ keyId: string; correct: boolean; seq: number } | null>(null);
+  const uid = useId().replace(/:/g, '');
+  const [recentTaps, setRecentTaps] = useState<Record<string, { correct: boolean; seq: number }>>({});
+  const [hoveredKeyId, setHoveredKeyId] = useState<string | null>(null);
+  const [pointerKeyId, setPointerKeyId] = useState<string | null>(null);
   const [hand3dUnavailable, setHand3dUnavailable] = useState(false);
+  const tapTimersRef = useRef<Map<string, number>>(new Map());
 
   const handle3dUnavailable = useCallback(() => {
     setHand3dUnavailable(true);
   }, []);
 
+  // Multi-key independent tap actuation so fast 400+ CPM rolls visibly depress & spring-release each key.
   useEffect(() => {
     if (!lastPressed) return;
     const keyId = resolvePressedKeyId(lastPressed.key, lastPressed.code);
     if (!keyId) return;
-    setFlash({ keyId, correct: lastPressed.correct, seq: lastPressed.seq });
+
+    const seq = lastPressed.seq;
+    const correct = lastPressed.correct;
+
+    setRecentTaps((prev) => ({
+      ...prev,
+      [keyId]: { correct, seq }
+    }));
+
+    const existingTimer = tapTimersRef.current.get(keyId);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+    }
+
+    const holdMs = correct ? TAP_HOLD_CORRECT_MS : TAP_HOLD_ERROR_MS;
     const timer = window.setTimeout(() => {
-      setFlash((curr) => (curr && curr.seq === lastPressed.seq ? null : curr));
-    }, 150);
-    return () => window.clearTimeout(timer);
+      tapTimersRef.current.delete(keyId);
+      setRecentTaps((prev) => {
+        if (!prev[keyId] || prev[keyId].seq !== seq) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[keyId];
+        return next;
+      });
+    }, holdMs);
+    tapTimersRef.current.set(keyId, timer);
   }, [lastPressed]);
+
+  // Cleanup all pending tap timers on unmount or tab deactivation.
+  useEffect(() => {
+    if (!active) {
+      for (const timer of tapTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      tapTimersRef.current.clear();
+      setRecentTaps({});
+      setPointerKeyId(null);
+      setHoveredKeyId(null);
+    }
+  }, [active]);
+
+  useEffect(() => {
+    const timers = tapTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const fingerInfo = useMemo(() => {
     if (!expectedChar || expectedChar.length !== 1) return null;
@@ -158,7 +284,8 @@ export function KeyboardHandGuide({
     return info.known ? info : null;
   }, [expectedChar]);
 
-  const hintsActive = hintMode === 'always' || (hintMode === 'smart' && (idleTimedOut || lastWasError));
+  const hintsActive =
+    hintMode === 'always' || (hintMode === 'smart' && (idleTimedOut || lastWasError));
 
   const showBackspacePrompt = needsBackspace;
   const activeTargetKeyId = showBackspacePrompt
@@ -208,18 +335,25 @@ export function KeyboardHandGuide({
   const handsVisible = showHands && !hand3dUnavailable;
   const svgH = handsVisible ? SVG_H_WITH_HANDS : SVG_H_COMPACT;
   const displayUppercaseAlpha = Boolean(activeShiftKeyId || heldShiftKeyId || capsLockOn);
+  const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
 
-  // Keep the key legends in front of the translucent mesh.
+  const gId = (name: string) => `${uid}-${name}`;
+
+  // Build synchronized 3D keycap + top-layer legend nodes (preserving legend clarity above 3D hands).
   const keys = KEYBOARD_KEYS.map((def) => {
     const rect = KEY_RECT_MAP.get(def.id)!;
+    const tap = recentTaps[def.id];
     const isTarget = activeTargetKeyId === def.id;
     const isShiftTarget = activeShiftKeyId === def.id;
     const isBackspaceTarget = showBackspacePrompt && def.id === 'backspace';
     const isCapsActive = capsLockOn && def.id === 'caps';
-    const isHeldShift = heldShiftKeyId === def.id;
-    const isFlash = flash?.keyId === def.id;
-    const isErrorFlash = isFlash && !flash.correct;
-    const isPressFlash = isFlash && flash.correct;
+    const isHeldPhysical = heldKeyIds.has(def.id) || heldShiftKeyId === def.id;
+    const isErrorFlash = Boolean(tap && !tap.correct);
+    const isTapActuated = Boolean(tap);
+    const isPointerDown = pointerKeyId === def.id;
+    const isHovered = hoveredKeyId === def.id && !isPointerDown;
+    const isDepressed = isHeldPhysical || isTapActuated || isPointerDown;
+
     const shiftLegendFocused = Boolean(
       !showBackspacePrompt && isTarget && fingerInfo?.shifted && def.shiftLabel
     );
@@ -228,22 +362,68 @@ export function KeyboardHandGuide({
     if (def.isModifier) classes.push('is-mod');
     if (isBackspaceTarget) {
       classes.push('is-backspace-target');
+    } else if (isErrorFlash) {
+      classes.push(tap!.seq % 2 === 0 ? 'is-error-a' : 'is-error-b');
     } else if (isTarget) {
       classes.push('is-active');
     } else if (isShiftTarget) {
       classes.push('is-shift-active');
-    }
-    if (isCapsActive) classes.push('is-caps-on');
-    if (isHeldShift) classes.push('is-held');
-    if (isPressFlash) classes.push('is-pressed');
-    if (isErrorFlash) {
-      classes.push(flash.seq % 2 === 0 ? 'is-error-a' : 'is-error-b');
+    } else if (isCapsActive) {
+      classes.push('is-caps-on');
     }
 
-    const textX = def.align === 'left' ? rect.x + 8 : def.align === 'right' ? rect.x + rect.w - 8 : rect.cx;
-    const textAnchor = def.align === 'left' ? 'start' : def.align === 'right' ? 'end' : 'middle';
+    if (isDepressed) {
+      classes.push('is-depressed');
+    } else if (isHovered) {
+      classes.push('is-hovered');
+    }
 
-    const renderedLabel = displayUppercaseAlpha && isAlphaKey(def) ? def.label.toUpperCase() : def.label;
+    // Choose 3D PBR-inspired gradient pair for skirt + dished crown face
+    let skirtGrad = def.isModifier ? 'modSkirt' : 'alphaSkirt';
+    let faceGrad = def.isModifier ? 'modFace' : 'alphaFace';
+    let glowTone: 'ember' | 'teal' | 'crimson' | 'amber' | null = null;
+
+    if (isBackspaceTarget || isErrorFlash) {
+      skirtGrad = 'errorSkirt';
+      faceGrad = 'errorFace';
+      glowTone = 'crimson';
+    } else if (isTarget) {
+      skirtGrad = 'activeSkirt';
+      faceGrad = 'activeFace';
+      glowTone = 'ember';
+    } else if (isShiftTarget) {
+      skirtGrad = 'shiftSkirt';
+      faceGrad = 'shiftFace';
+      glowTone = 'teal';
+    } else if (isCapsActive) {
+      skirtGrad = 'capsSkirt';
+      faceGrad = 'capsFace';
+      glowTone = 'amber';
+    } else if (isDepressed) {
+      glowTone = def.id === 'shift-left' || def.id === 'shift-right' ? 'teal' : 'ember';
+    }
+
+    // Sculpted 3D crown geometry: inset 2.6px L/R, 1.5px top, revealing ~5.6px physical bottom skirt wall
+    const fx = rect.x + 2.6;
+    const fy = rect.y + 1.5;
+    const fw = rect.w - 5.2;
+    const fh = rect.h - 7.4;
+    const faceCy = fy + fh / 2;
+
+    const textX =
+      def.align === 'left'
+        ? fx + 6.5
+        : def.align === 'right'
+          ? fx + fw - 6.5
+          : rect.cx;
+    const textAnchor =
+      def.align === 'left' ? 'start' : def.align === 'right' ? 'end' : 'middle';
+
+    const renderedLabel =
+      displayUppercaseAlpha && isAlphaKey(def) ? def.label.toUpperCase() : def.label;
+
+    const specPath = `M ${fx + 2.2} ${fy + 6.5} Q ${fx + 2.6} ${fy + 1.2} ${fx + 7.2} ${fy + 1.2} H ${fx + fw - 7.2} Q ${fx + fw - 2.6} ${fy + 1.2} ${fx + fw - 2.2} ${fy + 6.5}`;
+    const bottomRimPath = `M ${fx + 6} ${fy + fh - 1.2} H ${fx + fw - 6}`;
 
     return {
       cap: (
@@ -251,23 +431,80 @@ export function KeyboardHandGuide({
           key={def.id}
           className={classes.join(' ')}
           style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
+          onPointerEnter={() => setHoveredKeyId(def.id)}
+          onPointerLeave={() => {
+            setHoveredKeyId((curr) => (curr === def.id ? null : curr));
+            setPointerKeyId((curr) => (curr === def.id ? null : curr));
+          }}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            setPointerKeyId(def.id);
+          }}
+          onPointerUp={() => setPointerKeyId((curr) => (curr === def.id ? null : curr))}
         >
+          {/* Static recessed switch socket well (revealed behind top lip when depressed) */}
+          <rect
+            x={rect.x - 0.6}
+            y={rect.y - 0.8}
+            width={rect.w + 1.2}
+            height={rect.h + 5.8}
+            rx={7.5}
+            className="st-key-well"
+          />
+
+          {/* Conditional under-key switch LED aura (glows brighter when depressed) */}
+          {glowTone && (
+            <rect
+              x={rect.x - 2}
+              y={rect.y + 0.5}
+              width={rect.w + 4}
+              height={rect.h + 3.5}
+              rx={9.5}
+              filter={`url(#${gId('key-glow')})`}
+              className={`st-key-glow tone-${glowTone}${isDepressed ? ' is-lit' : ''}`}
+            />
+          )}
+
+          {/* Static lower skirt footprint seated on switch plate (plunger collapses into this!) */}
           <rect
             x={rect.x}
-            y={rect.y + 1.5}
+            y={rect.y + 4.4}
             width={rect.w}
-            height={rect.h - 0.5}
-            rx={6.5}
-            className="st-kbd-key-lip"
+            height={rect.h - 1.4}
+            rx={7}
+            className="st-key-base"
           />
-          <rect
-            x={rect.x}
-            y={rect.y}
-            width={rect.w}
-            height={rect.h - 1.5}
-            rx={6.5}
-            className="st-kbd-key-cap"
-          />
+
+          {/* Moving sculpted 3D PBT keycap plunger (translates down 3.8px on press) */}
+          <g className="st-key-plunger">
+            {/* Tapered 3D keycap skirt wall */}
+            <rect
+              x={rect.x}
+              y={rect.y}
+              width={rect.w}
+              height={rect.h - 0.6}
+              rx={7}
+              fill={`url(#${gId(skirtGrad)})`}
+              className="st-key-skirt"
+            />
+
+            {/* Sculpted concave dished top face */}
+            <rect
+              x={fx}
+              y={fy}
+              width={fw}
+              height={fh}
+              rx={5.2}
+              fill={`url(#${gId(faceGrad)})`}
+              className="st-key-face"
+            />
+
+            {/* Top-edge machined specular catchlight curve (KeySculpture craft) */}
+            <path d={specPath} className="st-key-specular" />
+
+            {/* Subtle lower dish lip reflection */}
+            <path d={bottomRimPath} className="st-key-dish-rim" />
+          </g>
         </g>
       ),
       legend: (
@@ -276,55 +513,81 @@ export function KeyboardHandGuide({
           className={classes.join(' ')}
           style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
         >
-          {def.shiftLabel ? (
-            <>
+          <g className="st-key-plunger">
+            {def.shiftLabel ? (
+              <>
+                <text
+                  x={rect.cx}
+                  y={fy + 12.2}
+                  textAnchor="middle"
+                  className={`st-kbd-legend-sub${shiftLegendFocused ? ' focused' : ''}`}
+                >
+                  {def.shiftLabel}
+                </text>
+                <text
+                  x={rect.cx}
+                  y={fy + 26.8}
+                  textAnchor="middle"
+                  className={`st-kbd-legend-main${
+                    !showBackspacePrompt && isTarget && !fingerInfo?.shifted ? ' focused' : ''
+                  }`}
+                >
+                  {def.label}
+                </text>
+              </>
+            ) : (
               <text
-                x={rect.cx}
-                y={rect.y + 15.5}
-                textAnchor="middle"
-                className={`st-kbd-legend-sub${shiftLegendFocused ? ' focused' : ''}`}
+                x={textX}
+                y={def.isModifier ? faceCy + 3.4 : faceCy + 5.2}
+                textAnchor={textAnchor}
+                className={def.isModifier ? 'st-kbd-legend-mod' : 'st-kbd-legend-alpha'}
               >
-                {def.shiftLabel}
+                {renderedLabel}
               </text>
-              <text
-                x={rect.cx}
-                y={rect.y + 31.5}
-                textAnchor="middle"
-                className={`st-kbd-legend-main${
-                  !showBackspacePrompt && isTarget && !fingerInfo?.shifted ? ' focused' : ''
-                }`}
-              >
-                {def.label}
-              </text>
-            </>
-          ) : (
-            <text
-              x={textX}
-              y={def.isModifier ? rect.y + 26.5 : rect.cy + 4.5}
-              textAnchor={textAnchor}
-              className={def.isModifier ? 'st-kbd-legend-mod' : 'st-kbd-legend-alpha'}
-            >
-              {renderedLabel}
-            </text>
-          )}
+            )}
 
-          {def.homeBump && (
-            <rect
-              x={rect.cx - 5.5}
-              y={rect.y + rect.h - 7.5}
-              width={11}
-              height={1.8}
-              rx={0.9}
-              className="st-kbd-home-bump"
-            />
-          )}
+            {def.homeBump && (
+              <rect
+                x={rect.cx - 6}
+                y={fy + fh - 4.6}
+                width={12}
+                height={1.9}
+                rx={0.95}
+                className={`st-kbd-home-bump${def.id === 'f' ? ' is-left-home' : ' is-right-home'}`}
+              />
+            )}
+          </g>
         </g>
       )
     };
   });
 
+  const renderFourStopGradient = (
+    name: string,
+    stops: [string, string, string, string],
+    isFace: boolean
+  ) => (
+    <linearGradient
+      key={name}
+      id={gId(name)}
+      x1="0%"
+      y1="0%"
+      x2={isFace ? '26%' : '92%'}
+      y2="100%"
+    >
+      <stop offset="0%" stopColor={stops[0]} />
+      <stop offset="38%" stopColor={stops[1]} />
+      <stop offset="84%" stopColor={stops[2]} />
+      <stop offset="100%" stopColor={stops[3]} />
+    </linearGradient>
+  );
+
   return (
-    <div className="st-kbd-stage" aria-label="虚拟键盘与十指指法引导">
+    <div
+      className="st-kbd-stage"
+      data-desk={deskTheme}
+      aria-label="3D 机械键盘与十指指法引导"
+    >
       <div
         className={`st-kbd-svg-shell${handsVisible ? '' : ' is-compact'}`}
         style={{ aspectRatio: `${SVG_W} / ${svgH}` }}
@@ -333,11 +596,96 @@ export function KeyboardHandGuide({
           className="st-kbd-svg"
           viewBox={`0 0 ${SVG_W} ${svgH}`}
           role="img"
-          aria-label={caption ?? '标准美式键盘布局'}
+          aria-label={caption ?? '标准 60% 美式机械键盘布局'}
         >
-          {/* Keyboard chassis */}
-          <rect x={1} y={2} width={SVG_W - 2} height={ROW_STEP * 5 + 8} rx={15} className="st-kbd-chassis" />
+          <defs>
+            {/* CNC Aluminum outer case & recessed switch plate gradients */}
+            <linearGradient id={gId('caseWall')} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor={palette.caseWall[0]} />
+              <stop offset="55%" stopColor={palette.caseWall[1]} />
+              <stop offset="100%" stopColor={palette.caseWall[2]} />
+            </linearGradient>
+            <linearGradient id={gId('caseDeck')} x1="0%" y1="0%" x2="18%" y2="100%">
+              <stop offset="0%" stopColor={palette.caseDeck[0]} />
+              <stop offset="50%" stopColor={palette.caseDeck[1]} />
+              <stop offset="100%" stopColor={palette.caseDeck[2]} />
+            </linearGradient>
+            <linearGradient id={gId('plate')} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor={palette.plate[0]} />
+              <stop offset="100%" stopColor={palette.plate[1]} />
+            </linearGradient>
 
+            {/* 3D Sculpted PBT Keycap Gradients */}
+            {renderFourStopGradient('alphaSkirt', palette.alphaSkirt, false)}
+            {renderFourStopGradient('alphaFace', palette.alphaFace, true)}
+            {renderFourStopGradient('modSkirt', palette.modSkirt, false)}
+            {renderFourStopGradient('modFace', palette.modFace, true)}
+            {renderFourStopGradient('activeSkirt', palette.activeSkirt, false)}
+            {renderFourStopGradient('activeFace', palette.activeFace, true)}
+            {renderFourStopGradient('shiftSkirt', palette.shiftSkirt, false)}
+            {renderFourStopGradient('shiftFace', palette.shiftFace, true)}
+            {renderFourStopGradient('errorSkirt', palette.errorSkirt, false)}
+            {renderFourStopGradient('errorFace', palette.errorFace, true)}
+            {renderFourStopGradient('capsSkirt', palette.capsSkirt, false)}
+            {renderFourStopGradient('capsFace', palette.capsFace, true)}
+
+            <filter id={gId('case-shadow')} x="-10%" y="-15%" width="120%" height="145%">
+              <feGaussianBlur stdDeviation="6.5" />
+            </filter>
+            <filter id={gId('key-glow')} x="-35%" y="-35%" width="170%" height="170%">
+              <feGaussianBlur stdDeviation="4.5" />
+            </filter>
+          </defs>
+
+          {/* Ambient desk studio shadow beneath CNC case */}
+          <rect
+            x={-2}
+            y={8}
+            width={SVG_W + 4}
+            height={254}
+            rx={19}
+            filter={`url(#${gId('case-shadow')})`}
+            className="st-kbd-case-shadow"
+          />
+
+          {/* 3D CNC Chamfered Aluminum Case — lower extruded side wall */}
+          <rect
+            x={-7}
+            y={0}
+            width={SVG_W + 14}
+            height={259}
+            rx={18}
+            fill={`url(#${gId('caseWall')})`}
+            className="st-kbd-case-wall"
+          />
+
+          {/* 3D CNC Chamfered Aluminum Case — machined top bezel deck */}
+          <rect
+            x={-7}
+            y={-6}
+            width={SVG_W + 14}
+            height={255}
+            rx={17}
+            fill={`url(#${gId('caseDeck')})`}
+            className="st-kbd-case-deck"
+          />
+
+          {/* Crisp top chamfer specular highlight */}
+          <path d={`M 12 -5 H ${SVG_W - 12}`} className="st-kbd-case-specular" />
+
+          {/* Recessed inner switch plate */}
+          <rect
+            x={2}
+            y={3}
+            width={SVG_W - 4}
+            height={244}
+            rx={11.5}
+            fill={`url(#${gId('plate')})`}
+            className="st-kbd-plate"
+          />
+          <path d={`M 14 247.2 H ${SVG_W - 14}`} className="st-kbd-plate-lip" />
+
+          {/* Sculpted 3D Mechanical Keycaps */}
           <g className="st-kbd-keys-layer">{keys.map((key) => key.cap)}</g>
         </svg>
 
@@ -355,6 +703,7 @@ export function KeyboardHandGuide({
                   shiftCoord={shiftCoord}
                   lastPressed={handLastPressed}
                   theme={theme}
+                  handMaterial={handMaterial}
                   active={active}
                   onUnavailable={handle3dUnavailable}
                 />
@@ -362,6 +711,8 @@ export function KeyboardHandGuide({
             </Hand3DErrorBoundary>
           </div>
         )}
+
+        {/* Top-layer synchronized legends — stay razor-sharp in front of translucent 3D hands */}
         <svg className="st-kbd-legends" viewBox={`0 0 ${SVG_W} ${svgH}`} aria-hidden="true">
           {keys.map((key) => key.legend)}
         </svg>
@@ -373,7 +724,9 @@ export function KeyboardHandGuide({
             {showBackspacePrompt ? (
               <span className="st-kbd-caption-warn">待修正</span>
             ) : (
-              fingerInfo?.shiftFinger && <span className="st-kbd-caption-accent">Shift 组合</span>
+              fingerInfo?.shiftFinger && (
+                <span className="st-kbd-caption-shift">对侧 Shift</span>
+              )
             )}
             <span>{caption}</span>
           </>
@@ -382,7 +735,7 @@ export function KeyboardHandGuide({
             {hintMode === 'smart'
               ? '卡顿或错键时自动提示指法'
               : showHands && hand3dUnavailable
-                ? '3D 手势不可用，已切换为 2D 键盘引导'
+                ? '3D 手势不可用，已切换为 3D 机械键盘引导'
                 : '指法提示已隐藏'}
           </span>
         )}

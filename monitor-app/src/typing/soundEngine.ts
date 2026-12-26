@@ -1,6 +1,14 @@
 import type { SoundProfile } from '../types';
 export type { SoundProfile };
 
+export const ALL_SOUND_PROFILES: readonly SoundProfile[] = [
+  'thock',
+  'click',
+  'soft',
+  'marble',
+  'tactile'
+];
+
 interface ProfileParams {
   noiseFreq: number;
   noiseSpread: number;
@@ -18,6 +26,21 @@ interface ProfileParams {
   spaceBodyGain: number;
   bodyDecay: number;
   bodyWave: OscillatorType;
+  /** Optional HiFi harmonic pop or dual-stage tactile bump layer */
+  accent?: {
+    delayS: number;
+    freq: number;
+    spread: number;
+    endFreq: number;
+    spaceFreq: number;
+    spaceEndFreq: number;
+    gain: number;
+    spaceGain: number;
+    decay: number;
+    wave: OscillatorType;
+  };
+  /** Optional delay (s) before main bottom-out body thump (used by tactile brown switches) */
+  bodyDelayS?: number;
 }
 
 const PROFILE_PARAMS: Record<SoundProfile, ProfileParams> = {
@@ -74,6 +97,69 @@ const PROFILE_PARAMS: Record<SoundProfile, ProfileParams> = {
     spaceBodyGain: 0.04,
     bodyDecay: 0.028,
     bodyWave: 'sine'
+  },
+  // 麻将音 HiFi — crisp resonant mid-high pop + creamy tight sub-thump (PE-foam + POM feel)
+  marble: {
+    noiseFreq: 2480,
+    noiseSpread: 220,
+    spaceNoiseFreq: 1120,
+    noiseQ: 3.8,
+    noiseGain: 0.062,
+    spaceNoiseGain: 0.078,
+    noiseDecay: 0.019,
+    bodyFreq: 215,
+    bodySpread: 24,
+    bodyEndFreq: 92,
+    spaceBodyFreq: 146,
+    spaceBodyEndFreq: 74,
+    bodyGain: 0.054,
+    spaceBodyGain: 0.072,
+    bodyDecay: 0.034,
+    bodyWave: 'triangle',
+    accent: {
+      delayS: 0,
+      freq: 790,
+      spread: 75,
+      endFreq: 455,
+      spaceFreq: 495,
+      spaceEndFreq: 275,
+      gain: 0.046,
+      spaceGain: 0.054,
+      decay: 0.018,
+      wave: 'sine'
+    }
+  },
+  // 提前段落茶轴 — crisp early tactile leaf snap + warm 9ms bottom-out thump
+  tactile: {
+    noiseFreq: 3050,
+    noiseSpread: 290,
+    spaceNoiseFreq: 1380,
+    noiseQ: 2.8,
+    noiseGain: 0.072,
+    spaceNoiseGain: 0.084,
+    noiseDecay: 0.014,
+    bodyDelayS: 0.009,
+    bodyFreq: 265,
+    bodySpread: 28,
+    bodyEndFreq: 108,
+    spaceBodyFreq: 162,
+    spaceBodyEndFreq: 84,
+    bodyGain: 0.048,
+    spaceBodyGain: 0.066,
+    bodyDecay: 0.032,
+    bodyWave: 'triangle',
+    accent: {
+      delayS: 0,
+      freq: 625,
+      spread: 55,
+      endFreq: 340,
+      spaceFreq: 390,
+      spaceEndFreq: 210,
+      gain: 0.034,
+      spaceGain: 0.042,
+      decay: 0.011,
+      wave: 'sine'
+    }
   }
 };
 
@@ -85,8 +171,11 @@ function clampVolume(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function normalizeProfile(p: unknown): SoundProfile {
-  return p === 'click' || p === 'soft' || p === 'thock' ? p : 'thock';
+export function normalizeSoundProfile(p: unknown): SoundProfile {
+  if (p === 'click' || p === 'soft' || p === 'thock' || p === 'marble' || p === 'tactile') {
+    return p;
+  }
+  return 'thock';
 }
 
 /**
@@ -107,7 +196,7 @@ export class SoundEngine {
   constructor(enabled = false, volume = 0.75, profile: SoundProfile = 'thock') {
     this.enabled = enabled;
     this.volume = clampVolume(volume);
-    this.profile = normalizeProfile(profile);
+    this.profile = normalizeSoundProfile(profile);
   }
 
   public setEnabled(enabled: boolean): void {
@@ -138,8 +227,8 @@ export class SoundEngine {
     return this.volume;
   }
 
-  public setProfile(profile: SoundProfile): void {
-    this.profile = normalizeProfile(profile);
+  public setProfile(profile: SoundProfile | string): void {
+    this.profile = normalizeSoundProfile(profile);
   }
 
   public getProfile(): SoundProfile {
@@ -284,22 +373,43 @@ export class SoundEngine {
         src.stop(now + ATTACK_S + p.noiseDecay + 0.005);
       }
 
+      if (p.accent) {
+        const acc = p.accent;
+        const start = now + acc.delayS;
+        const accOsc = ctx.createOscillator();
+        const accGain = ctx.createGain();
+        accOsc.type = acc.wave;
+        const accFreq = isSpace ? acc.spaceFreq : acc.freq + Math.random() * acc.spread;
+        const accEnd = isSpace ? acc.spaceEndFreq : acc.endFreq;
+        const accPeak = isSpace ? acc.spaceGain : acc.gain;
+        accOsc.frequency.setValueAtTime(accFreq, start);
+        accOsc.frequency.exponentialRampToValueAtTime(accEnd, start + ATTACK_S + acc.decay);
+        accGain.gain.setValueAtTime(MIN_GAIN, start);
+        accGain.gain.linearRampToValueAtTime(accPeak, start + ATTACK_S);
+        accGain.gain.exponentialRampToValueAtTime(MIN_GAIN, start + ATTACK_S + acc.decay);
+        accOsc.connect(accGain);
+        accGain.connect(out);
+        accOsc.start(start);
+        accOsc.stop(start + ATTACK_S + acc.decay + 0.005);
+      }
+
+      const bodyStart = now + (p.bodyDelayS ?? 0);
       const osc = ctx.createOscillator();
       const oscGain = ctx.createGain();
       osc.type = p.bodyWave;
       const baseFreq = isSpace ? p.spaceBodyFreq : p.bodyFreq + Math.random() * p.bodySpread;
       const endFreq = isSpace ? p.spaceBodyEndFreq : p.bodyEndFreq;
       const peakBody = isSpace ? p.spaceBodyGain : p.bodyGain;
-      osc.frequency.setValueAtTime(baseFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(endFreq, now + ATTACK_S + p.bodyDecay);
-      oscGain.gain.setValueAtTime(MIN_GAIN, now);
-      oscGain.gain.linearRampToValueAtTime(peakBody, now + ATTACK_S);
-      oscGain.gain.exponentialRampToValueAtTime(MIN_GAIN, now + ATTACK_S + p.bodyDecay);
+      osc.frequency.setValueAtTime(baseFreq, bodyStart);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, bodyStart + ATTACK_S + p.bodyDecay);
+      oscGain.gain.setValueAtTime(MIN_GAIN, bodyStart);
+      oscGain.gain.linearRampToValueAtTime(peakBody, bodyStart + ATTACK_S);
+      oscGain.gain.exponentialRampToValueAtTime(MIN_GAIN, bodyStart + ATTACK_S + p.bodyDecay);
 
       osc.connect(oscGain);
       oscGain.connect(out);
-      osc.start(now);
-      osc.stop(now + ATTACK_S + p.bodyDecay + 0.005);
+      osc.start(bodyStart);
+      osc.stop(bodyStart + ATTACK_S + p.bodyDecay + 0.005);
     } catch {
       // Audio playback must never interrupt typing
     }

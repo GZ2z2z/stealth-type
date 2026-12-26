@@ -298,7 +298,7 @@ pub fn scale_prescription_minutes(goal_minutes: i64) -> (i64, i64, i64) {
     (step1, step2, step3)
 }
 
-fn date_string_from_ts(ts_ms: i64) -> Option<String> {
+pub(crate) fn date_string_from_ts(ts_ms: i64) -> Option<String> {
     if ts_ms < 0 {
         return None;
     }
@@ -306,7 +306,7 @@ fn date_string_from_ts(ts_ms: i64) -> Option<String> {
         .map(|utc| utc.with_timezone(&Local).format("%Y-%m-%d").to_string())
 }
 
-fn local_date_start_ms(date: NaiveDate) -> i64 {
+pub(crate) fn local_date_start_ms(date: NaiveDate) -> i64 {
     // Handle Spring-Forward DST gaps where 00:00 does not exist in local time
     // instead of falling back to 0 (1970-01-01).
     for hour in 0..=3 {

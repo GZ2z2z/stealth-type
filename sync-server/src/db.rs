@@ -1,0 +1,644 @@
+use crate::merge::{
+    merge_progression_in_tx, read_progression, DeviceInfo, ProgressionSyncState,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+const SCHEMA_VERSION: &str = "1";
+
+pub struct SyncDb {
+    conn: Mutex<Connection>,
+    pub db_path: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct DbHealthStats {
+    pub total_events: i64,
+    pub devices_count: i64,
+    pub reset_epoch: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushRequest {
+    pub device_id: String,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub app_version: String,
+    #[serde(default)]
+    pub reset_epoch: u64,
+    #[serde(default)]
+    pub events: Vec<Value>,
+    #[serde(default)]
+    pub progression: Option<ProgressionSyncState>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushSuccess {
+    pub accepted: usize,
+    pub duplicates: usize,
+    pub server_seq: i64,
+    pub reset_epoch: u64,
+    pub devices: Vec<DeviceInfo>,
+}
+
+#[derive(Debug, Clone)]
+pub enum PushOutcome {
+    Accepted(PushSuccess),
+    EpochMismatch { server_reset_epoch: u64 },
+}
+
+#[derive(Debug, Clone)]
+pub struct PullResult {
+    pub events: Vec<Value>,
+    pub next_seq: i64,
+    pub has_more: bool,
+    pub reset_epoch: u64,
+    pub progression: ProgressionSyncState,
+    pub devices: Vec<DeviceInfo>,
+}
+
+impl SyncDb {
+    pub fn open_in_dir(data_dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(data_dir)
+            .map_err(|e| format!("failed to create data dir {}: {}", data_dir.display(), e))?;
+        let db_path = data_dir.join("cloud-sync.db");
+        let conn = Connection::open(&db_path)
+            .map_err(|e| format!("failed to open {}: {}", db_path.display(), e))?;
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 5000;
+            PRAGMA cache_size = -16000;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA wal_autocheckpoint = 1000;
+            ",
+        )
+        .map_err(|e| format!("failed to apply sqlite pragmas: {}", e))?;
+
+        let db = Self {
+            conn: Mutex::new(conn),
+            db_path,
+        };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    pub fn open_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        conn.execute_batch(
+            "
+            PRAGMA busy_timeout = 5000;
+            PRAGMA cache_size = -16000;
+            PRAGMA temp_store = MEMORY;
+            ",
+        )
+        .map_err(|e| e.to_string())?;
+        let db = Self {
+            conn: Mutex::new(conn),
+            db_path: PathBuf::from(":memory:"),
+        };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    pub fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|_| "database connection mutex poisoned".to_string())
+    }
+
+    fn init_schema(&self) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS devices (
+                device_id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                app_version TEXT NOT NULL,
+                last_seen_at INTEGER NOT NULL,
+                last_sync_at INTEGER NOT NULL,
+                total_events_pushed INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS sync_events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT UNIQUE NOT NULL,
+                device_id TEXT NOT NULL,
+                event_ts INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                epoch INTEGER NOT NULL,
+                payload_json TEXT NOT NULL,
+                received_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sync_events_epoch_seq
+                ON sync_events(epoch, seq);
+
+            CREATE TABLE IF NOT EXISTS progression_checkins (
+                date TEXT PRIMARY KEY,
+                claimed_at INTEGER NOT NULL,
+                xp_awarded INTEGER NOT NULL,
+                coins_awarded INTEGER NOT NULL,
+                streak_day INTEGER NOT NULL,
+                used_shield INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS progression_claims (
+                claim_key TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                xp_awarded INTEGER NOT NULL,
+                coins_awarded INTEGER NOT NULL,
+                claimed_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS progression_unlocks (
+                item_id TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                cost_coins INTEGER NOT NULL,
+                unlocked_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS progression_equipped (
+                slot TEXT PRIMARY KEY,
+                item_id TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS progression_meta (
+                key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            ",
+        )
+        .map_err(|e| format!("failed to initialize schema: {}", e))?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('reset_epoch', '0')",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?1)",
+            params![SCHEMA_VERSION],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn health_stats(&self) -> Result<DbHealthStats, String> {
+        let conn = self.lock_conn()?;
+        let reset_epoch = read_reset_epoch(&conn)?;
+        let total_events: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sync_events WHERE epoch = ?1",
+                params![reset_epoch as i64],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let devices_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM devices", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(DbHealthStats {
+            total_events,
+            devices_count,
+            reset_epoch,
+        })
+    }
+
+    pub fn push_sync(&self, req: &PushRequest, now_ms: i64) -> Result<PushOutcome, String> {
+        let device_id = req.device_id.trim();
+        let device_name = req.device_name.trim();
+        let platform = req.platform.trim();
+        let app_version = req.app_version.trim();
+
+        let conn = self.lock_conn()?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let server_epoch = read_reset_epoch(&tx)?;
+
+        if req.reset_epoch < server_epoch {
+            return Ok(PushOutcome::EpochMismatch {
+                server_reset_epoch: server_epoch,
+            });
+        }
+
+        let effective_epoch = if req.reset_epoch > server_epoch {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES ('reset_epoch', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![req.reset_epoch.to_string()],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM sync_events WHERE epoch < ?1",
+                params![req.reset_epoch as i64],
+            )
+            .map_err(|e| e.to_string())?;
+            req.reset_epoch
+        } else {
+            server_epoch
+        };
+
+        let mut accepted = 0usize;
+        let mut duplicates = 0usize;
+
+        {
+            let mut insert_stmt = tx
+                .prepare(
+                    "INSERT OR IGNORE INTO sync_events (
+                        event_id, device_id, event_ts, event_type, epoch, payload_json, received_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )
+                .map_err(|e| e.to_string())?;
+
+            for ev in &req.events {
+                let Some(obj) = ev.as_object() else {
+                    continue;
+                };
+                let Some(event_id) = obj
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let Some(event_type) = obj
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+
+                if let Some(ev_epoch) = obj.get("epoch").and_then(|v| v.as_u64()) {
+                    if ev_epoch < effective_epoch {
+                        continue;
+                    }
+                }
+
+                let event_ts = obj
+                    .get("ts")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(now_ms)
+                    .max(0);
+                let payload_json = match serde_json::to_string(ev) {
+                    Ok(s) => s,
+                    Err(_) => continue,
+                };
+
+                let changed = insert_stmt
+                    .execute(params![
+                        event_id,
+                        device_id,
+                        event_ts,
+                        event_type,
+                        effective_epoch as i64,
+                        payload_json,
+                        now_ms,
+                    ])
+                    .map_err(|e| e.to_string())?;
+
+                if changed > 0 {
+                    accepted += 1;
+                } else {
+                    duplicates += 1;
+                }
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO devices (
+                device_id, device_name, platform, app_version,
+                last_seen_at, last_sync_at, total_events_pushed
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)
+             ON CONFLICT(device_id) DO UPDATE SET
+                device_name = CASE WHEN excluded.device_name != '' THEN excluded.device_name ELSE devices.device_name END,
+                platform = CASE WHEN excluded.platform != '' THEN excluded.platform ELSE devices.platform END,
+                app_version = CASE WHEN excluded.app_version != '' THEN excluded.app_version ELSE devices.app_version END,
+                last_seen_at = MAX(devices.last_seen_at, excluded.last_seen_at),
+                last_sync_at = MAX(devices.last_sync_at, excluded.last_sync_at),
+                total_events_pushed = devices.total_events_pushed + excluded.total_events_pushed",
+            params![
+                device_id,
+                device_name,
+                platform,
+                app_version,
+                now_ms,
+                accepted as i64,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        if let Some(ref progression) = req.progression {
+            merge_progression_in_tx(&tx, progression)?;
+        }
+
+        let server_seq: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(seq), 0) FROM sync_events WHERE epoch = ?1",
+                params![effective_epoch as i64],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let devices = list_devices_on_conn(&tx)?;
+        tx.commit().map_err(|e| e.to_string())?;
+
+        Ok(PushOutcome::Accepted(PushSuccess {
+            accepted,
+            duplicates,
+            server_seq,
+            reset_epoch: effective_epoch,
+            devices,
+        }))
+    }
+
+    pub fn pull_sync(&self, since: i64, limit: usize) -> Result<PullResult, String> {
+        let clamped_since = since.max(0);
+        let fetch_limit = (limit as i64) + 1;
+
+        let conn = self.lock_conn()?;
+        let reset_epoch = read_reset_epoch(&conn)?;
+
+        let mut rows_out: Vec<(i64, Value)> = Vec::with_capacity(limit.min(5_000));
+        let mut has_more = false;
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT seq, payload_json
+                     FROM sync_events
+                     WHERE epoch = ?1 AND seq > ?2
+                     ORDER BY seq ASC
+                     LIMIT ?3",
+                )
+                .map_err(|e| e.to_string())?;
+            let iter = stmt
+                .query_map(
+                    params![reset_epoch as i64, clamped_since, fetch_limit],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )
+                .map_err(|e| e.to_string())?;
+
+            for item in iter {
+                let (seq, raw) = item.map_err(|e| e.to_string())?;
+                if rows_out.len() == limit {
+                    has_more = true;
+                    break;
+                }
+                if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                    rows_out.push((seq, val));
+                }
+            }
+        }
+
+        let next_seq = rows_out
+            .last()
+            .map(|(seq, _)| *seq)
+            .unwrap_or(clamped_since);
+        let events = rows_out.into_iter().map(|(_, v)| v).collect();
+        let progression = read_progression(&conn)?;
+        let devices = list_devices_on_conn(&conn)?;
+
+        Ok(PullResult {
+            events,
+            next_seq,
+            has_more,
+            reset_epoch,
+            progression,
+            devices,
+        })
+    }
+
+    pub fn list_devices(&self) -> Result<Vec<DeviceInfo>, String> {
+        let conn = self.lock_conn()?;
+        list_devices_on_conn(&conn)
+    }
+
+    pub fn reset_all(&self) -> Result<u64, String> {
+        let conn = self.lock_conn()?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let current_epoch = read_reset_epoch(&tx)?;
+        let next_epoch = current_epoch.saturating_add(1);
+
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('reset_epoch', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![next_epoch.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.execute_batch(
+            "
+            DELETE FROM sync_events;
+            DELETE FROM progression_checkins;
+            DELETE FROM progression_claims;
+            DELETE FROM progression_unlocks;
+            DELETE FROM progression_equipped;
+            DELETE FROM progression_meta;
+            UPDATE devices SET total_events_pushed = 0;
+            ",
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(next_epoch)
+    }
+}
+
+fn read_reset_epoch(conn: &Connection) -> Result<u64, String> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'reset_epoch'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0))
+}
+
+fn list_devices_on_conn(conn: &Connection) -> Result<Vec<DeviceInfo>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT device_id, device_name, platform, app_version,
+                    last_seen_at, last_sync_at, total_events_pushed
+             FROM devices
+             ORDER BY last_sync_at DESC, device_id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(DeviceInfo {
+                device_id: row.get(0)?,
+                device_name: row.get(1)?,
+                platform: row.get(2)?,
+                app_version: row.get(3)?,
+                last_seen_at: row.get(4)?,
+                last_sync_at: row.get(5)?,
+                total_events_pushed: row.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut devices = Vec::new();
+    for row in rows {
+        devices.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(devices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    fn sample_event(id: &str, epoch: u64) -> Value {
+        serde_json::json!({
+            "id": id,
+            "ts": 1700000000000i64,
+            "sessionId": "sess-1",
+            "epoch": epoch,
+            "type": "keystroke",
+            "bankId": "en-common",
+            "expected": "a",
+            "actual": "a",
+            "correct": true
+        })
+    }
+
+    #[test]
+    fn open_in_dir_applies_wal_and_creates_schema() {
+        let dir = std::env::temp_dir().join(format!("st-sync-db-{}", Uuid::new_v4().simple()));
+        let db = SyncDb::open_in_dir(&dir).unwrap();
+        assert!(dir.join("cloud-sync.db").exists());
+        {
+            let conn = db.lock_conn().unwrap();
+            let mode: String = conn
+                .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(mode.to_ascii_lowercase(), "wal");
+            let schema_ver: String = conn
+                .query_row(
+                    "SELECT value FROM meta WHERE key = 'schema_version'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(schema_ver, "1");
+        }
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn push_dedup_skips_invalid_items_and_pulls_paginated() {
+        let db = SyncDb::open_memory().unwrap();
+        let req = PushRequest {
+            device_id: "dev-a".to_string(),
+            device_name: "Office-PC".to_string(),
+            platform: "windows".to_string(),
+            app_version: "0.6.0".to_string(),
+            reset_epoch: 0,
+            events: vec![
+                sample_event("e1", 0),
+                sample_event("e2", 0),
+                sample_event("e1", 0),                  // duplicate in same batch
+                Value::String("not-object".to_string()), // invalid
+                serde_json::json!({"id": "", "type": "keystroke"}), // missing id
+                sample_event("e3", 0),
+            ],
+            progression: None,
+        };
+
+        let PushOutcome::Accepted(res) = db.push_sync(&req, 10_000).unwrap() else {
+            panic!("expected accepted");
+        };
+        assert_eq!(res.accepted, 3);
+        assert_eq!(res.duplicates, 1);
+        assert_eq!(res.devices.len(), 1);
+        assert_eq!(res.devices[0].total_events_pushed, 3);
+
+        // Pull page 1 (limit 2)
+        let p1 = db.pull_sync(0, 2).unwrap();
+        assert_eq!(p1.events.len(), 2);
+        assert!(p1.has_more);
+        assert_eq!(p1.events[0]["id"], "e1");
+        assert_eq!(p1.events[1]["id"], "e2");
+
+        // Pull page 2
+        let p2 = db.pull_sync(p1.next_seq, 2).unwrap();
+        assert_eq!(p2.events.len(), 1);
+        assert!(!p2.has_more);
+        assert_eq!(p2.events[0]["id"], "e3");
+    }
+
+    #[test]
+    fn epoch_bump_clears_lower_epoch_and_rejects_stale_clients() {
+        let db = SyncDb::open_memory().unwrap();
+
+        let push0 = PushRequest {
+            device_id: "dev-a".to_string(),
+            device_name: "PC-A".to_string(),
+            platform: "windows".to_string(),
+            app_version: "0.6.0".to_string(),
+            reset_epoch: 0,
+            events: vec![sample_event("old-1", 0)],
+            progression: None,
+        };
+        assert!(matches!(
+            db.push_sync(&push0, 1_000).unwrap(),
+            PushOutcome::Accepted(_)
+        ));
+
+        // Client B bumps epoch to 2
+        let push2 = PushRequest {
+            device_id: "dev-b".to_string(),
+            device_name: "PC-B".to_string(),
+            platform: "windows".to_string(),
+            app_version: "0.6.0".to_string(),
+            reset_epoch: 2,
+            events: vec![sample_event("new-1", 2), sample_event("stale-in-batch", 1)],
+            progression: None,
+        };
+        let PushOutcome::Accepted(res2) = db.push_sync(&push2, 2_000).unwrap() else {
+            panic!("expected accepted");
+        };
+        assert_eq!(res2.reset_epoch, 2);
+        assert_eq!(res2.accepted, 1);
+
+        let pull = db.pull_sync(0, 100).unwrap();
+        assert_eq!(pull.reset_epoch, 2);
+        assert_eq!(pull.events.len(), 1);
+        assert_eq!(pull.events[0]["id"], "new-1");
+
+        // Stale client A pushing epoch 1 gets EpochMismatch(2)
+        let push_stale = PushRequest {
+            reset_epoch: 1,
+            ..push0
+        };
+        match db.push_sync(&push_stale, 3_000).unwrap() {
+            PushOutcome::EpochMismatch { server_reset_epoch } => {
+                assert_eq!(server_reset_epoch, 2);
+            }
+            _ => panic!("expected epoch mismatch"),
+        }
+    }
+}

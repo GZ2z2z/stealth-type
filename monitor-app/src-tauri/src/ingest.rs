@@ -32,8 +32,16 @@ pub fn write_reset_epoch(data_dir: &Path, epoch: u64) -> std::io::Result<()> {
 }
 
 pub fn clear_history_atomic(db: &AppDb, data_dir: &Path) -> Result<u64, String> {
+    clear_history_to_epoch(db, data_dir, None)
+}
+
+pub fn clear_history_to_epoch(
+    db: &AppDb,
+    data_dir: &Path,
+    target_epoch: Option<u64>,
+) -> Result<u64, String> {
     let _io_guard = db.lock_io()?;
-    let next_epoch = db.clear_all()?;
+    let next_epoch = db.clear_all_to_epoch(target_epoch)?;
     let events_path = data_dir.join("events.jsonl");
     if events_path.exists() {
         OpenOptions::new()
@@ -93,9 +101,11 @@ fn ingest_events_in_tx(
     tx: &Transaction<'_>,
     current_epoch: u64,
     raw_events: &[Value],
+    queue_for_sync: bool,
     mut accepted_indices: Option<&mut Vec<usize>>,
 ) -> Result<usize, String> {
     let mut inserted = 0usize;
+    let now_ms = chrono::Utc::now().timestamp_millis();
 
     for (idx_in_batch, ev) in raw_events.iter().enumerate() {
         let ev_epoch = ev.get("epoch").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -281,6 +291,16 @@ fn ingest_events_in_tx(
 
         if changed > 0 {
             inserted += changed;
+            if queue_for_sync {
+                if let Ok(payload_json) = serde_json::to_string(ev) {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![id, ev_epoch as i64, payload_json, now_ms],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
             if let Some(indices) = accepted_indices.as_deref_mut() {
                 indices.push(idx_in_batch);
             }
@@ -291,6 +311,14 @@ fn ingest_events_in_tx(
 }
 
 pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, String> {
+    ingest_events_batch_with_source(db, raw_events, true)
+}
+
+pub fn ingest_events_batch_with_source(
+    db: &AppDb,
+    raw_events: &[Value],
+    queue_for_sync: bool,
+) -> Result<usize, String> {
     if raw_events.is_empty() {
         return Ok(0);
     }
@@ -298,7 +326,7 @@ pub fn ingest_events_batch(db: &AppDb, raw_events: &[Value]) -> Result<usize, St
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     // Read reset_epoch INSIDE the DB lock + transaction so clear_history_atomic cannot race.
     let current_epoch = read_epoch_in_tx(&tx)?;
-    let inserted = ingest_events_in_tx(&tx, current_epoch, raw_events, None)?;
+    let inserted = ingest_events_in_tx(&tx, current_epoch, raw_events, queue_for_sync, None)?;
     tx.commit().map_err(|e| e.to_string())?;
     drop(conn);
     if inserted > 0 {
@@ -318,7 +346,7 @@ fn ingest_events_and_set_offset(
     let inserted = if raw_events.is_empty() {
         0
     } else {
-        ingest_events_in_tx(&tx, current_epoch, raw_events, None)?
+        ingest_events_in_tx(&tx, current_epoch, raw_events, true, None)?
     };
     tx.execute(
         "INSERT INTO meta (key, value) VALUES ('events_offset', ?1)
@@ -385,8 +413,13 @@ pub fn ingest_local_events_batch(
             normalized.push(ev.clone());
         }
         let mut accepted_indices = Vec::new();
-        let inserted =
-            ingest_events_in_tx(&tx, current_epoch, &normalized, Some(&mut accepted_indices))?;
+        let inserted = ingest_events_in_tx(
+            &tx,
+            current_epoch,
+            &normalized,
+            true,
+            Some(&mut accepted_indices),
+        )?;
         tx.commit().map_err(|e| e.to_string())?;
         (inserted, normalized, accepted_indices)
     };

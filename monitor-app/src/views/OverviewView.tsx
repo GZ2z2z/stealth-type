@@ -1,21 +1,27 @@
 import {
+  Activity,
   ArrowRight,
   ArrowUpRight,
+  Award,
+  Check,
   Clock3,
   Flame,
-  Activity,
+  Gift,
   Keyboard,
   Play,
-  Target,
-  Zap,
   Repeat2,
-  SlidersHorizontal
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Target,
+  Zap
 } from 'lucide-react';
 import { ActivityRing } from '../components/ActivityRing';
 import { Heatmap365 } from '../components/Heatmap365';
 import { KeySculpture } from '../components/KeySculpture';
+import { RankEmblem } from '../components/RankEmblem';
 import { TrendChart } from '../components/TrendChart';
-import type { OverviewStats, SpeedUnit } from '../types';
+import type { OverviewStats, ProgressionOverview, SpeedUnit } from '../types';
 import {
   formatFixed,
   formatPercent,
@@ -26,27 +32,41 @@ import {
 
 interface OverviewViewProps {
   data: OverviewStats | null;
+  progression: ProgressionOverview | null;
   loading: boolean;
   error: string | null;
+  theme: 'light' | 'dark';
   rangeDays: number;
   speedUnit: SpeedUnit;
+  busyKey: string | null;
+  toast: { kind: 'ok' | 'err'; text: string } | null;
   onSpeedUnitChange: (unit: SpeedUnit) => void;
   onRangeChange: (days: number) => void;
   onRetry: () => void;
   onStartPractice: (bankId?: string) => void;
+  onOpenProgression: () => void;
+  onClaimCheckin: () => void;
+  onClaimReward: (claimKey: string) => void;
   onSettings: () => void;
 }
 
 export function OverviewView({
   data,
+  progression,
   loading,
   error,
+  theme,
   rangeDays,
   speedUnit,
+  busyKey,
+  toast,
   onSpeedUnitChange,
   onRangeChange,
   onRetry,
   onStartPractice,
+  onOpenProgression,
+  onClaimCheckin,
+  onClaimReward,
   onSettings
 }: OverviewViewProps) {
   const minutes = safeFinite(data?.todayDurationMs ?? 0) / 60000;
@@ -55,48 +75,102 @@ export function OverviewView({
   const current = data?.activeSession;
   const days = data?.heatmap365.filter((p) => p.keystrokes > 0).length ?? 0;
   const date = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+
+  const todayCheckin = progression?.checkinWeek.find((d) => d.status === 'today');
+  const dailyQuests = progression?.dailyQuests ?? [];
+  const rankPct = progression
+    ? Math.round(Math.min(1, Math.max(0, progression.rank.progress)) * 100)
+    : 0;
+
   return (
     <div className="overview">
+      {toast && (
+        <div
+          className={`inline-alert ${toast.kind === 'err' ? 'is-error' : 'is-celebrate'}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span>{toast.text}</span>
+        </div>
+      )}
+
       {error && (
         <div className="inline-alert is-error" role="alert">
-          {error}
-          <button className="btn-secondary" onClick={onRetry}>
+          <span>{error}</span>
+          <button type="button" className="btn-secondary" onClick={onRetry}>
             重试
           </button>
         </div>
       )}
-      <section className="daily">
-        <KeySculpture />
+
+      {/* Row 1 Left: Pure Light / Pure Carbon Dark Tactile Hero with 3D Keycap Sculpture */}
+      <section className="daily stagger-1">
+        <KeySculpture theme={theme} />
         <div className="daily-content">
           <h1>
-            <Keyboard size={19} />
+            <Keyboard size={18} aria-hidden="true" />
             今日击键 <span>{date}</span>
           </h1>
-          <div className="big-count">
+          <div className="big-count tabular">
             {loading && !data ? '···' : (data?.todayKeystrokes ?? 0).toLocaleString()}
             <small>次</small>
           </div>
-          <div className="day-meta">
+          <div className="day-meta tabular">
             <span>
-              <Clock3 />
+              <Clock3 aria-hidden="true" />
               {formatFixed(minutes)} 分钟
             </span>
             <span>
-              <Flame />
-              连续 {data?.streakDays ?? 0} 天
+              <Flame aria-hidden="true" />
+              连续 {progression?.streakDays ?? data?.streakDays ?? 0} 天
             </span>
           </div>
-          <button className="start-button" onClick={() => onStartPractice()}>
-            <Play fill="currentColor" size={15} />
+
+          {progression && (
+            <button
+              type="button"
+              className="hero-rank-pill"
+              onClick={onOpenProgression}
+              title="点击前往成长中心"
+            >
+              <RankEmblem
+                tierId={progression.rank.tierId}
+                frameId={progression.equipped.rankFrame}
+                size={26}
+                theme={theme}
+              />
+              <span className="hero-rank-name">
+                {progression.rank.tierName}
+                {progression.rank.division ? ` ${progression.rank.division}` : ''} · {progression.rank.title}
+              </span>
+              <span className="hero-rank-rp tabular">
+                {progression.rank.rp.toLocaleString()} / {progression.rank.nextTierRp.toLocaleString()} RP
+              </span>
+              <span className="hero-rank-bar" aria-hidden="true">
+                <span className="hero-rank-bar-fill" style={{ width: `${rankPct}%` }} />
+              </span>
+            </button>
+          )}
+
+          <button type="button" className="start-button" onClick={() => onStartPractice()}>
+            <Play fill="currentColor" size={14} aria-hidden="true" />
             开始练习
-            <ArrowRight size={16} />
+            <ArrowRight size={15} aria-hidden="true" />
           </button>
         </div>
       </section>
-      <section className="card goal">
+
+      {/* Row 1 Right: Radial Tick-Marked Activity Ring */}
+      <section className="card goal stagger-1">
         <div className="section-head">
           <h2>今日目标</h2>
-          <button className="icon-btn" title="调整每日目标" aria-label="调整每日目标" onClick={onSettings}>
+          <button
+            type="button"
+            className="icon-btn"
+            title="调整每日目标"
+            aria-label="调整每日目标"
+            onClick={onSettings}
+          >
             <SlidersHorizontal size={16} />
           </button>
         </div>
@@ -107,18 +181,134 @@ export function OverviewView({
           minutesGoal={data?.dailyGoalMinutes ?? 15}
         />
         <div className="lifetime">
-          <Activity size={16} />
+          <Activity size={16} aria-hidden="true" />
           {current ? `${current.bankName} · ${Math.round(current.recentCpm)} CPM` : '累计击键'}{' '}
           <b>{current ? '练习中' : (data?.totalKeystrokes ?? 0).toLocaleString()}</b>
         </div>
       </section>
-      <section className="card trend-card">
+
+      {/* Row 2: 7-Day Daily Check-in Strip + Daily Quests */}
+      {progression && (
+        <div className="overview-gamify stagger-2">
+          <section className="card checkin-card">
+            <div className="section-head">
+              <div className="head-with-pills">
+                <h2>每日打卡</h2>
+                <span className="soft-pill is-amber tabular">连续 {progression.streakDays} 天</span>
+                <span className="soft-pill tabular">
+                  <Shield size={12} aria-hidden="true" />
+                  保护卡 ×{progression.streakShields}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={`checkin-cta ${progression.checkedInToday ? 'is-done' : ''}`}
+                disabled={progression.checkedInToday || busyKey === 'checkin'}
+                onClick={onClaimCheckin}
+              >
+                {progression.checkedInToday
+                  ? '今日已打卡 ✓'
+                  : busyKey === 'checkin'
+                    ? '打卡中…'
+                    : `今日打卡 +${todayCheckin?.xpReward ?? 120} XP`}
+              </button>
+            </div>
+            <div className="checkin-grid">
+              {progression.checkinWeek.map((d) => (
+                <div
+                  key={d.day}
+                  className={`checkin-day is-${d.status} ${d.isBonusChest ? 'is-chest' : ''}`}
+                >
+                  <span className="checkin-day-label">{d.label}</span>
+                  <span className="checkin-day-icon" aria-hidden="true">
+                    {d.status === 'claimed' ? (
+                      <Check size={15} />
+                    ) : d.isBonusChest ? (
+                      <Gift size={15} />
+                    ) : d.status === 'today' ? (
+                      <Sparkles size={15} />
+                    ) : (
+                      <Award size={14} />
+                    )}
+                  </span>
+                  <span className="checkin-day-xp tabular">
+                    {d.isBonusChest ? '宝箱' : `+${d.xpReward}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="card daily-quests-card">
+            <div className="section-head">
+              <div className="head-with-pills">
+                <h2>每日任务</h2>
+                <span className="tabular">
+                  已完成 {dailyQuests.filter((q) => q.completed).length} / {dailyQuests.length}
+                </span>
+              </div>
+              <button type="button" className="text-link-btn" onClick={onOpenProgression}>
+                全部任务与成就
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="daily-quests-grid">
+              {dailyQuests.map((q) => {
+                const pct = q.target > 0 ? Math.min(100, Math.round((q.current / q.target) * 100)) : 0;
+                const isClaiming = busyKey === q.claimKey;
+                return (
+                  <div
+                    key={q.claimKey}
+                    className={`mini-quest ${q.completed && !q.claimed ? 'is-claimable' : ''} ${q.claimed ? 'is-claimed' : ''}`}
+                  >
+                    <div className="mini-quest-top">
+                      <div className="mini-quest-copy">
+                        <span className="mini-quest-title">{q.title}</span>
+                        <span className="mini-quest-sub tabular">
+                          {Math.min(q.current, q.target).toLocaleString()} / {q.target.toLocaleString()} {q.unit}
+                        </span>
+                      </div>
+                      {q.claimed ? (
+                        <span className="status-pill is-done">已领</span>
+                      ) : q.completed ? (
+                        <button
+                          type="button"
+                          className="claim-btn is-xs"
+                          disabled={isClaiming}
+                          onClick={() => onClaimReward(q.claimKey)}
+                        >
+                          {isClaiming ? '…' : `领 +${q.xpReward}`}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="go-btn is-xs"
+                          onClick={() => onStartPractice(q.targetBankId ?? undefined)}
+                        >
+                          去完成 →
+                        </button>
+                      )}
+                    </div>
+                    <div className="prog-track is-thin">
+                      <div className="prog-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Row 3: Trend Chart + Training Prescription */}
+      <section className="card trend-card stagger-3">
         <div className="section-head">
           <h2>表现趋势</h2>
           <div className="segmented" aria-label="时间范围">
             {[7, 30, 90].map((d) => (
               <button
                 key={d}
+                type="button"
                 aria-pressed={rangeDays === d}
                 className={rangeDays === d ? 'active' : ''}
                 onClick={() => onRangeChange(d)}
@@ -130,11 +320,12 @@ export function OverviewView({
         </div>
         <div className="chart-metrics">
           <button
+            type="button"
             title="切换 CPM / WPM"
             onClick={() => onSpeedUnitChange(speedUnit === 'cpm' ? 'wpm' : 'cpm')}
           >
             <span>
-              平均速度 <Repeat2 size={14} />
+              平均速度 <Repeat2 size={14} aria-hidden="true" />
             </span>
             <strong>{speed ? formatFixed(speed) : '–'}</strong> {speedUnit.toUpperCase()}
           </button>
@@ -149,7 +340,8 @@ export function OverviewView({
         </div>
         <TrendChart data={data?.trendSeries ?? []} speedUnit={speedUnit} />
       </section>
-      <section className="card training">
+
+      <section className="card training stagger-3">
         <div className="section-head">
           <h2>今日训练</h2>
           <span>{plan.reduce((sum, step) => sum + step.minutes, 0)} 分钟</span>
@@ -161,24 +353,27 @@ export function OverviewView({
             return (
               <button
                 key={i}
+                type="button"
                 title={step.detail}
                 onClick={() => onStartPractice(resolvePrescriptionTargetBank(step))}
               >
                 <span className="step-icon">
-                  <Icon size={20} />
+                  <Icon size={20} aria-hidden="true" />
                 </span>
                 <span className="step-copy">
                   <b>{title}</b>
                   <span>{detail ?? step.detail}</span>
                 </span>
                 <span>{step.minutes} 分钟</span>
-                <ArrowUpRight className="step-arrow" size={16} />
+                <ArrowUpRight className="step-arrow" size={16} aria-hidden="true" />
               </button>
             );
           })}
         </div>
       </section>
-      <section className="card calendar">
+
+      {/* Row 4: 365-Day Ember Heatmap */}
+      <section className="card calendar stagger-3">
         <div className="section-head">
           <h2>练习日历</h2>
           <span>

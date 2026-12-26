@@ -1,26 +1,33 @@
-# StealthType Cross-Process Contract (v0.5.0)
+# StealthType Cross-Process & Cloud Sync Contract (v0.6.0)
 
-Both the VS Code extension (`vscode-ext/`) and the Windows desktop app (`monitor-app/`, combining Standalone Practice Studio + Analytics Monitor) share a single local data directory and unified event schema.
+StealthType consists of three cooperating components sharing a unified telemetry event schema, progression/gamification model, and 16 built-in wordbanks:
+1. **VS Code Extension (`vscode-ext/`)** — zero-edit comment-disguised typing trainer.
+2. **Windows Desktop Studio & Monitor (`monitor-app/`)** — standalone Practice Studio, 6-view analytics & gamification hub, local SQLite store, and remote sync client.
+3. **Windows-Native Remote Cloud Sync Server (`sync-server/`)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
 
-## 1. Shared Data Directory
+---
+
+## 1. Local Shared Data Directory (`vscode-ext` ↔ `monitor-app`)
 
 Default path: `%USERPROFILE%\.stealth-type\` (overridable via environment variable `STEALTH_TYPE_HOME`).
 
 | Path | Owner / Access | Description |
 | --- | --- | --- |
-| `events.jsonl` | Written by `vscode-ext` & `monitor-app`; read by both | Append-only UTF-8 (`\n`-delimited) JSONL event journal. `monitor-app` polls new `\n`-terminated lines incrementally into `stats.db` and also mirrors local Practice Studio events here so `vscode-ext` shares weakness/SRS history. **Never truncated** except on explicit `clear_history`. |
+| `events.jsonl` | Written by `vscode-ext` & `monitor-app`; read by both | Append-only UTF-8 (`\n`-delimited) JSONL event journal. `monitor-app` polls new `\n`-terminated lines incrementally into `stats.db` and mirrors local Practice Studio events here so `vscode-ext` shares weakness/SRS history. **Never truncated** except on explicit `clear_history`. |
 | `daemon.json` | Written/removed by `monitor-app`; read by `vscode-ext` | `{ "port": 37821, "token": "<32-hex-uuid>" }` written atomically (`daemon.json.tmp` → rename) while `monitor-app` is running; removed on exit only if `token` matches. |
 | `reset-epoch` | Written by `monitor-app`; read by `vscode-ext` | Plain non-negative integer string (`0`, `1`, ...). Atomically incremented (`reset-epoch.tmp` → rename) when `monitor-app` clears history so stale in-flight buffers never resurrect deleted rows. |
-| `stats.db` (+ `-wal`, `-shm`) | Owned exclusively by `monitor-app` | SQLite database (`journal_mode=WAL`, `busy_timeout=5000`, `synchronous=NORMAL`). Tracks `meta` (`reset_epoch`, `events_offset`, settings), `sessions`, `keystrokes`, and `lines`. |
-| `wordbanks/*.json` | User-supplied; scanned by **both** `vscode-ext` & `monitor-app` | Optional custom wordbank packs (see §6). Overrides built-in banks on matching `id`; malformed files are ignored; `"weak-drill"` is reserved. |
-| `exports/` | Written by `monitor-app` | User-exported session reports (`stealth-type-report-<timestamp>.{csv,json}`). |
-| `backups/` | Written by `monitor-app` | Consistent SQLite snapshots (`stats-<timestamp>.db`) created via parameterized `VACUUM INTO`. |
+| `stats.db` (+ `-wal`, `-shm`) | Owned exclusively by `monitor-app` | SQLite database (`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `cache_size=-16000`, `temp_store=MEMORY`, `wal_autocheckpoint=1000`). Stores `meta`, `sessions`, `keystrokes`, `lines`, `checkins`, `claimed_rewards`, `unlocked_items`, `equipped_items`, and `sync_outbox`. |
+| `wordbanks/*.json` | User-supplied; scanned by **both** `vscode-ext` & `monitor-app` | Optional custom wordbank packs (see §8). Overrides built-in banks on matching `id`; malformed files are ignored; `"weak-drill"` (and internal `"__auto__"`) are reserved. |
+| `exports/` | Written by `monitor-app` | User-exported session reports (`stealth-type-report-<YYYYMMDD-HHMMSS-mmm>.{csv,json}`). |
+| `backups/` | Written by `monitor-app` | Consistent SQLite snapshots (`stats-<YYYYMMDD-HHMMSS-mmm>.db`) created via parameterized `VACUUM INTO ?1`. |
 
-## 2. Dual Ingestion Paths & Security
+---
 
-### A. VS Code Extension → `events.jsonl` + HTTP `POST /ingest`
+## 2. Local Ingestion Paths & Security
+
+### A. VS Code Extension → `events.jsonl` + Local HTTP `POST /ingest`
 1. `vscode-ext` buffers events and appends them to `events.jsonl` (durable path).
-2. If `daemon.json` exists, `vscode-ext` best-effort pushes the same batch to `http://127.0.0.1:<port>/ingest` (default port `37821`, falling back to an ephemeral loopback port `127.0.0.1:0`).
+2. If `daemon.json` exists, `vscode-ext` best-effort pushes the same batch to `http://127.0.0.1:<port>/ingest` (default port `37821`, falling back to ephemeral `127.0.0.1:0`).
 3. **Request format**:
    - `Content-Type: application/json`
    - `Authorization: Bearer <token>` (verified with constant-time comparison)
@@ -31,19 +38,21 @@ Default path: `%USERPROFILE%\.stealth-type\` (overridable via environment variab
    - Enforces max body size **2 MiB** and max batch size **5,000 events** (both return `413 Payload Too Large`).
    - Responses: `200 OK`, `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `413 Payload Too Large`, `500 Internal Server Error`.
 5. **Offline catch-up (`poll_jsonl`)**:
-   - `monitor-app` polls `events.jsonl` in bounded chunks, consuming only complete `\n`-terminated lines, and commits `meta.events_offset` in the **same SQLite transaction** as the inserted events. If the file shrinks (truncation), offset resets to `0`.
+   - `monitor-app` streams `events.jsonl` in 512 KiB chunks (2 MiB corrupt-line guard), consuming only complete `\n`-terminated lines, and commits `meta.events_offset` in the **same SQLite transaction** as the inserted events. If the file shrinks (truncation), offset resets to `0`.
 
 ### B. Desktop Standalone Practice Studio → Tauri IPC `ingest_local_events`
 1. `monitor-app` Practice Studio emits the exact same `TelemetryEvent` schema with `languageId: "stealthtype-studio"` via Tauri IPC `ingest_local_events(events)`.
-2. The frontend omits `epoch` (`epoch` is optional/nullable on local IPC) so the Rust backend stamps the live `reset_epoch` inside `db.io_lock` + SQLite transaction.
-3. Under `db.io_lock`, the backend persists the stamped batch into `stats.db` **and** appends the same JSONL lines to `events.jsonl` so `vscode-ext`'s bounded tail reader observes desktop practice errors. Subsequent `poll_jsonl` scans pass over these lines with **0 changes** and **0 spurious `stats-updated` events** thanks to idempotent inserts and diff-guarded upserts.
+2. The frontend omits `epoch` (`epoch` is optional/nullable on local IPC) so the Rust backend stamps the active `reset_epoch` inside `db.io_lock` + SQLite transaction.
+3. Under `db.io_lock`, the backend persists the stamped batch into `stats.db`, queues each newly inserted event into `sync_outbox` (in the same SQLite transaction), and appends the JSONL lines to `events.jsonl` so `vscode-ext`'s bounded tail reader observes desktop practice errors. Subsequent `poll_jsonl` scans pass over these lines with **0 changes** and **0 spurious `stats-updated` events** thanks to `INSERT OR IGNORE` and diff-guarded `ON CONFLICT` upserts.
 
 ### C. Idempotency & `reset-epoch` Clear Contract
 - Epoch check (`ev.epoch < current_epoch` → drop) runs **inside** the DB lock/transaction to prevent TOCTOU races with `clear_history`.
-- `clear_history` atomically (under `db.io_lock`): wipes `keystrokes`, `lines`, `sessions`; resets `events_offset = 0`; bumps `reset_epoch` in SQLite; truncates `events.jsonl`; and writes the new integer to `reset-epoch`.
+- `clear_history` atomically (under `db.io_lock`): wipes `keystrokes`, `lines`, `sessions`, `checkins`, `claimed_rewards`, and `sync_outbox`; resets `events_offset = 0`, `sync_last_pushed_seq = 0`, `sync_last_pulled_seq = 0`; bumps `reset_epoch` in SQLite; truncates `events.jsonl`; and writes the new integer to `reset-epoch`. Remote sync connection config (`sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`) and vault unlocks/equips are preserved.
 - Deduplication: `keystroke` and `line_complete` use `INSERT OR IGNORE` keyed by `id`; `session_start` and `session_end` upsert by `sessionId` with `WHERE` change guards so duplicate replays return 0 SQLite changes.
 
-## 3. Event Schema
+---
+
+## 3. Telemetry Event Schema
 
 Every `TelemetryEvent` shares the common envelope:
 - `id`: `string` — unique event UUID
@@ -55,7 +64,7 @@ Every `TelemetryEvent` shares the common envelope:
 ### `session_start`
 Emitted **lazily on the first keystroke** of a session (preventing 0-keystroke ghost sessions):
 - `bankId`: `string` — wordbank ID (e.g. `"num-pure"`, `"zh-common"`, `"weak-drill"`, or custom ID)
-- `bankName`: `string` — canonical display name (see §6)
+- `bankName`: `string` — canonical display name (see §8)
 - `languageId`: `string` — VS Code `document.languageId` (e.g. `"typescript"`, `"c"`) or `"stealthtype-studio"` for desktop Practice Studio
 
 ### `keystroke`
@@ -102,7 +111,9 @@ Emitted **lazily on the first keystroke** of a session (preventing 0-keystroke g
 - `accuracy`: `number` — first-try accuracy `max(0, totalChars - correctedCount) / attemptedDistinctChars` (never reports `1.0` when `errorCount > 0`)
 - `keystrokeAccuracy`: `number` — `totalChars / totalKeystrokes`
 
-## 4. Finger Codes & Ergonomic Conventions
+---
+
+## 4. Finger Codes, Ergonomics & Weakness SRS
 
 `FingerCode` enum (left-to-right 10-finger numbering):
 - Left hand: `"左1"` (pinky), `"左2"` (ring), `"左3"` (middle), `"左4"` (index), `"左5"` (thumb / alternate)
@@ -112,16 +123,180 @@ Shift alternation rule:
 - Left-hand shifted keys (`~!@#$%QWERTASDFGZXCVB`) use **Right Shift** (`shiftFinger: "右5"`).
 - Right-hand shifted keys (`^&*()_+YUIOP{}|HJKL:"NM<>?`) use **Left Shift** (`shiftFinger: "左1"`).
 
-## 5. Weakness Engine, SRS Graduation & IPC Extensions
+Per-Word-Occurrence SRS Mastery (`weak-drill`):
+- Both `vscode-ext/src/weakness.ts` and `monitor-app/src-tauri/src/wordbanks.rs` evaluate mastery **per word occurrence** (grouped by session/line/token span), never per single keystroke. An occurrence increments `cleanStreak` only when all keystrokes in that occurrence satisfy `correct && !wasCorrected`; any error resets `cleanStreak = 0`. A previously missed word graduates once `cleanStreak >= 3`.
 
-- **Per-Word-Occurrence SRS Mastery (`weak-drill`)**: Both `vscode-ext/src/weakness.ts` and `monitor-app/src-tauri/src/wordbanks.rs` evaluate mastery **per word occurrence** (grouped by session/line/token span), never per single keystroke. An occurrence increments `cleanStreak` only when all keystrokes in that occurrence satisfy `correct && !wasCorrected`; any error resets `cleanStreak = 0`. A previously missed word graduates once `cleanStreak >= 3`.
-- **Desktop Analytics → Practice IPC Fields**:
-  - `PrescriptionStep` includes optional `targetBankId?: string` so Overview prescription cards launch Practice Studio directly on the recommended bank, with step minutes scaled proportionally to `dailyGoalMinutes`.
-  - `WordbankData` returned by `get_wordbank_items` includes optional `description?: string`, carrying the fresh `weak-drill` weakness summary without an extra `list_wordbanks` IPC roundtrip.
+---
 
-## 6. Wordbank JSON Schema & Single Source of Truth
+## 5. Gamification & Progression Engine (`stats.db` & Tauri IPC)
 
-`vscode-ext/wordbanks/*.json` (16 built-in banks) is the **single source of truth**. `monitor-app/scripts/sync_wordbanks.py` validates every invariant and generates compact normalized JSON with tone-marked Unicode pinyin into `monitor-app/src-tauri/wordbanks/*.json` (embedded via Rust `include_str!`):
+### A. Local SQLite Tables (`monitor-app/src-tauri/src/db.rs`)
+| Table | Primary Key | Columns |
+| --- | --- | --- |
+| `checkins` | `date` (`YYYY-MM-DD`) | `claimed_at`, `xp_awarded`, `coins_awarded`, `streak_day`, `used_shield` |
+| `claimed_rewards` | `claim_key` | `kind`, `xp_awarded`, `coins_awarded`, `claimed_at` |
+| `unlocked_items` | `item_id` | `category`, `cost_coins`, `unlocked_at` |
+| `equipped_items` | `slot` | `item_id`, `updated_at` |
+| `sync_outbox` | `seq` (`AUTOINCREMENT`) | `event_id` (`UNIQUE`), `epoch`, `payload_json`, `created_at` + index `idx_sync_outbox_epoch_seq(epoch, seq)` |
+
+`meta` keys used by progression & sync: `streak_shields_count`, `streak_shields_updated_at`, `coins_spent`, `sync_enabled`, `sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`, `sync_auto_on_complete`, `sync_auto_on_startup`, `sync_last_pushed_seq`, `sync_last_pulled_seq`, `sync_last_sync_at`, `sync_last_error`, `sync_server_version`, `sync_devices_json`, `sync_state`.
+
+### B. Progression Rules
+- **XP / RP & Leveling**: Earned from real SQLite activity (1 XP per 15 keystrokes + 8 XP per completed line + 15 XP bonus per `>= 96%` accuracy line) plus claimed check-in, quest, milestone, and achievement XP. Level curve: `needed = 250 + (level - 1) * 75` (capped at level 999).
+- **7-Tier Rank Ladder** (`bronze` `0` / `silver` `800` / `gold` `2,400` / `platinum` `5,500` / `diamond` `11,000` / `master` `20,000` with divisions `III`–`I`; `grandmaster` `35,000` with no sub-division).
+- **7-Day Daily Check-in**: Day 1–7 rewards `(XP, Coins)` = `(60, 20)`, `(80, 25)`, `(100, 30)`, `(120, 40)`, `(140, 50)`, `(160, 60)`, `(300, 150)` (+1 `streak_shield` on Day 7). New profiles start with `1` starter shield; claiming today after a single missed day (when day-before-yesterday was active) automatically consumes 1 shield (`usedShield: true`) to bridge the streak.
+- **Quests, Milestones & Achievements**:
+  - **4 Daily Quests** (`daily_keys`, `daily_lines`, `daily_precision`, `daily_weak`) + **3 Weekly Quests** (`weekly_days`, `weekly_keys`, `weekly_banks`).
+  - **10 Career Milestones** + **30 Achievements** across 6 categories (`"speed" | "accuracy" | "streak" | "finger" | "wordbank" | "hidden"`) × 4 rarities (`"common" | "rare" | "epic" | "legendary"`).
+- **Coins & Rewards Vault (18 items)**: Coins = earned check-in/quest/milestone/achievement coins + 1 coin per 100 lifetime keystrokes minus spent coins (`unlocked_items` + `meta.coins_spent`, clamped `>= 0`). Categories:
+  - `hand_material` (4): `frost` (free), `aurora` (240), `ember` (360), `obsidian_gold` (520)
+  - `desk_theme` (4): `porcelain` (free), `matcha` (200), `graphite` (280), `sunset` (420)
+  - `sound_pack` (5): `thock` / `click` / `soft` (free), `marble` (300), `tactile` (320)
+  - `rank_frame` (4): `default` (free), `ember_ring` (260), `teal_prism` (380), `obsidian_crown` (680)
+  - `consumable` (1): `streak_shield` (180, repeatable)
+
+### C. Desktop Tauri IPC Commands (camelCase JSON)
+Core analytics & practice commands:
+- `get_overview({ rangeDays })` → `OverviewStats` (`PrescriptionStep` includes optional `targetBankId?: string`, durations scaled proportionally to `dailyGoalMinutes`)
+- `get_finger_key_stats({ rangeDays })` → `FingerKeyStats`
+- `get_wordbank_stats()` → `WordbankOverview`
+- `get_sessions({ limit, offset })` → `SessionSummaryRow[]` (filters legacy 0-keystroke 0-line ghost rows)
+- `get_session_detail({ sessionId })` → `LineDetailRow[]`
+- `get_settings()` / `update_settings({ settings })` → `AppSettings` (`theme`, `dailyGoalChars` `100..=500000`, `dailyGoalMinutes` `1..=1440`, `autostart`)
+- `list_wordbanks()` → `WordbankMeta[]`; `get_wordbank_items({ bankId })` → `WordbankData` (includes optional `description?: string` carrying live `weak-drill` summary)
+- `ingest_local_events({ events })` → `void`
+- `open_data_dir()`, `get_data_dir_path()`, `export_data({ format })`, `backup_db()`, `clear_history()`
+
+Progression & Cloud Sync commands (v0.6.0):
+- `get_progression()` → `ProgressionOverview`
+- `claim_daily_checkin()` → `ClaimResult` (`{ progression, xpAwarded, coinsAwarded, message }`)
+- `claim_reward({ claimKey })` → `ClaimResult`
+- `purchase_reward_item({ itemId })` → `ProgressionOverview`
+- `equip_reward_item({ itemId, slot? })` → `ProgressionOverview` (Rust derives `slot` from `itemId` when omitted)
+- `get_sync_status()` → `SyncStatus`
+- `update_sync_config({ config })` → `SyncStatus`
+- `test_sync_connection({ serverUrl, token })` → `SyncTestResult`
+- `sync_now()` → `SyncRunResult`
+
+---
+
+## 6. Remote Cloud Sync Server (`sync-server/` → `stealth-type-server.exe`)
+
+### A. Deployment Isolation, CLI & Environment Variables
+`stealth-type-server.exe` is a standalone Windows-native Rust + bundled SQLite server (`cloud-sync.db`, WAL mode) designed to bind loopback-only behind an encrypted OpenSSH local port-forward tunnel (zero public ports required).
+
+| CLI Flag | Environment Variable | Default | Description |
+| --- | --- | --- | --- |
+| `--bind <ADDR:PORT>` | `STEALTH_SYNC_BIND` | `127.0.0.1:37890` | HTTP listen address (localhost-only by default for SSH tunnel) |
+| `--data-dir <DIR>` | `STEALTH_SYNC_DATA_DIR` | `<exe-dir>/data` | Isolated directory for `cloud-sync.db` (+ WAL) and `server-token.txt` |
+| `--log-dir <DIR>` | `STEALTH_SYNC_LOG_DIR` | `<exe-dir>/logs` | Independent daily rotating logs `server-YYYY-MM-DD.log` (raw token never logged) |
+| `--token <TOKEN>` | `STEALTH_SYNC_TOKEN` | `<data-dir>/server-token.txt` | 64-hex CSPRNG Bearer token (auto-generated atomically on first launch if omitted) |
+| `-h`, `--help` / `-V`, `--version` | — | — | Show CLI help or version (`stealth-type-server 0.6.0`) |
+
+### B. Cloud SQLite Schema (`cloud-sync.db`)
+8 tables: `meta`, `devices`, `sync_events` (`seq INTEGER PRIMARY KEY AUTOINCREMENT`, `event_id TEXT UNIQUE NOT NULL`, index `idx_sync_events_epoch_seq(epoch, seq)`), `progression_checkins`, `progression_claims`, `progression_unlocks`, `progression_equipped`, and `progression_meta`.
+
+### C. HTTP Security & Limits
+- Bounded **4-worker** `tiny_http` thread pool; all responses return `Content-Type: application/json; charset=utf-8` and `Cache-Control: no-store`.
+- Rejects any request carrying a non-empty `Origin` header with **`403 Forbidden`** (`{ "ok": false, "error": "forbidden_origin" }`).
+- Protected endpoints require `Authorization: Bearer <token>` verified via constant-time byte comparison (`401 Unauthorized` on mismatch/missing).
+- Request limits on `POST`: max body **4 MiB** (`413 payload_too_large`) and max **10,000 events/batch** (`413 batch_too_large`).
+
+### D. REST API Endpoints (all JSON `camelCase`)
+
+1. **`GET /api/v1/health`** (no auth required; inspects optional Bearer header to report `authenticated`):
+   - `200 OK`:
+     ```json
+     {
+       "ok": true,
+       "version": "0.6.0",
+       "uptimeSec": 120,
+       "authenticated": true,
+       "totalEvents": 4200,
+       "devicesCount": 2,
+       "resetEpoch": 0,
+       "serverTimeMs": 1766720000000
+     }
+     ```
+
+2. **`POST /api/v1/sync/push`** (Bearer required):
+   - Request:
+     ```json
+     {
+       "deviceId": "<uuid>",
+       "deviceName": "Work-PC",
+       "platform": "windows",
+       "appVersion": "0.6.0",
+       "resetEpoch": 0,
+       "events": [ /* TelemetryEvent[] (max 10,000) */ ],
+       "progression": { /* optional ProgressionSyncState */ }
+     }
+     ```
+   - Epoch handling:
+     - `req.resetEpoch < serverResetEpoch` → **`409 Conflict`**: `{ "ok": false, "error": "epoch_mismatch", "serverResetEpoch": <u64> }`. The desktop client reconciles its local epoch and pulls fresh cloud state.
+     - `req.resetEpoch > serverResetEpoch` → server bumps `reset_epoch` and deletes lower-epoch `sync_events`.
+   - Transactional ingest: upserts `devices`, `INSERT OR IGNORE` each valid event by `id` (skipping malformed non-object items cleanly), and CRDT/LWW-merges `progression`.
+   - `200 OK`: `{ "ok": true, "accepted": 120, "duplicates": 0, "serverSeq": 4320, "resetEpoch": 0, "devices": [ /* DeviceInfo[] */ ] }`
+
+3. **`GET /api/v1/sync/pull?since=<seq>&limit=<n>`** (Bearer required; `since >= 0` defaults to `0`; `limit` defaults to `2000`, clamped `1..=5000`):
+   - `200 OK`:
+     ```json
+     {
+       "ok": true,
+       "events": [ /* TelemetryEvent[] ordered by seq ASC */ ],
+       "nextSeq": 4320,
+       "hasMore": false,
+       "resetEpoch": 0,
+       "progression": { /* ProgressionSyncState */ },
+       "devices": [ /* DeviceInfo[] */ ]
+     }
+     ```
+   - Desktop client ingests pulled events with `queue_for_sync = false` (no re-queueing into `sync_outbox`, preventing ping-pong loops) and pages up to 10×2,000 events per sync run.
+
+4. **`GET /api/v1/devices`** (Bearer required):
+   - `200 OK`: `{ "ok": true, "devices": [ { "deviceId", "deviceName", "platform", "appVersion", "lastSeenAt", "lastSyncAt", "totalEventsPushed" } ] }`
+
+5. **`POST /api/v1/reset`** (Bearer required):
+   - Atomically increments `reset_epoch` and wipes `sync_events` + cloud progression tables.
+   - `200 OK`: `{ "ok": true, "resetEpoch": <u64> }`
+
+### E. `ProgressionSyncState` Wire Schema & CRDT / LWW Merge Semantics
+```json
+{
+  "checkins": [
+    { "date": "2026-12-26", "claimedAt": 1766710000000, "xpAwarded": 60, "coinsAwarded": 20, "streakDay": 1, "usedShield": false }
+  ],
+  "claimedRewards": [
+    { "claimKey": "daily:2026-12-26:daily_keys", "kind": "quest", "xpAwarded": 80, "coinsAwarded": 30, "claimedAt": 1766711000000 }
+  ],
+  "unlockedItems": [
+    { "itemId": "aurora", "category": "hand_material", "costCoins": 240, "unlockedAt": 1766712000000 }
+  ],
+  "equippedItems": {
+    "hand_material": { "itemId": "aurora", "updatedAt": 1766713000000 }
+  },
+  "streakShields": { "count": 1, "updatedAt": 1766713000000 }
+}
+```
+Order-independent commutative merge rules (identical in `sync-server/src/merge.rs` and `monitor-app/src-tauri/src/progression.rs`):
+- `checkins`: set-union by `date`, keeping earliest `claimedAt` (`usedShield` accepts both JSON boolean and `0`/`1` integer on server ingress).
+- `claimedRewards`: set-union by `claimKey`, keeping earliest `claimedAt`.
+- `unlockedItems`: set-union by `itemId`, keeping earliest `unlockedAt`.
+- `equippedItems`: Last-Write-Wins (LWW) per `slot` by `updatedAt` (deterministic lexicographic tie-break on `itemId`).
+- `streakShields`: LWW by `updatedAt` (on equal `updatedAt`, preserves higher `count`).
+
+---
+
+## 7. Client Outbox & Offline Tolerance (`monitor-app`)
+- Every newly inserted VS Code or Desktop event is written to `sync_outbox` inside the same SQLite transaction as `keystrokes`/`lines`/`sessions`.
+- `sync_now()` is serialized by `db.sync_lock`, pushes up to 20×2,000 outbox events + local `ProgressionSyncState`, advances `sync_last_pushed_seq` only after server `200 OK`, then pulls paginated remote events (`queue_for_sync = false`) and CRDT-merges remote progression.
+- If the SSH tunnel or remote server is unreachable, `sync_now()` sets `state = "offline"` and preserves every pending outbox row intact for automatic catch-up on the next sync.
+
+---
+
+## 8. Wordbank JSON Schema & Single Source of Truth
+
+`vscode-ext/wordbanks/*.json` (16 built-in banks, **7,080 items**) is the **single source of truth**. `monitor-app/scripts/sync_wordbanks.py` validates every invariant and generates compact normalized JSON with tone-marked Unicode pinyin into `monitor-app/src-tauri/wordbanks/*.json` (embedded via Rust `include_str!`):
 
 ```bash
 uv run monitor-app/scripts/sync_wordbanks.py          # validate & sync

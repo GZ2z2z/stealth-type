@@ -2,16 +2,27 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
   AppSettings,
+  ClaimResult,
   FingerKeyStats,
   LineDetailRow,
   OverviewStats,
+  ProgressionOverview,
   SessionSummaryRow,
+  SyncConfig,
+  SyncRunResult,
+  SyncStatus,
+  SyncTestResult,
   TypingEventPayload,
   WordbankData,
   WordbankMeta,
   WordbankOverview
 } from './types';
-import { DEFAULT_SETTINGS, sanitizeLocalEvents, sanitizeSettings } from './utils/dashboard';
+import {
+  DEFAULT_SETTINGS,
+  sanitizeLocalEvents,
+  sanitizeSettings,
+  sanitizeSyncConfig
+} from './utils/dashboard';
 
 export function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -125,9 +136,77 @@ export const api = {
     if (!isTauriEnv() || events.length === 0) {
       return;
     }
-    // Omit local default epoch so Rust backend stamps the active reset_epoch.
     const sanitized = sanitizeLocalEvents(events);
     return invoke<void>('ingest_local_events', { events: sanitized });
+  },
+  // v0.6.0 Gamification / Progression IPC
+  getProgression: async (): Promise<ProgressionOverview> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.getPreviewProgression();
+    }
+    return invoke<ProgressionOverview>('get_progression');
+  },
+  claimDailyCheckin: async (): Promise<ClaimResult> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.claimPreviewDailyCheckin();
+    }
+    return invoke<ClaimResult>('claim_daily_checkin');
+  },
+  claimReward: async (claimKey: string): Promise<ClaimResult> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.claimPreviewReward(claimKey);
+    }
+    return invoke<ClaimResult>('claim_reward', { claimKey });
+  },
+  purchaseRewardItem: async (itemId: string): Promise<ProgressionOverview> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.purchasePreviewRewardItem(itemId);
+    }
+    return invoke<ProgressionOverview>('purchase_reward_item', { itemId });
+  },
+  equipRewardItem: async (itemId: string): Promise<ProgressionOverview> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.equipPreviewRewardItem(itemId);
+    }
+    return invoke<ProgressionOverview>('equip_reward_item', { itemId });
+  },
+  // v0.6.0 Remote Cloud Sync IPC
+  getSyncStatus: async (): Promise<SyncStatus> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.getPreviewSyncStatus();
+    }
+    return invoke<SyncStatus>('get_sync_status');
+  },
+  updateSyncConfig: async (config: SyncConfig): Promise<SyncStatus> => {
+    const clean = sanitizeSyncConfig(config);
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.updatePreviewSyncConfig(clean);
+    }
+    return invoke<SyncStatus>('update_sync_config', { config: clean });
+  },
+  testSyncConnection: async (serverUrl: string, token: string): Promise<SyncTestResult> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.testPreviewSyncConnection(serverUrl, token);
+    }
+    return invoke<SyncTestResult>('test_sync_connection', {
+      serverUrl: serverUrl.trim(),
+      token: token.trim()
+    });
+  },
+  syncNow: async (): Promise<SyncRunResult> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.runPreviewSyncNow();
+    }
+    return invoke<SyncRunResult>('sync_now');
   },
   onStatsUpdated: (cb: () => void): Promise<() => void> => {
     if (!isTauriEnv()) {

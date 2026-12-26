@@ -1,6 +1,8 @@
 pub mod db;
 pub mod ingest;
+pub mod progression;
 pub mod stats;
+pub mod sync_client;
 pub mod wordbanks;
 
 use db::{get_data_dir, AppDb};
@@ -256,6 +258,124 @@ async fn ingest_local_events(
     Ok(())
 }
 
+#[tauri::command]
+async fn get_progression(
+    state: State<'_, AppState>,
+) -> Result<progression::ProgressionOverview, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || progression::get_progression(&db))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn claim_daily_checkin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<progression::ClaimResult, String> {
+    let db = state.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || progression::claim_daily_checkin(&db))
+        .await
+        .map_err(|e| e.to_string())??;
+    let _ = app.emit("stats-updated", 1);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn claim_reward(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    claim_key: String,
+) -> Result<progression::ClaimResult, String> {
+    let db = state.db.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || progression::claim_reward(&db, &claim_key))
+            .await
+            .map_err(|e| e.to_string())??;
+    let _ = app.emit("stats-updated", 1);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn purchase_reward_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    item_id: String,
+) -> Result<progression::ProgressionOverview, String> {
+    let db = state.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        progression::purchase_reward_item(&db, &item_id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("stats-updated", 1);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn equip_reward_item(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    item_id: String,
+    slot: Option<String>,
+) -> Result<progression::ProgressionOverview, String> {
+    let db = state.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        progression::equip_reward_item(&db, &item_id, slot.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("stats-updated", 1);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn get_sync_status(state: State<'_, AppState>) -> Result<sync_client::SyncStatus, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || sync_client::get_sync_status(&db))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn update_sync_config(
+    state: State<'_, AppState>,
+    config: sync_client::SyncConfig,
+) -> Result<sync_client::SyncStatus, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || sync_client::update_sync_config(&db, config))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn test_sync_connection(
+    server_url: String,
+    token: String,
+) -> Result<sync_client::SyncTestResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        sync_client::test_sync_connection(&server_url, &token)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn sync_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<sync_client::SyncRunResult, String> {
+    let db = state.db.clone();
+    let data_dir = state.data_dir.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || sync_client::sync_now(&db, &data_dir))
+        .await
+        .map_err(|e| e.to_string())??;
+    if result.pulled > 0 || result.progression_merged {
+        let _ = app.emit("stats-updated", result.pulled.max(1));
+    }
+    Ok(result)
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -339,6 +459,15 @@ pub fn run() {
             list_wordbanks,
             get_wordbank_items,
             ingest_local_events,
+            get_progression,
+            claim_daily_checkin,
+            claim_reward,
+            purchase_reward_item,
+            equip_reward_item,
+            get_sync_status,
+            update_sync_config,
+            test_sync_connection,
+            sync_now,
         ])
         .build(tauri::generate_context!())
         .expect("error while building StealthType monitor")

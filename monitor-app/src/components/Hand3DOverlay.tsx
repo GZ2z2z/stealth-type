@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { FingerCode } from '../typing/fingerMap';
+import type { HandMaterialId } from '../types';
 
 export interface Hand3DOverlayProps {
   /** Keyboard SVG coordinate space width/height */
@@ -15,6 +16,8 @@ export interface Hand3DOverlayProps {
   /** Press strike feedback */
   lastPressed?: { finger: FingerCode; correct: boolean; seq: number } | null;
   theme: 'light' | 'dark';
+  /** Equipped translucent glass material preset from Rewards Vault. */
+  handMaterial?: HandMaterialId | string;
   /** When false (e.g. inactive tab), pauses rAF loop without destroying WebGL context. */
   active?: boolean;
   activeHandOnly?: boolean;
@@ -495,22 +498,199 @@ function attachFingerWeightAttributes(skinned: THREE.SkinnedMesh): void {
   geom.setAttribute('aFingerW1', new THREE.BufferAttribute(w1, 1));
 }
 
+interface HandMaterialLook {
+  baseColor: string;
+  roughness: number;
+  metalness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  opacity: number;
+  activeColor: string;
+  activeTintStrength: number;
+  activeEmissive: number;
+  activeAlphaBoost: number;
+  rimColor: string;
+  rimStrength: number;
+  rimAlphaBoost: number;
+  rimEmissive: boolean;
+}
+
+function normalizeHandMaterial(id: HandMaterialId | string | undefined): HandMaterialId {
+  if (id === 'aurora' || id === 'ember' || id === 'obsidian_gold' || id === 'frost') {
+    return id;
+  }
+  return 'frost';
+}
+
+function getHandMaterialLook(
+  theme: 'light' | 'dark',
+  materialId: HandMaterialId | string | undefined
+): HandMaterialLook {
+  const mat = normalizeHandMaterial(materialId);
+  const isDark = theme === 'dark';
+
+  if (mat === 'aurora') {
+    return isDark
+      ? {
+          baseColor: '#56b8b0',
+          roughness: 0.22,
+          metalness: 0.16,
+          clearcoat: 0.78,
+          clearcoatRoughness: 0.16,
+          opacity: 0.3,
+          activeColor: '#ff7d47',
+          activeTintStrength: 0.82,
+          activeEmissive: 0.44,
+          activeAlphaBoost: 0.34,
+          rimColor: '#86f6ea',
+          rimStrength: 0.78,
+          rimAlphaBoost: 0.4,
+          rimEmissive: true
+        }
+      : {
+          baseColor: '#7bc8c4',
+          roughness: 0.25,
+          metalness: 0.08,
+          clearcoat: 0.72,
+          clearcoatRoughness: 0.18,
+          opacity: 0.28,
+          activeColor: '#ff5c12',
+          activeTintStrength: 0.84,
+          activeEmissive: 0.2,
+          activeAlphaBoost: 0.34,
+          rimColor: '#0e746c',
+          rimStrength: 0.72,
+          rimAlphaBoost: 0.36,
+          rimEmissive: false
+        };
+  }
+
+  if (mat === 'ember') {
+    return isDark
+      ? {
+          baseColor: '#c9764d',
+          roughness: 0.28,
+          metalness: 0.16,
+          clearcoat: 0.66,
+          clearcoatRoughness: 0.22,
+          opacity: 0.31,
+          activeColor: '#ff8b4a',
+          activeTintStrength: 0.88,
+          activeEmissive: 0.52,
+          activeAlphaBoost: 0.35,
+          rimColor: '#ffc299',
+          rimStrength: 0.74,
+          rimAlphaBoost: 0.38,
+          rimEmissive: true
+        }
+      : {
+          baseColor: '#d99573',
+          roughness: 0.32,
+          metalness: 0.06,
+          clearcoat: 0.62,
+          clearcoatRoughness: 0.24,
+          opacity: 0.28,
+          activeColor: '#f04a0c',
+          activeTintStrength: 0.88,
+          activeEmissive: 0.22,
+          activeAlphaBoost: 0.34,
+          rimColor: '#8f310c',
+          rimStrength: 0.7,
+          rimAlphaBoost: 0.35,
+          rimEmissive: false
+        };
+  }
+
+  if (mat === 'obsidian_gold') {
+    return isDark
+      ? {
+          baseColor: '#2d323d',
+          roughness: 0.2,
+          metalness: 0.34,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.14,
+          opacity: 0.38,
+          activeColor: '#ff9a3c',
+          activeTintStrength: 0.86,
+          activeEmissive: 0.54,
+          activeAlphaBoost: 0.36,
+          rimColor: '#ffd166',
+          rimStrength: 0.88,
+          rimAlphaBoost: 0.42,
+          rimEmissive: true
+        }
+      : {
+          baseColor: '#484d58',
+          roughness: 0.24,
+          metalness: 0.28,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.16,
+          opacity: 0.32,
+          activeColor: '#ff632a',
+          activeTintStrength: 0.86,
+          activeEmissive: 0.24,
+          activeAlphaBoost: 0.35,
+          rimColor: '#c48a18',
+          rimStrength: 0.84,
+          rimAlphaBoost: 0.38,
+          rimEmissive: true
+        };
+  }
+
+  // Default 'frost': crisp frosted pearl / ice glass
+  return isDark
+    ? {
+        baseColor: '#a4adb8',
+        roughness: 0.36,
+        metalness: 0.14,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.28,
+        opacity: 0.31,
+        activeColor: '#ff7937',
+        activeTintStrength: 0.84,
+        activeEmissive: 0.38,
+        activeAlphaBoost: 0.32,
+        rimColor: '#e8edf3',
+        rimStrength: 0.64,
+        rimAlphaBoost: 0.37,
+        rimEmissive: true
+      }
+    : {
+        baseColor: '#b0bac4',
+        roughness: 0.42,
+        metalness: 0.04,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.28,
+        opacity: 0.29,
+        activeColor: '#ff5c12',
+        activeTintStrength: 0.86,
+        activeEmissive: 0.16,
+        activeAlphaBoost: 0.33,
+        rimColor: '#28323e',
+        rimStrength: 0.68,
+        rimAlphaBoost: 0.34,
+        rimEmissive: false
+      };
+}
+
 function createGlassMaterial(
   svgHeight: number,
-  theme: 'light' | 'dark'
+  theme: 'light' | 'dark',
+  handMaterial: HandMaterialId | string = 'frost'
 ): { material: THREE.MeshPhysicalMaterial; uniforms: HandGlassUniforms } {
+  const look = getHandMaterialLook(theme, handMaterial);
   const uniforms: HandGlassUniforms = {
     uPresence: { value: 1 },
     uActiveWeights0: { value: new THREE.Vector4(0, 0, 0, 0) },
     uActiveWeights1: { value: 0 },
-    uActiveColor: { value: (theme === 'dark' ? COLOR_TARGET_DARK : COLOR_TARGET_LIGHT).clone() },
-    uActiveTintStrength: { value: theme === 'dark' ? 0.84 : 0.86 },
-    uActiveEmissive: { value: theme === 'dark' ? 0.38 : 0.16 },
-    uActiveAlphaBoost: { value: theme === 'dark' ? 0.32 : 0.33 },
-    uRimColor: { value: new THREE.Color(theme === 'dark' ? '#e8edf3' : '#28323e') },
-    uRimStrength: { value: theme === 'dark' ? 0.64 : 0.68 },
-    uRimAlphaBoost: { value: theme === 'dark' ? 0.37 : 0.34 },
-    uRimIsDark: { value: theme === 'dark' ? 1.0 : 0.0 },
+    uActiveColor: { value: new THREE.Color(look.activeColor) },
+    uActiveTintStrength: { value: look.activeTintStrength },
+    uActiveEmissive: { value: look.activeEmissive },
+    uActiveAlphaBoost: { value: look.activeAlphaBoost },
+    uRimColor: { value: new THREE.Color(look.rimColor) },
+    uRimStrength: { value: look.rimStrength },
+    uRimAlphaBoost: { value: look.rimAlphaBoost },
+    uRimIsDark: { value: look.rimEmissive ? 1.0 : 0.0 },
     uFadeTopY: { value: svgHeight * 0.24 },
     uFadeBottomY: { value: svgHeight * 0.025 },
     uWristFadeLo: { value: 0 },
@@ -518,13 +698,13 @@ function createGlassMaterial(
   };
 
   const material = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(theme === 'dark' ? '#a4adb8' : '#b0bac4'),
-    roughness: theme === 'dark' ? 0.36 : 0.42,
-    metalness: theme === 'dark' ? 0.14 : 0.04,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.28,
+    color: new THREE.Color(look.baseColor),
+    roughness: look.roughness,
+    metalness: look.metalness,
+    clearcoat: look.clearcoat,
+    clearcoatRoughness: look.clearcoatRoughness,
     transparent: true,
-    opacity: theme === 'dark' ? 0.31 : 0.29,
+    opacity: look.opacity,
     depthWrite: false,
     depthTest: true,
     depthFunc: THREE.LessEqualDepth,
@@ -601,22 +781,29 @@ diffuseColor.a = clamp( diffuseColor.a + stFresnel * uRimAlphaBoost + stFingerGl
   return { material, uniforms };
 }
 
-function applyThemeToHand(rig: LoadedHandRig, theme: 'light' | 'dark'): void {
+function applyThemeToHand(
+  rig: LoadedHandRig,
+  theme: 'light' | 'dark',
+  handMaterial: HandMaterialId | string = 'frost'
+): void {
   const isDark = theme === 'dark';
-  rig.material.color.set(isDark ? '#a4adb8' : '#b0bac4');
-  rig.material.roughness = isDark ? 0.36 : 0.42;
-  rig.material.metalness = isDark ? 0.14 : 0.04;
-  rig.material.opacity = isDark ? 0.31 : 0.29;
-  rig.uniforms.uActiveColor.value.copy(isDark ? COLOR_TARGET_DARK : COLOR_TARGET_LIGHT);
-  rig.uniforms.uActiveTintStrength.value = isDark ? 0.84 : 0.86;
-  rig.uniforms.uActiveEmissive.value = isDark ? 0.38 : 0.16;
-  rig.uniforms.uActiveAlphaBoost.value = isDark ? 0.32 : 0.33;
-  rig.uniforms.uRimColor.value.set(isDark ? '#e8edf3' : '#28323e');
-  rig.uniforms.uRimStrength.value = isDark ? 0.64 : 0.68;
-  rig.uniforms.uRimAlphaBoost.value = isDark ? 0.37 : 0.34;
+  const look = getHandMaterialLook(theme, handMaterial);
+  rig.material.color.set(look.baseColor);
+  rig.material.roughness = look.roughness;
+  rig.material.metalness = look.metalness;
+  rig.material.clearcoat = look.clearcoat;
+  rig.material.clearcoatRoughness = look.clearcoatRoughness;
+  rig.material.opacity = look.opacity;
+  rig.uniforms.uActiveColor.value.set(look.activeColor);
+  rig.uniforms.uActiveTintStrength.value = look.activeTintStrength;
+  rig.uniforms.uActiveEmissive.value = look.activeEmissive;
+  rig.uniforms.uActiveAlphaBoost.value = look.activeAlphaBoost;
+  rig.uniforms.uRimColor.value.set(look.rimColor);
+  rig.uniforms.uRimStrength.value = look.rimStrength;
+  rig.uniforms.uRimAlphaBoost.value = look.rimAlphaBoost;
   rig.haloMat.blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
   rig.haloMat.needsUpdate = true;
-  rig.uniforms.uRimIsDark.value = isDark ? 1.0 : 0.0;
+  rig.uniforms.uRimIsDark.value = look.rimEmissive ? 1.0 : 0.0;
 }
 
 /**
@@ -738,6 +925,7 @@ function buildHandRig(
   svgWidth: number,
   svgHeight: number,
   theme: 'light' | 'dark',
+  handMaterial: HandMaterialId | string,
   haloTex: THREE.CanvasTexture
 ): LoadedHandRig | null {
   let skinned: THREE.SkinnedMesh | null = null;
@@ -823,7 +1011,7 @@ function buildHandRig(
   }
 
   attachFingerWeightAttributes(mesh);
-  const { material, uniforms } = createGlassMaterial(svgHeight, theme);
+  const { material, uniforms } = createGlassMaterial(svgHeight, theme, handMaterial);
   mesh.material = material;
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
@@ -1182,6 +1370,7 @@ export function Hand3DOverlay({
   shiftCoord,
   lastPressed = null,
   theme,
+  handMaterial = 'frost',
   active = true,
   activeHandOnly = false,
   onUnavailable
@@ -1199,6 +1388,7 @@ export function Hand3DOverlay({
     shiftCoord,
     lastPressed,
     theme,
+    handMaterial,
     active,
     activeHandOnly,
     onUnavailable
@@ -1212,13 +1402,14 @@ export function Hand3DOverlay({
     shiftCoord,
     lastPressed,
     theme,
+    handMaterial,
     active,
     activeHandOnly,
     onUnavailable
   };
 
   const syncTargetsRef = useRef<(() => void) | null>(null);
-  const syncThemeRef = useRef<((nextTheme: 'light' | 'dark') => void) | null>(null);
+  const syncThemeRef = useRef<((nextTheme: 'light' | 'dark', nextMat: HandMaterialId | string) => void) | null>(null);
   const syncActiveRef = useRef<((isActive: boolean) => void) | null>(null);
   const triggerStrikeRef = useRef<
     ((payload: { finger: FingerCode; correct: boolean; seq: number }) => void) | null
@@ -1377,16 +1568,28 @@ export function Hand3DOverlay({
       scheduleFrame();
     };
 
-    const syncTheme = (nextTheme: 'light' | 'dark') => {
+    const syncTheme = (nextTheme: 'light' | 'dark', nextMat: HandMaterialId | string) => {
       const isDark = nextTheme === 'dark';
+      const mat = normalizeHandMaterial(nextMat);
       hemi.color.set(isDark ? '#e8f0ff' : '#f7f9fc');
       hemi.groundColor.set(isDark ? '#2c3a4f' : '#7b8b9e');
       hemi.intensity = isDark ? 1.4 : 1.25;
       keyLight.intensity = isDark ? 1.75 : 1.55;
-      rimLight.color.set(isDark ? '#c9e0ff' : '#e2ebf5');
-      rimLight.intensity = isDark ? 1.35 : 0.95;
-      if (hands.left) applyThemeToHand(hands.left, nextTheme);
-      if (hands.right) applyThemeToHand(hands.right, nextTheme);
+      if (mat === 'obsidian_gold') {
+        rimLight.color.set('#ffe4a3');
+        rimLight.intensity = isDark ? 1.65 : 1.25;
+      } else if (mat === 'aurora') {
+        rimLight.color.set('#a8f5ec');
+        rimLight.intensity = isDark ? 1.55 : 1.15;
+      } else if (mat === 'ember') {
+        rimLight.color.set('#ffd2b3');
+        rimLight.intensity = isDark ? 1.5 : 1.1;
+      } else {
+        rimLight.color.set(isDark ? '#c9e0ff' : '#e2ebf5');
+        rimLight.intensity = isDark ? 1.35 : 0.95;
+      }
+      if (hands.left) applyThemeToHand(hands.left, nextTheme, nextMat);
+      if (hands.right) applyThemeToHand(hands.right, nextTheme, nextMat);
       scheduleFrame();
     };
 
@@ -1446,7 +1649,7 @@ export function Hand3DOverlay({
     const onContextRestored = () => {
       contextLost = false;
       resize();
-      syncTheme(propsRef.current.theme);
+      syncTheme(propsRef.current.theme, propsRef.current.handMaterial);
       syncTargets();
       scheduleFrame();
     };
@@ -1463,7 +1666,7 @@ export function Hand3DOverlay({
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     resize();
-    syncTheme(propsRef.current.theme);
+    syncTheme(propsRef.current.theme, propsRef.current.handMaterial);
 
     const loader = new GLTFLoader();
     const baseUrl = (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
@@ -1505,6 +1708,7 @@ export function Hand3DOverlay({
                 svgWidth,
                 svgHeight,
                 propsRef.current.theme,
+                propsRef.current.handMaterial,
                 haloTex
               );
               if (!rig) {
@@ -1581,8 +1785,8 @@ export function Hand3DOverlay({
   }, [activeHandOnly, activeFinger, targetCoord?.x, targetCoord?.y, shiftFinger, shiftCoord?.x, shiftCoord?.y]);
 
   useEffect(() => {
-    syncThemeRef.current?.(theme);
-  }, [theme]);
+    syncThemeRef.current?.(theme, handMaterial);
+  }, [theme, handMaterial]);
 
   useEffect(() => {
     syncActiveRef.current?.(active);

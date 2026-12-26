@@ -20,6 +20,7 @@ pub fn get_data_dir() -> PathBuf {
 pub struct AppDb {
     pub conn: Mutex<Connection>,
     pub io_lock: Mutex<()>,
+    pub sync_lock: Mutex<()>,
     pub db_path: PathBuf,
     data_version: AtomicU64,
     pub(crate) weak_drill_cache: Mutex<Option<CachedWeakDrill>>,
@@ -65,6 +66,7 @@ impl AppDb {
         let db = Self {
             conn: Mutex::new(conn),
             io_lock: Mutex::new(()),
+            sync_lock: Mutex::new(()),
             db_path,
             data_version: AtomicU64::new(0),
             weak_drill_cache: Mutex::new(None),
@@ -80,6 +82,7 @@ impl AppDb {
         let db = Self {
             conn: Mutex::new(conn),
             io_lock: Mutex::new(()),
+            sync_lock: Mutex::new(()),
             db_path: PathBuf::from(":memory:"),
             data_version: AtomicU64::new(0),
             weak_drill_cache: Mutex::new(None),
@@ -98,6 +101,12 @@ impl AppDb {
         self.io_lock
             .lock()
             .map_err(|_| "database I/O mutex poisoned".to_string())
+    }
+
+    pub fn lock_sync(&self) -> Result<MutexGuard<'_, ()>, String> {
+        self.sync_lock
+            .lock()
+            .map_err(|_| "cloud sync mutex poisoned".to_string())
     }
 
     pub fn data_version(&self) -> u64 {
@@ -181,6 +190,44 @@ impl AppDb {
                 avg_error_lag REAL NOT NULL DEFAULT 0,
                 line_id TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS checkins (
+                date TEXT PRIMARY KEY,
+                claimed_at INTEGER NOT NULL,
+                xp_awarded INTEGER NOT NULL,
+                coins_awarded INTEGER NOT NULL,
+                streak_day INTEGER NOT NULL,
+                used_shield INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS claimed_rewards (
+                claim_key TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                xp_awarded INTEGER NOT NULL,
+                coins_awarded INTEGER NOT NULL,
+                claimed_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS unlocked_items (
+                item_id TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                cost_coins INTEGER NOT NULL,
+                unlocked_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS equipped_items (
+                slot TEXT PRIMARY KEY,
+                item_id TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sync_outbox (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT UNIQUE NOT NULL,
+                epoch INTEGER NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             ",
         )?;
 
@@ -228,6 +275,8 @@ impl AppDb {
                 ON sessions(started_at);
             CREATE INDEX IF NOT EXISTS idx_sessions_bank_started
                 ON sessions(bank_id, started_at);
+            CREATE INDEX IF NOT EXISTS idx_sync_outbox_epoch_seq
+                ON sync_outbox(epoch, seq);
             ",
         )?;
         Ok(())
@@ -263,6 +312,10 @@ impl AppDb {
     }
 
     pub fn clear_all(&self) -> Result<u64, String> {
+        self.clear_all_to_epoch(None)
+    }
+
+    pub fn clear_all_to_epoch(&self, target_epoch: Option<u64>) -> Result<u64, String> {
         let conn = self.lock_conn()?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM keystrokes", [])
@@ -270,6 +323,12 @@ impl AppDb {
         tx.execute("DELETE FROM lines", [])
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM sessions", [])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM checkins", [])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM claimed_rewards", [])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM sync_outbox", [])
             .map_err(|e| e.to_string())?;
         let current: u64 = tx
             .query_row(
@@ -281,13 +340,22 @@ impl AppDb {
             .map_err(|e| e.to_string())?
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(0);
-        let next_epoch = current + 1;
-        tx.execute(
-            "INSERT INTO meta (key, value) VALUES ('events_offset', '0')
-             ON CONFLICT(key) DO UPDATE SET value = '0'",
-            [],
-        )
-        .map_err(|e| e.to_string())?;
+        let next_epoch = match target_epoch {
+            Some(ep) => ep.max(current),
+            None => current + 1,
+        };
+        for (k, v) in [
+            ("events_offset", "0"),
+            ("sync_last_pushed_seq", "0"),
+            ("sync_last_pulled_seq", "0"),
+        ] {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![k, v],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         tx.execute(
             "INSERT INTO meta (key, value) VALUES ('reset_epoch', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -366,6 +434,7 @@ mod tests {
         let db = AppDb {
             conn: Mutex::new(conn),
             io_lock: Mutex::new(()),
+            sync_lock: Mutex::new(()),
             db_path: PathBuf::from(":memory:"),
             data_version: AtomicU64::new(0),
             weak_drill_cache: Mutex::new(None),
@@ -433,6 +502,75 @@ mod tests {
 
         let e2 = db.clear_all().unwrap();
         assert_eq!(e2, 2);
+    }
+
+    #[test]
+    fn clear_all_clears_progression_and_outbox_while_preserving_sync_config() {
+        let db = AppDb::open_memory().unwrap();
+        db.set_meta("sync_server_url", "http://127.0.0.1:37890")
+            .unwrap();
+        db.set_meta("sync_token", "tok-123").unwrap();
+        db.set_meta("sync_device_id", "dev-1").unwrap();
+        db.set_meta("sync_device_name", "Work-PC").unwrap();
+        db.set_meta("sync_last_pushed_seq", "42").unwrap();
+        db.set_meta("sync_last_pulled_seq", "99").unwrap();
+        {
+            let conn = db.lock_conn().unwrap();
+            conn.execute(
+                "INSERT INTO checkins (date, claimed_at, xp_awarded, coins_awarded, streak_day, used_shield)
+                 VALUES ('2026-12-26', 1000, 60, 20, 1, 0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO claimed_rewards (claim_key, kind, xp_awarded, coins_awarded, claimed_at)
+                 VALUES ('milestone:ms_keys_1k', 'milestone', 100, 40, 1000)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                 VALUES ('ev-1', 0, '{}', 1000)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let ep = db.clear_all().unwrap();
+        assert_eq!(ep, 1);
+
+        assert_eq!(
+            db.get_meta("sync_server_url").unwrap().as_deref(),
+            Some("http://127.0.0.1:37890")
+        );
+        assert_eq!(
+            db.get_meta("sync_token").unwrap().as_deref(),
+            Some("tok-123")
+        );
+        assert_eq!(
+            db.get_meta("sync_device_id").unwrap().as_deref(),
+            Some("dev-1")
+        );
+        assert_eq!(
+            db.get_meta("sync_device_name").unwrap().as_deref(),
+            Some("Work-PC")
+        );
+        assert_eq!(
+            db.get_meta("sync_last_pushed_seq").unwrap().as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            db.get_meta("sync_last_pulled_seq").unwrap().as_deref(),
+            Some("0")
+        );
+
+        let conn = db.lock_conn().unwrap();
+        for table in ["checkins", "claimed_rewards", "sync_outbox"] {
+            let cnt: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(cnt, 0, "table {} should be empty after clear_all", table);
+        }
     }
 
     #[test]

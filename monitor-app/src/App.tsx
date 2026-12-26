@@ -7,10 +7,14 @@ import type {
   FingerKeyStats,
   NavTab,
   OverviewStats,
+  ProgressionOverview,
   SpeedUnit,
+  SyncConfig,
+  SyncStatus,
   WordbankOverview
 } from './types';
 import {
+  DEFAULT_EQUIPPED_COSMETICS,
   DEFAULT_SETTINGS,
   SPEED_UNIT_EVENT,
   clearStoredAutoCoach,
@@ -22,6 +26,9 @@ import {
 
 const PracticeView = lazy(() => import('./views/PracticeView').then((m) => ({ default: m.PracticeView })));
 const OverviewView = lazy(() => import('./views/OverviewView').then((m) => ({ default: m.OverviewView })));
+const ProgressionView = lazy(() =>
+  import('./views/ProgressionView').then((m) => ({ default: m.ProgressionView }))
+);
 const FingersKeysView = lazy(() =>
   import('./views/FingersKeysView').then((m) => ({ default: m.FingersKeysView }))
 );
@@ -43,11 +50,12 @@ export function App() {
   const [practiceMounted, setPracticeMounted] = useState(false);
   const [themeError, setThemeError] = useState('');
   const scroll = useRef<HTMLElement>(null);
+
   useEffect(() => {
     scroll.current?.scrollTo(0, 0);
-    // Defer the practice engine until first use, then preserve it across tab changes.
     if (tab === 'practice') setPracticeMounted(true);
   }, [tab]);
+
   const [overviewRange, setOverviewRange] = useState<number>(30);
   const [fingerRange, setFingerRange] = useState<number | null>(30);
   const [statsVersion, setStatsVersion] = useState(0);
@@ -62,6 +70,17 @@ export function App() {
   const [overview, setOverview] = useState<OverviewStats | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
+
+  const [progression, setProgression] = useState<ProgressionOverview | null>(null);
+  const [progressionLoading, setProgressionLoading] = useState(false);
+  const [progressionError, setProgressionError] = useState<string | null>(null);
+  const [progressionBusyKey, setProgressionBusyKey] = useState<string | null>(null);
+  const [progressionToast, setProgressionToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   const [fingerStats, setFingerStats] = useState<FingerKeyStats | null>(null);
   const [fingerLoading, setFingerLoading] = useState(false);
@@ -89,14 +108,40 @@ export function App() {
   fingerRangeRef.current = fingerRange;
   const settingsRef = useRef<AppSettings>(settings);
   settingsRef.current = settings;
+  const syncStatusRef = useRef<SyncStatus | null>(syncStatus);
+  syncStatusRef.current = syncStatus;
+  const syncingRef = useRef(syncing);
+  syncingRef.current = syncing;
 
-  const dirtyRef = useRef({ overview: true, fingers: true, wordbanks: true });
+  const dirtyRef = useRef({ overview: true, progression: true, fingers: true, wordbanks: true });
   const overviewReqRef = useRef(0);
+  const progressionReqRef = useRef(0);
   const fingerReqRef = useRef(0);
   const wordbankReqRef = useRef(0);
   const statsDebounceTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const startupSyncedRef = useRef(false);
 
   const isPreview = !isTauriEnv();
+
+  const flashProgressionToast = useCallback((kind: 'ok' | 'err', text: string) => {
+    setProgressionToast({ kind, text });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setProgressionToast(null);
+      toastTimerRef.current = null;
+    }, 4000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Apply light/dark theme + persist resolved theme for flicker-free next startup
   useEffect(() => {
@@ -131,7 +176,6 @@ export function App() {
     };
   }, []);
 
-  // Re-sync speed unit when returning from PracticeView to analytics
   useEffect(() => {
     if (tab === 'overview') {
       setSpeedUnit(readStoredSpeedUnit());
@@ -143,30 +187,12 @@ export function App() {
     writeStoredSpeedUnit(next);
   }, []);
 
-  // Load settings and data directory once on mount
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([api.getSettings(), api.getDataDirPath()])
-      .then(([cfg, dir]) => {
-        if (!cancelled) {
-          setSettings(cfg);
-          setDataDir(dir);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const loadOverview = useCallback(async (rangeDays: number) => {
     const reqId = ++overviewReqRef.current;
     setOverviewLoading(true);
     try {
       const ov = await api.getOverview(rangeDays);
-      if (reqId !== overviewReqRef.current) {
-        return;
-      }
+      if (reqId !== overviewReqRef.current) return;
       dirtyRef.current.overview = false;
       setOverview(ov);
       setOverviewError(null);
@@ -181,14 +207,42 @@ export function App() {
     }
   }, []);
 
+  const loadProgression = useCallback(async () => {
+    const reqId = ++progressionReqRef.current;
+    setProgressionLoading(true);
+    try {
+      const prog = await api.getProgression();
+      if (reqId !== progressionReqRef.current) return;
+      dirtyRef.current.progression = false;
+      setProgression(prog);
+      setProgressionError(null);
+    } catch (err) {
+      if (reqId === progressionReqRef.current) {
+        setProgressionError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (reqId === progressionReqRef.current) {
+        setProgressionLoading(false);
+      }
+    }
+  }, []);
+
+  const loadSyncStatus = useCallback(async () => {
+    try {
+      const st = await api.getSyncStatus();
+      setSyncStatus(st);
+      return st;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const loadFingerStats = useCallback(async (rangeDays: number | null) => {
     const reqId = ++fingerReqRef.current;
     setFingerLoading(true);
     try {
       const fk = await api.getFingerKeyStats(rangeDays);
-      if (reqId !== fingerReqRef.current) {
-        return;
-      }
+      if (reqId !== fingerReqRef.current) return;
       dirtyRef.current.fingers = false;
       setFingerStats(fk);
       setFingerError(null);
@@ -208,9 +262,7 @@ export function App() {
     setWordbankLoading(true);
     try {
       const wb = await api.getWordbankStats();
-      if (reqId !== wordbankReqRef.current) {
-        return;
-      }
+      if (reqId !== wordbankReqRef.current) return;
       dirtyRef.current.wordbanks = false;
       setWordbanks(wb);
       setWordbankError(null);
@@ -225,13 +277,79 @@ export function App() {
     }
   }, []);
 
-  // Load overview on initial boot & whenever overviewRange changes
+  const handleSyncNow = useCallback(
+    async (silent = false) => {
+      if (syncingRef.current) return;
+      setSyncing(true);
+      try {
+        const res = await api.syncNow();
+        setSyncStatus(res.status);
+        if (res.pulled > 0) {
+          dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
+          setStatsVersion((v) => v + 1);
+          void loadOverview(overviewRangeRef.current);
+          void loadProgression();
+        }
+        if (!silent) {
+          flashProgressionToast(res.ok ? 'ok' : 'err', res.message);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        void loadSyncStatus();
+        if (!silent) {
+          flashProgressionToast('err', `同步失败：${msg}`);
+        }
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [flashProgressionToast, loadOverview, loadProgression, loadSyncStatus]
+  );
+
+  // Initial load: settings, dataDir, progression, syncStatus (and auto-sync on startup if enabled)
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      api.getSettings(),
+      api.getDataDirPath(),
+      api.getProgression().catch(() => null),
+      api.getSyncStatus().catch(() => null)
+    ])
+      .then(([cfg, dir, prog, sync]) => {
+        if (cancelled) return;
+        setSettings(cfg);
+        setDataDir(dir);
+        if (prog) {
+          dirtyRef.current.progression = false;
+          setProgression(prog);
+        }
+        if (sync) {
+          setSyncStatus(sync);
+          if (
+            !startupSyncedRef.current &&
+            isTauriEnv() &&
+            sync.config.enabled &&
+            sync.config.autoSyncOnStartup &&
+            sync.config.token.trim().length > 0
+          ) {
+            startupSyncedRef.current = true;
+            void handleSyncNow(true);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [handleSyncNow]);
+
+  // Load overview on boot & range change
   useEffect(() => {
     dirtyRef.current.overview = true;
     void loadOverview(overviewRange);
   }, [overviewRange, loadOverview]);
 
-  // Load finger stats only when fingerRange changes while on fingers tab (or mark dirty otherwise)
+  // Load finger stats only when active on fingers tab
   useEffect(() => {
     dirtyRef.current.fingers = true;
     if (tabRef.current === 'fingers') {
@@ -239,27 +357,36 @@ export function App() {
     }
   }, [fingerRange, loadFingerStats]);
 
-  // Lazy-refresh dirty domain when user switches to an analytics tab
+  // Lazy-refresh dirty domains on tab visit
   useEffect(() => {
-    if (tab === 'overview' && dirtyRef.current.overview && overview !== null) {
-      void loadOverview(overviewRangeRef.current);
-    } else if (tab === 'fingers' && (dirtyRef.current.fingers || fingerStats === null)) {
-      void loadFingerStats(fingerRangeRef.current);
-    } else if (tab === 'wordbanks' && (dirtyRef.current.wordbanks || wordbanks === null)) {
-      void loadWordbanks();
+    if (tab === 'overview') {
+      if (dirtyRef.current.overview && overview !== null) void loadOverview(overviewRangeRef.current);
+      if (dirtyRef.current.progression || progression === null) void loadProgression();
+    } else if (tab === 'progression') {
+      if (dirtyRef.current.progression || progression === null) void loadProgression();
+    } else if (tab === 'fingers') {
+      if (dirtyRef.current.fingers || fingerStats === null) void loadFingerStats(fingerRangeRef.current);
+    } else if (tab === 'wordbanks') {
+      if (dirtyRef.current.wordbanks || wordbanks === null) void loadWordbanks();
+    } else if (tab === 'settings') {
+      void loadSyncStatus();
     }
-  }, [tab, overview, fingerStats, wordbanks, loadOverview, loadFingerStats, loadWordbanks]);
+  }, [
+    tab,
+    overview,
+    progression,
+    fingerStats,
+    wordbanks,
+    loadOverview,
+    loadProgression,
+    loadFingerStats,
+    loadWordbanks,
+    loadSyncStatus
+  ]);
 
-  // Refresh active view when Tauri emits stats-updated (debounced; non-active tabs deferred)
   const scheduleStatsRefresh = useCallback(() => {
-    dirtyRef.current.overview = true;
-    dirtyRef.current.fingers = true;
-    dirtyRef.current.wordbanks = true;
-
-    if (statsDebounceTimerRef.current !== null) {
-      return;
-    }
-    // Use gentler refresh cadence while actively typing in Practice to minimize DB lock contention
+    dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
+    if (statsDebounceTimerRef.current !== null) return;
     const delayMs = tabRef.current === 'practice' ? 1500 : 350;
     statsDebounceTimerRef.current = window.setTimeout(() => {
       statsDebounceTimerRef.current = null;
@@ -267,18 +394,23 @@ export function App() {
       const currentTab = tabRef.current;
       if (currentTab === 'overview' || currentTab === 'practice') {
         void loadOverview(overviewRangeRef.current);
+        void loadProgression();
+      } else if (currentTab === 'progression') {
+        void loadProgression();
       } else if (currentTab === 'fingers') {
         void loadFingerStats(fingerRangeRef.current);
       } else if (currentTab === 'wordbanks') {
         void loadWordbanks();
       }
+      if (syncStatusRef.current?.config.enabled) {
+        void loadSyncStatus();
+      }
     }, delayMs);
-  }, [loadOverview, loadFingerStats, loadWordbanks]);
+  }, [loadOverview, loadProgression, loadFingerStats, loadWordbanks, loadSyncStatus]);
 
   const scheduleStatsRefreshRef = useRef(scheduleStatsRefresh);
   scheduleStatsRefreshRef.current = scheduleStatsRefresh;
 
-  // Subscribe once on mount with StrictMode unmount guard and rejection safety
   useEffect(() => {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
@@ -287,11 +419,8 @@ export function App() {
         scheduleStatsRefreshRef.current();
       })
       .then((fn) => {
-        if (cancelled) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
+        if (cancelled) fn();
+        else unlisten = fn;
       })
       .catch(() => {});
 
@@ -301,18 +430,14 @@ export function App() {
         window.clearTimeout(statsDebounceTimerRef.current);
         statsDebounceTimerRef.current = null;
       }
-      if (unlisten) {
-        unlisten();
-      }
+      if (unlisten) unlisten();
     };
   }, []);
 
-  // Auto-clear stale "练习中" badge once 60s idle window elapses (zero idle polling otherwise)
+  // Auto-clear stale activeSession badge after 60s idle
   useEffect(() => {
     const activeSess = overview?.activeSession;
-    if (!activeSess) {
-      return;
-    }
+    if (!activeSess) return;
     const waitMs = Math.max(1500, activeSess.lastTs + 61_000 - Date.now());
     const timer = window.setTimeout(() => {
       void loadOverview(overviewRangeRef.current);
@@ -328,26 +453,108 @@ export function App() {
         const saved = await api.updateSettings(next);
         setSettings(saved);
         dirtyRef.current.overview = true;
+        dirtyRef.current.progression = true;
         if (tabRef.current === 'overview' || overview !== null) {
           void loadOverview(overviewRangeRef.current);
+          void loadProgression();
         }
       } catch (err) {
         setSettings(previous);
         throw err;
       }
     },
-    [loadOverview, overview]
+    [loadOverview, loadProgression, overview]
   );
+
+  const handleUpdateSyncConfig = useCallback(async (next: SyncConfig) => {
+    const saved = await api.updateSyncConfig(next);
+    setSyncStatus(saved);
+    return saved;
+  }, []);
 
   const handleCleared = useCallback(async () => {
     clearStoredAutoCoach();
-    dirtyRef.current = { overview: true, fingers: true, wordbanks: true };
+    dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
     setFingerStats(null);
     setWordbanks(null);
     setPracticeEpoch((e) => e + 1);
     setStatsVersion((v) => v + 1);
-    await loadOverview(overviewRangeRef.current);
-  }, [loadOverview]);
+    await Promise.all([loadOverview(overviewRangeRef.current), loadProgression(), loadSyncStatus()]);
+  }, [loadOverview, loadProgression, loadSyncStatus]);
+
+  const handleClaimCheckin = useCallback(async () => {
+    setProgressionBusyKey('checkin');
+    try {
+      const res = await api.claimDailyCheckin();
+      setProgression(res.progression);
+      flashProgressionToast('ok', res.message || `打卡成功！+${res.xpAwarded} XP / +${res.coinsAwarded} 积分`);
+      if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
+        void handleSyncNow(true);
+      }
+    } catch (err) {
+      flashProgressionToast('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setProgressionBusyKey(null);
+    }
+  }, [flashProgressionToast, handleSyncNow]);
+
+  const handleClaimReward = useCallback(
+    async (claimKey: string) => {
+      setProgressionBusyKey(claimKey);
+      try {
+        const res = await api.claimReward(claimKey);
+        setProgression(res.progression);
+        flashProgressionToast('ok', res.message || `领取成功！+${res.xpAwarded} XP / +${res.coinsAwarded} 积分`);
+      } catch (err) {
+        flashProgressionToast('err', err instanceof Error ? err.message : String(err));
+      } finally {
+        setProgressionBusyKey(null);
+      }
+    },
+    [flashProgressionToast]
+  );
+
+  const handlePurchaseItem = useCallback(
+    async (itemId: string) => {
+      setProgressionBusyKey(itemId);
+      try {
+        const next = await api.purchaseRewardItem(itemId);
+        setProgression(next);
+        flashProgressionToast('ok', '兑换成功！可在奖励库立即装备或使用');
+      } catch (err) {
+        flashProgressionToast('err', err instanceof Error ? err.message : String(err));
+      } finally {
+        setProgressionBusyKey(null);
+      }
+    },
+    [flashProgressionToast]
+  );
+
+  const handleEquipItem = useCallback(
+    async (itemId: string) => {
+      setProgressionBusyKey(itemId);
+      try {
+        const next = await api.equipRewardItem(itemId);
+        setProgression(next);
+        flashProgressionToast('ok', '装备已生效，前往练习页即可体验');
+      } catch (err) {
+        flashProgressionToast('err', err instanceof Error ? err.message : String(err));
+      } finally {
+        setProgressionBusyKey(null);
+      }
+    },
+    [flashProgressionToast]
+  );
+
+  const handleSessionCompleted = useCallback(() => {
+    dirtyRef.current.progression = true;
+    void loadProgression();
+    if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
+      void handleSyncNow(true);
+    } else if (syncStatusRef.current?.config.enabled) {
+      void loadSyncStatus();
+    }
+  }, [handleSyncNow, loadProgression, loadSyncStatus]);
 
   const launchPractice = useCallback((bankId?: string) => {
     setPracticeLaunch((prev) => ({
@@ -361,12 +568,18 @@ export function App() {
     setPracticeLaunch((prev) => (prev.bankId === null ? prev : { ...prev, bankId: null }));
   }, []);
 
+  const equipped = progression?.equipped ?? DEFAULT_EQUIPPED_COSMETICS;
+
   return (
     <div className="app-shell">
       <Navigation
         active={tab}
         onSelect={setTab}
         theme={resolvedTheme}
+        progression={progression}
+        syncStatus={syncStatus}
+        syncing={syncing}
+        onQuickSync={() => void handleSyncNow(false)}
         toggleTheme={() => {
           setThemeError('');
           void handleUpdateSettings({
@@ -402,6 +615,9 @@ export function App() {
                   initialBankRequestKey={practiceLaunch.key}
                   onConsumeInitialBank={handleConsumeInitialBank}
                   active={tab === 'practice'}
+                  equipped={equipped}
+                  onSessionCompleted={handleSessionCompleted}
+                  onSessionSynced={handleSessionCompleted}
                 />
               </Suspense>
             </ErrorBoundary>
@@ -420,15 +636,38 @@ export function App() {
                 {tab === 'overview' && (
                   <OverviewView
                     data={overview}
+                    progression={progression}
                     loading={overviewLoading}
                     error={overviewError}
+                    theme={resolvedTheme}
                     rangeDays={overviewRange}
                     speedUnit={speedUnit}
+                    busyKey={progressionBusyKey}
+                    toast={progressionToast}
                     onSpeedUnitChange={handleSpeedUnitChange}
                     onRangeChange={setOverviewRange}
                     onRetry={() => void loadOverview(overviewRange)}
                     onStartPractice={launchPractice}
+                    onOpenProgression={() => setTab('progression')}
+                    onClaimCheckin={() => void handleClaimCheckin()}
+                    onClaimReward={(key) => void handleClaimReward(key)}
                     onSettings={() => setTab('settings')}
+                  />
+                )}
+                {tab === 'progression' && (
+                  <ProgressionView
+                    data={progression}
+                    loading={progressionLoading}
+                    error={progressionError}
+                    theme={resolvedTheme}
+                    busyKey={progressionBusyKey}
+                    toast={progressionToast}
+                    onRetry={() => void loadProgression()}
+                    onClaimCheckin={() => void handleClaimCheckin()}
+                    onClaimReward={(key) => void handleClaimReward(key)}
+                    onPurchaseItem={(id) => void handlePurchaseItem(id)}
+                    onEquipItem={(id) => void handleEquipItem(id)}
+                    onStartPractice={launchPractice}
                   />
                 )}
                 {tab === 'fingers' && (
@@ -455,9 +694,13 @@ export function App() {
                 {tab === 'settings' && (
                   <SettingsView
                     settings={settings}
+                    syncStatus={syncStatus}
+                    syncing={syncing}
                     dataDir={dataDir}
                     isPreview={isPreview}
                     onUpdate={handleUpdateSettings}
+                    onUpdateSyncConfig={handleUpdateSyncConfig}
+                    onSyncNow={() => handleSyncNow(false)}
                     onCleared={handleCleared}
                   />
                 )}
