@@ -5,7 +5,7 @@
   <p>Windows 桌面盲打练习软件 · 中文拼音与英文混打 · 3D 手型指引 · 十指分析</p>
   <p>
     <a href="https://github.com/GZ2z2z/stealth-type/releases/latest"><strong>下载 Windows 桌面版（推荐 NSIS 安装包）</strong></a>
-    &nbsp; · &nbsp; <a href="https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-monitor.exe">单文件便携版</a>
+    &nbsp; · &nbsp; <a href="https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-monitor_windows_x64.exe">单文件便携版</a>
     &nbsp; · &nbsp; <a href="CHANGELOG.md">更新日志</a>
     &nbsp; · &nbsp; <a href="sync-server/deploy/README.md">多机同步</a>
   </p>

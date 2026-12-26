@@ -94,3 +94,29 @@ jobs:
           updaterJsonPreferNsis: true
           uploadUpdaterSignatures: true
           uploadPlainBinary: true
+
+      - name: Rewrite latest.json to direct download URLs
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $repo = "${{ github.repository }}"
+          $ver = $tag.TrimStart('v')
+          $setupName = "StealthType_${ver}_x64-setup.exe"
+          $directUrl = "https://github.com/$repo/releases/download/$tag/$setupName"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "updater-json"
+          New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+          $jsonPath = Join-Path $tmpDir "latest.json"
+          gh release download $tag -R $repo -p "latest.json" -D $tmpDir --clobber
+          $data = Get-Content -Raw -Path $jsonPath | ConvertFrom-Json
+          foreach ($prop in $data.platforms.PSObject.Properties) {
+            if ($prop.Name -like 'windows-*') {
+              $prop.Value.url = $directUrl
+            }
+          }
+          $out = $data | ConvertTo-Json -Depth 6
+          [System.IO.File]::WriteAllText($jsonPath, $out, [System.Text.UTF8Encoding]::new($false))
+          gh release upload $tag $jsonPath -R $repo --clobber
+          Write-Host "Updated latest.json URL -> $directUrl"
