@@ -101,11 +101,18 @@ if (-not $SkipTests) {
     }
 }
 
-# 6. Build and sign NSIS installer (uses warm local target/release cache)
+# 6. Build and sign NSIS installer (uses warm local target/release cache + bundled rust-lld)
 Write-Host "==> Building signed NSIS installer..."
 $prevKey = $env:TAURI_SIGNING_PRIVATE_KEY
 $prevPwd = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+$prevLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
 try {
+    $sysroot = (rustc --print sysroot).Trim()
+    $rustLld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+    if (Test-Path $rustLld) {
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $rustLld
+        Write-Host "    Linker: rust-lld.exe"
+    }
     $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw $KeyPath
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
     Push-Location $monitorDir
@@ -117,6 +124,11 @@ try {
 } finally {
     $env:TAURI_SIGNING_PRIVATE_KEY = $prevKey
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $prevPwd
+    if ($null -eq $prevLinker) {
+        Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER -ErrorAction SilentlyContinue
+    } else {
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $prevLinker
+    }
 }
 
 # 7. Locate artifacts & stage portable exe + direct-URL latest.json
@@ -141,7 +153,7 @@ $portableName = 'stealth-type-monitor_windows_x64.exe'
 $portableStage = Join-Path $stageDir $portableName
 Copy-Item -Path $plainPath -Destination $portableStage -Force
 
-$sigText = (Get-Content -Raw $sigPath).Trim() + "`n"
+$sigText = (Get-Content -Raw $sigPath).Trim()
 $directUrl = "https://github.com/$Repo/releases/download/$tag/$setupName"
 $releaseNotes = if ([string]::IsNullOrWhiteSpace($Notes)) {
     "StealthType Windows 桌面端 $tag。`n`n- NSIS 安装包（$setupName）支持应用内自动远程更新（minisign 签名校验）。`n- 从 v0.6.2 及更早单文件便携版迁移时，请先手动运行一次安装包。"

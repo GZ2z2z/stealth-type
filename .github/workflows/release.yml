@@ -38,6 +38,18 @@ jobs:
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Enable bundled rust-lld linker
+        shell: pwsh
+        run: |
+          $sysroot = (rustc --print sysroot).Trim()
+          $rustLld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+          if (Test-Path $rustLld) {
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$rustLld" | Out-File -FilePath $env:GITHUB_ENV -Append
+            Write-Host "Enabled bundled rust-lld: $rustLld"
+          } else {
+            Write-Host "rust-lld not found; using default MSVC linker."
+          }
+
       - name: Cache Rust build artifacts
         uses: swatinem/rust-cache@v2
         with:

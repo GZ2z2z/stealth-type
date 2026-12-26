@@ -27,7 +27,7 @@ dirs = "5"
 flate2 = "1"
 
 [profile.release]
-lto = "thin"
-codegen-units = 1
+# Balanced fast multi-core release builds (keep opt-level "s" & strip for compact binaries).
+lto = false
 strip = true
 opt-level = "s"
