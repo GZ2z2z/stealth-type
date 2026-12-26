@@ -3,6 +3,7 @@ pub mod db;
 pub mod ingest;
 pub mod pools;
 pub mod progression;
+pub mod ssh_tunnel;
 pub mod stats;
 pub mod sync_client;
 pub mod wordbanks;
@@ -25,6 +26,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub daemon_guard: Option<Arc<DaemonGuard>>,
     pub poller_stop: Arc<AtomicBool>,
+    pub ssh_tunnel: Arc<ssh_tunnel::SshTunnelManager>,
 }
 
 fn open_dir_in_os(dir: &Path) -> Result<(), String> {
@@ -452,6 +454,27 @@ async fn sync_now(
     Ok(result)
 }
 
+#[tauri::command]
+fn get_ssh_tunnel_status(state: State<'_, AppState>) -> ssh_tunnel::SshTunnelStatus {
+    state.ssh_tunnel.status()
+}
+
+#[tauri::command]
+async fn update_ssh_tunnel_config(
+    state: State<'_, AppState>,
+    config: ssh_tunnel::SshTunnelConfig,
+) -> Result<ssh_tunnel::SshTunnelStatus, String> {
+    let db = state.db.clone();
+    let mgr = state.ssh_tunnel.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = ssh_tunnel::save_config(&db, &config)?;
+        mgr.apply_config(saved);
+        Ok(mgr.status())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -487,12 +510,15 @@ pub fn run() {
             };
 
             let poller_stop = Arc::new(AtomicBool::new(false));
+            let initial_ssh = ssh_tunnel::load_config(&db);
+            let ssh_tunnel_mgr = ssh_tunnel::SshTunnelManager::new(initial_ssh);
 
             app.manage(AppState {
                 db: db.clone(),
                 data_dir: data_dir.clone(),
                 daemon_guard: guard,
                 poller_stop: poller_stop.clone(),
+                ssh_tunnel: ssh_tunnel_mgr,
             });
 
             // Background JSONL catchup poller (runs immediate non-blocking initial catchup,
@@ -555,6 +581,8 @@ pub fn run() {
             update_sync_config,
             test_sync_connection,
             sync_now,
+            get_ssh_tunnel_status,
+            update_ssh_tunnel_config,
         ])
         .build(tauri::generate_context!())
         .expect("error while building StealthType monitor")
@@ -562,6 +590,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app_handle.try_state::<AppState>() {
                     state.poller_stop.store(true, Ordering::SeqCst);
+                    state.ssh_tunnel.stop();
                     if let Some(ref guard) = state.daemon_guard {
                         guard.cleanup();
                     }

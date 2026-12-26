@@ -14,11 +14,19 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Terminal,
   Trash2
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api';
-import type { AppSettings, SyncConfig, SyncStatus, SyncTestResult } from '../types';
+import type {
+  AppSettings,
+  SshTunnelConfig,
+  SshTunnelStatus,
+  SyncConfig,
+  SyncStatus,
+  SyncTestResult
+} from '../types';
 import {
   DAILY_GOAL_CHARS_MAX,
   DAILY_GOAL_CHARS_MIN,
@@ -61,12 +69,25 @@ type BusyAction =
   | 'save'
   | 'sync-save'
   | 'sync-test'
+  | 'ssh-save'
   | 'open-dir'
   | 'export-csv'
   | 'export-json'
   | 'backup'
   | 'clear'
   | null;
+
+const DEFAULT_SSH_CONFIG: SshTunnelConfig = {
+  enabled: false,
+  host: '',
+  sshPort: 22,
+  username: '',
+  identityFile: '',
+  localPort: 37890,
+  remoteHost: '127.0.0.1',
+  remotePort: 37890,
+  strictHostKey: true
+};
 
 export function SettingsView({
   settings,
@@ -94,12 +115,22 @@ export function SettingsView({
   const [showToken, setShowToken] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
   const [testResult, setTestResult] = useState<SyncTestResult | null>(null);
+  const [sshStatus, setSshStatus] = useState<SshTunnelStatus | null>(null);
+  const [sshDraft, setSshDraft] = useState<SshTunnelConfig>({ ...DEFAULT_SSH_CONFIG });
+  const sshSyncedOnceRef = useRef(false);
 
   const charsInputId = useId();
   const minsInputId = useId();
   const serverUrlId = useId();
   const tokenId = useId();
   const deviceNameId = useId();
+  const sshHostId = useId();
+  const sshPortId = useId();
+  const sshUserId = useId();
+  const sshKeyId = useId();
+  const sshLocalPortId = useId();
+  const sshRemoteHostId = useId();
+  const sshRemotePortId = useId();
 
   const timerRef = useRef<number | null>(null);
   const charsDebounceRef = useRef<number | null>(null);
@@ -128,6 +159,57 @@ export function SettingsView({
       setSyncDraft(syncStatus.config);
     }
   }, [syncStatus?.config]);
+
+  useEffect(() => {
+    if (isPreview) return;
+    let cancelled = false;
+    const poll = () => {
+      void api
+        .getSshTunnelStatus()
+        .then((st) => {
+          if (cancelled) return;
+          setSshStatus(st);
+          if (!sshSyncedOnceRef.current) {
+            sshSyncedOnceRef.current = true;
+            setSshDraft(st.config);
+          }
+        })
+        .catch(() => undefined);
+    };
+    poll();
+    const timer = window.setInterval(poll, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isPreview]);
+
+  const saveSshDraft = async (next: SshTunnelConfig, silent = false) => {
+    setBusy('ssh-save');
+    try {
+      const normalized: SshTunnelConfig = {
+        ...next,
+        host: next.host.trim(),
+        username: next.username.trim(),
+        identityFile: next.identityFile.trim(),
+        remoteHost: next.remoteHost.trim() || '127.0.0.1',
+        sshPort: Math.min(65535, Math.max(1, Math.round(next.sshPort || 22))),
+        localPort: Math.min(65535, Math.max(1, Math.round(next.localPort || 37890))),
+        remotePort: Math.min(65535, Math.max(1, Math.round(next.remotePort || 37890)))
+      };
+      const st = await api.updateSshTunnelConfig(normalized);
+      setSshStatus(st);
+      setSshDraft(st.config);
+      if (!silent) {
+        flash('ok', st.config.enabled ? '内置 SSH 隧道已保存并启动' : '内置 SSH 隧道已保存并停止');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      flash('err', `保存 SSH 隧道配置失败：${msg}`);
+    } finally {
+      setBusy((curr) => (curr === 'ssh-save' ? null : curr));
+    }
+  };
 
   const flash = (kind: 'ok' | 'err', text: string) => {
     setNotice({ kind, text });
@@ -544,6 +626,181 @@ export function SettingsView({
               })}
             </div>
           )}
+        </div>
+      </section>
+
+      {/* Built-in Local-only OpenSSH Tunnel */}
+      <section className="ssh-tunnel-card stagger-2" aria-label="内置 SSH 加密隧道">
+        <div className="sync-hero-head">
+          <div className="sync-hero-title-group">
+            <div
+              className={`update-orb ${
+                sshStatus?.state === 'connected'
+                  ? 'is-ssh-ok'
+                  : sshStatus?.state === 'error' ||
+                      sshStatus?.state === 'invalid_config' ||
+                      sshStatus?.state === 'missing_ssh' ||
+                      sshStatus?.state === 'port_in_use'
+                    ? 'is-error'
+                    : ''
+              }`}
+            >
+              <Terminal size={19} aria-hidden="true" />
+            </div>
+            <div>
+              <div className="sync-hero-title-row">
+                <h2>内置 SSH 加密隧道</h2>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sshDraft.enabled}
+                  aria-label="启用内置 SSH 加密隧道"
+                  disabled={isPreview || busy === 'ssh-save'}
+                  className={`switch ${sshDraft.enabled ? 'on' : ''}`}
+                  onClick={() => {
+                    const next = { ...sshDraft, enabled: !sshDraft.enabled };
+                    setSshDraft(next);
+                    void saveSshDraft(next);
+                  }}
+                />
+              </div>
+              <div className="sync-hero-meta tabular">
+                <span
+                  className={
+                    sshStatus?.state === 'connected'
+                      ? 'text-good'
+                      : sshStatus?.state === 'error' ||
+                          sshStatus?.state === 'invalid_config' ||
+                          sshStatus?.state === 'missing_ssh' ||
+                          sshStatus?.state === 'port_in_use'
+                        ? 'text-bad'
+                        : 'text-muted'
+                  }
+                >
+                  {isPreview
+                    ? '仅桌面端可用 · 本地托管 OpenSSH（ssh.exe），无需单独计划任务'
+                    : sshStatus?.message ?? 'SSH 内置隧道已关闭'}
+                </span>
+                {sshStatus && sshStatus.reconnectCount > 0 && (
+                  <span>· 已重连 {sshStatus.reconnectCount} 次</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="sync-hero-actions">
+            <button
+              type="button"
+              className="btn-secondary is-compact"
+              disabled={isPreview || busy === 'ssh-save'}
+              onClick={() => void saveSshDraft(sshDraft)}
+            >
+              {busy === 'ssh-save' ? '应用中…' : '保存隧道配置'}
+            </button>
+          </div>
+        </div>
+
+        <div className="sync-form-grid ssh-form-grid">
+          <div className="sync-field">
+            <label htmlFor={sshHostId}>SSH 服务器地址</label>
+            <input
+              id={sshHostId}
+              type="text"
+              placeholder="例如 example.com 或公网 IP"
+              value={sshDraft.host}
+              disabled={isPreview}
+              onChange={(e) => setSshDraft((p) => ({ ...p, host: e.target.value }))}
+            />
+          </div>
+          <div className="sync-field">
+            <label htmlFor={sshPortId}>SSH 端口</label>
+            <input
+              id={sshPortId}
+              type="number"
+              min={1}
+              max={65535}
+              value={sshDraft.sshPort}
+              disabled={isPreview}
+              onChange={(e) =>
+                setSshDraft((p) => ({ ...p, sshPort: Number.parseInt(e.target.value, 10) || 22 }))
+              }
+            />
+          </div>
+          <div className="sync-field">
+            <label htmlFor={sshUserId}>SSH 用户名</label>
+            <input
+              id={sshUserId}
+              type="text"
+              placeholder="例如 sync"
+              value={sshDraft.username}
+              disabled={isPreview}
+              onChange={(e) => setSshDraft((p) => ({ ...p, username: e.target.value }))}
+            />
+          </div>
+          <div className="sync-field sync-field-wide">
+            <label htmlFor={sshKeyId}>私钥路径（可选，留空使用系统默认密钥 / ssh-agent）</label>
+            <input
+              id={sshKeyId}
+              type="text"
+              placeholder="例如 C:\\Users\\你的用户名\\.ssh\\id_ed25519"
+              value={sshDraft.identityFile}
+              disabled={isPreview}
+              onChange={(e) => setSshDraft((p) => ({ ...p, identityFile: e.target.value }))}
+            />
+          </div>
+          <div className="sync-field">
+            <label htmlFor={sshLocalPortId}>本地监听端口</label>
+            <input
+              id={sshLocalPortId}
+              type="number"
+              min={1}
+              max={65535}
+              value={sshDraft.localPort}
+              disabled={isPreview}
+              onChange={(e) =>
+                setSshDraft((p) => ({ ...p, localPort: Number.parseInt(e.target.value, 10) || 37890 }))
+              }
+            />
+          </div>
+          <div className="sync-field">
+            <label htmlFor={sshRemoteHostId}>远端目标主机</label>
+            <input
+              id={sshRemoteHostId}
+              type="text"
+              value={sshDraft.remoteHost}
+              disabled={isPreview}
+              onChange={(e) => setSshDraft((p) => ({ ...p, remoteHost: e.target.value }))}
+            />
+          </div>
+          <div className="sync-field">
+            <label htmlFor={sshRemotePortId}>远端目标端口</label>
+            <input
+              id={sshRemotePortId}
+              type="number"
+              min={1}
+              max={65535}
+              value={sshDraft.remotePort}
+              disabled={isPreview}
+              onChange={(e) =>
+                setSshDraft((p) => ({ ...p, remotePort: Number.parseInt(e.target.value, 10) || 37890 }))
+              }
+            />
+          </div>
+        </div>
+
+        <div className="ssh-tunnel-foot">
+          <label className="ssh-check-label">
+            <input
+              type="checkbox"
+              checked={sshDraft.strictHostKey}
+              disabled={isPreview}
+              onChange={(e) => setSshDraft((p) => ({ ...p, strictHostKey: e.target.checked }))}
+            />
+            严格校验主机指纹（StrictHostKeyChecking=yes）
+          </label>
+          <span className="ssh-hint">
+            配置仅保存在本机 SQLite，不会随云端同步上传；启用前请先停用旧计划任务 StealthTypeSyncTunnel 防端口冲突。
+          </span>
         </div>
       </section>
 

@@ -1,6 +1,7 @@
-import { Check, Coins, Lock, Sparkles, Trophy } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Check, Coins, Crown, Lock, Sparkles, Trophy } from 'lucide-react';
+import { memo, useMemo, useState } from 'react';
 import type { AchievementItem, ProgressionOverview } from '../types';
+import { RARITY_META, RARITY_ORDER, normalizeRarity, type RarityTierKey } from '../utils/dashboard';
 
 export interface AchievementsViewProps {
   progression: ProgressionOverview | null;
@@ -12,6 +13,7 @@ export interface AchievementsViewProps {
 
 const CATEGORY_OPTIONS = [
   { id: 'all', label: '全部' },
+  { id: 'rank', label: '段位荣誉' },
   { id: 'speed', label: '速度突破' },
   { id: 'accuracy', label: '精准掌控' },
   { id: 'streak', label: '坚持打卡' },
@@ -20,20 +22,108 @@ const CATEGORY_OPTIONS = [
   { id: 'hidden', label: '隐藏彩蛋' }
 ] as const;
 
-const RARITY_OPTIONS = [
-  { id: 'all', label: '全部稀有度' },
+const RARITY_OPTIONS: Array<{ id: 'all' | RarityTierKey; label: string }> = [
+  { id: 'all', label: '全部级别' },
   { id: 'common', label: '普通' },
   { id: 'rare', label: '稀有' },
   { id: 'epic', label: '史诗' },
   { id: 'legendary', label: '传说' }
-] as const;
+];
 
-const RARITY_META: Record<string, { label: string }> = {
-  common: { label: '普通' },
-  rare: { label: '稀有' },
-  epic: { label: '史诗' },
-  legendary: { label: '传说' }
-};
+interface AchievementCardProps {
+  item: AchievementItem;
+  eager: boolean;
+  isClaiming: boolean;
+  bulkClaiming: boolean;
+  onClaim: (item: AchievementItem) => void;
+}
+
+const AchievementCard = memo(function AchievementCard({
+  item: a,
+  eager,
+  isClaiming,
+  bulkClaiming,
+  onClaim
+}: AchievementCardProps) {
+  const rarity = normalizeRarity(a.rarity);
+  const rarityLabel = RARITY_META[rarity].label;
+  const pct = a.target > 0 ? Math.min(100, Math.round((a.current / a.target) * 100)) : 0;
+  const claimable = a.unlocked && !a.claimed;
+  const isFinale = a.id === 'ach_rank_challenger';
+
+  return (
+    <article
+      className={`achv-card rarity-${rarity} ${a.unlocked ? 'is-unlocked' : 'is-locked'} ${claimable ? 'is-claimable' : ''} ${isFinale ? 'is-finale' : ''}`}
+    >
+      <div className={`achv-medal rarity-${rarity}`}>
+        <img
+          src={`/icons/achievements/${a.id}.png`}
+          alt=""
+          width={42}
+          height={42}
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
+          className="achv-medal-img"
+          draggable={false}
+        />
+        {!a.unlocked && (
+          <span className="achv-lock-badge" aria-hidden="true">
+            <Lock size={11} />
+          </span>
+        )}
+        {claimable && <span className="achv-pulse-dot" aria-hidden="true" />}
+      </div>
+
+      <div className="achv-body">
+        <div className="achv-head">
+          <span className="achv-name">
+            {isFinale && <Crown size={13} className="achv-finale-icon" aria-hidden="true" />}
+            {a.title}
+          </span>
+          <span className={`achv-rarity rarity-${rarity}`}>
+            {isFinale ? '终极 · 传说' : rarityLabel}
+          </span>
+        </div>
+
+        <div className="achv-desc">{a.description}</div>
+
+        <div className="achv-rewards tabular">
+          <span className="achv-reward-chip is-xp">+{a.xpReward} XP</span>
+          <span className="achv-reward-chip is-coin">
+            <Coins size={11} aria-hidden="true" />+{a.coinReward} 积分
+          </span>
+        </div>
+
+        <div className="achv-foot tabular">
+          {a.claimed ? (
+            <span className="achv-claimed-tag">
+              <Check size={14} aria-hidden="true" />
+              已解锁并领取
+            </span>
+          ) : claimable ? (
+            <button
+              type="button"
+              className="achv-claim-btn"
+              disabled={isClaiming || bulkClaiming}
+              onClick={() => onClaim(a)}
+            >
+              {isClaiming ? '领取中…' : '领取奖励'}
+            </button>
+          ) : (
+            <div className="achv-prog-wrap">
+              <div className="achv-prog-track">
+                <div className={`achv-prog-fill rarity-${rarity}`} style={{ width: `${pct}%` }} />
+              </div>
+              <span className="achv-prog-num">
+                {Math.min(a.current, a.target).toLocaleString()} / {a.target.toLocaleString()}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+});
 
 export function AchievementsView({
   progression,
@@ -43,7 +133,7 @@ export function AchievementsView({
   onClaimReward
 }: AchievementsViewProps) {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [rarityFilter, setRarityFilter] = useState<string>('all');
+  const [rarityFilter, setRarityFilter] = useState<'all' | RarityTierKey>('all');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [bulkClaiming, setBulkClaiming] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -86,13 +176,40 @@ export function AchievementsView({
     return counts;
   }, [achievements]);
 
+  const rarityCounts = useMemo(() => {
+    const counts: Record<RarityTierKey, { unlocked: number; total: number }> = {
+      common: { unlocked: 0, total: 0 },
+      rare: { unlocked: 0, total: 0 },
+      epic: { unlocked: 0, total: 0 },
+      legendary: { unlocked: 0, total: 0 }
+    };
+    for (const a of achievements) {
+      const rar = normalizeRarity(a.rarity);
+      counts[rar].total += 1;
+      if (a.unlocked) counts[rar].unlocked += 1;
+    }
+    return counts;
+  }, [achievements]);
+
   const filtered = useMemo(() => {
     return achievements.filter((a) => {
       if (categoryFilter !== 'all' && a.category !== categoryFilter) return false;
-      if (rarityFilter !== 'all' && a.rarity !== rarityFilter) return false;
+      if (rarityFilter !== 'all' && normalizeRarity(a.rarity) !== rarityFilter) return false;
       return true;
     });
   }, [achievements, categoryFilter, rarityFilter]);
+
+  const tierGroups = useMemo(() => {
+    const order: readonly RarityTierKey[] =
+      rarityFilter === 'all' ? RARITY_ORDER : [rarityFilter];
+    return order
+      .map((tier) => ({
+        tier,
+        meta: RARITY_META[tier],
+        items: filtered.filter((a) => normalizeRarity(a.rarity) === tier)
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [filtered, rarityFilter]);
 
   const handleClaimOne = async (a: AchievementItem) => {
     setLocalError(null);
@@ -147,6 +264,7 @@ export function AchievementsView({
 
   const totalCount = achievements.length;
   const overallPct = totalCount > 0 ? Math.round((unlockedCount / totalCount) * 100) : 0;
+  let runningIdx = 0;
 
   return (
     <div className="achv-page">
@@ -168,7 +286,7 @@ export function AchievementsView({
             <div>
               <h1 className="achv-title">成就勋章馆</h1>
               <p className="achv-subtitle">
-                点亮 {totalCount} 枚专属立体勋章，记录速度、准度、毅力与十指进阶的高光时刻
+                按难度分为普通（白）、稀有（蓝）、史诗（紫）、传说（橙），共 {totalCount} 枚，终极目标：达到王者段位
               </p>
             </div>
           </div>
@@ -249,102 +367,73 @@ export function AchievementsView({
           <span className="achv-result-count tabular">当前展示 {filtered.length} 枚</span>
         </div>
 
-        <div className="achv-pill-group" role="tablist" aria-label="稀有度筛选">
-          {RARITY_OPTIONS.map((rar) => (
-            <button
-              key={rar.id}
-              type="button"
-              role="tab"
-              aria-selected={rarityFilter === rar.id}
-              className={`achv-pill rarity-${rar.id} ${rarityFilter === rar.id ? 'active' : ''}`}
-              onClick={() => setRarityFilter(rar.id)}
-            >
-              {rar.label}
-            </button>
-          ))}
+        <div className="achv-pill-group" role="tablist" aria-label="难度级别筛选">
+          {RARITY_OPTIONS.map((rar) => {
+            const stats =
+              rar.id === 'all'
+                ? { unlocked: unlockedCount, total: totalCount }
+                : rarityCounts[rar.id];
+            return (
+              <button
+                key={rar.id}
+                type="button"
+                role="tab"
+                aria-selected={rarityFilter === rar.id}
+                className={`achv-pill rarity-${rar.id} ${rarityFilter === rar.id ? 'active' : ''}`}
+                onClick={() => setRarityFilter(rar.id)}
+              >
+                {rar.id !== 'all' && <span className={`rarity-dot rarity-${rar.id}`} aria-hidden="true" />}
+                <span>{rar.label}</span>
+                <span className="achv-pill-count tabular">
+                  {stats.unlocked}/{stats.total}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
-      {filtered.length === 0 ? (
+      {tierGroups.length === 0 ? (
         <div className="achv-empty">当前筛选条件下暂无成就勋章</div>
       ) : (
-        <section className="achv-grid" aria-label="成就列表">
-          {filtered.map((a) => {
-            const pct = a.target > 0 ? Math.min(100, Math.round((a.current / a.target) * 100)) : 0;
-            const isClaiming = busyKey === a.claimKey;
-            const claimable = a.unlocked && !a.claimed;
-            const rarityLabel = RARITY_META[a.rarity]?.label ?? '普通';
-
+        <div className="achv-tiers-stack">
+          {tierGroups.map((group) => {
+            const tierUnlocked = group.items.filter((a) => a.unlocked).length;
             return (
-              <article
-                key={a.id}
-                className={`achv-card rarity-${a.rarity} ${a.unlocked ? 'is-unlocked' : 'is-locked'} ${claimable ? 'is-claimable' : ''}`}
+              <section
+                key={group.tier}
+                className={`achv-tier-section rarity-${group.tier}`}
+                aria-label={`${group.meta.label}成就`}
               >
-                <div className={`achv-medal rarity-${a.rarity}`}>
-                  <img
-                    src={`/icons/achievements/${a.id}.svg`}
-                    alt=""
-                    width={42}
-                    height={42}
-                    loading="lazy"
-                    decoding="async"
-                    className="achv-medal-img"
-                    draggable={false}
-                  />
-                  {!a.unlocked && (
-                    <span className="achv-lock-badge" aria-hidden="true">
-                      <Lock size={11} />
-                    </span>
-                  )}
-                  {claimable && <span className="achv-pulse-dot" aria-hidden="true" />}
+                <header className={`achv-tier-head rarity-${group.tier}`}>
+                  <span className={`achv-tier-badge rarity-${group.tier}`}>
+                    <span className={`rarity-dot rarity-${group.tier}`} aria-hidden="true" />
+                    {group.meta.label} · {group.meta.colorName}
+                  </span>
+                  <span className="achv-tier-count tabular">
+                    已解锁 {tierUnlocked} / {group.items.length}
+                  </span>
+                </header>
+
+                <div className="achv-grid">
+                  {group.items.map((a) => {
+                    const idx = runningIdx++;
+                    return (
+                      <AchievementCard
+                        key={a.id}
+                        item={a}
+                        eager={idx < 12}
+                        isClaiming={busyKey === a.claimKey}
+                        bulkClaiming={bulkClaiming}
+                        onClaim={handleClaimOne}
+                      />
+                    );
+                  })}
                 </div>
-
-                <div className="achv-body">
-                  <div className="achv-head">
-                    <span className="achv-name">{a.title}</span>
-                    <span className={`achv-rarity rarity-${a.rarity}`}>{rarityLabel}</span>
-                  </div>
-
-                  <div className="achv-desc">{a.description}</div>
-
-                  <div className="achv-rewards tabular">
-                    <span className="achv-reward-chip is-xp">+{a.xpReward} XP</span>
-                    <span className="achv-reward-chip is-coin">
-                      <Coins size={11} aria-hidden="true" />+{a.coinReward} 积分
-                    </span>
-                  </div>
-
-                  <div className="achv-foot tabular">
-                    {a.claimed ? (
-                      <span className="achv-claimed-tag">
-                        <Check size={14} aria-hidden="true" />
-                        已解锁并领取
-                      </span>
-                    ) : claimable ? (
-                      <button
-                        type="button"
-                        className="achv-claim-btn"
-                        disabled={isClaiming || bulkClaiming}
-                        onClick={() => void handleClaimOne(a)}
-                      >
-                        {isClaiming ? '领取中…' : '领取奖励'}
-                      </button>
-                    ) : (
-                      <div className="achv-prog-wrap">
-                        <div className="achv-prog-track">
-                          <div className="achv-prog-fill" style={{ width: `${pct}%` }} />
-                        </div>
-                        <span className="achv-prog-num">
-                          {Math.min(a.current, a.target).toLocaleString()} / {a.target.toLocaleString()}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </article>
+              </section>
             );
           })}
-        </section>
+        </div>
       )}
     </div>
   );

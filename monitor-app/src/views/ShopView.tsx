@@ -19,6 +19,7 @@ import {
   type KeyEffectTone
 } from '../components/KeyEffectCanvas';
 import type { KeyEffectId, ProgressionOverview, RewardCategory, RewardItem } from '../types';
+import { RARITY_META, RARITY_ORDER, normalizeRarity, type RarityTierKey } from '../utils/dashboard';
 
 export interface ShopViewProps {
   progression: ProgressionOverview | null;
@@ -134,6 +135,7 @@ export function ShopView({
   onEquip
 }: ShopViewProps) {
   const [activeCategory, setActiveCategory] = useState<'all' | RewardCategory>('all');
+  const [activeRarity, setActiveRarity] = useState<'all' | RarityTierKey>('all');
   const [previewEffect, setPreviewEffect] = useState<KeyEffectId>('spark_firework');
   const [pressedCodes, setPressedCodes] = useState<Set<string>>(() => new Set());
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -225,7 +227,10 @@ export function ShopView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showPreviewStage, triggerKeyBurst]);
 
-  const rewards = useMemo(() => progression?.rewards ?? [], [progression?.rewards]);
+  const rewards = useMemo(
+    () => (progression?.rewards ?? []).filter((r) => r.isActive !== false),
+    [progression?.rewards]
+  );
 
   const itemById = useMemo(() => {
     const map = new Map<string, RewardItem>();
@@ -287,10 +292,16 @@ export function ShopView({
       .map((cat) => ({
         category: cat,
         label: CATEGORY_LABEL[cat],
-        items: rewards.filter((r) => r.category === cat)
+        items: rewards
+          .filter((r) => {
+            if (r.category !== cat) return false;
+            if (activeRarity !== 'all' && normalizeRarity(r.rarity) !== activeRarity) return false;
+            return true;
+          })
+          .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999))
       }))
       .filter((sec) => sec.items.length > 0);
-  }, [activeCategory, rewards]);
+  }, [activeCategory, activeRarity, rewards]);
 
   if (loading && !progression) {
     return (
@@ -450,7 +461,7 @@ export function ShopView({
         </div>
       </section>
 
-      {/* Category Tabs */}
+      {/* Category Tabs + Rarity Tiers */}
       <nav className="shopv-tabs" role="tablist" aria-label="商店分类">
         {SHOP_CATEGORIES.map((cat) => (
           <button
@@ -462,6 +473,26 @@ export function ShopView({
             onClick={() => setActiveCategory(cat.id)}
           >
             {cat.label}
+          </button>
+        ))}
+        <span className="shopv-tabs-sep" aria-hidden="true" />
+        <button
+          type="button"
+          className={`achv-pill ${activeRarity === 'all' ? 'active' : ''}`}
+          onClick={() => setActiveRarity('all')}
+        >
+          全部级别
+        </button>
+        {RARITY_ORDER.map((rar) => (
+          <button
+            key={rar}
+            type="button"
+            className={`achv-pill rarity-${rar} ${activeRarity === rar ? 'active' : ''}`}
+            title={RARITY_META[rar].priceHint}
+            onClick={() => setActiveRarity(rar)}
+          >
+            <span className={`rarity-dot rarity-${rar}`} aria-hidden="true" />
+            {RARITY_META[rar].label}
           </button>
         ))}
       </nav>
@@ -552,11 +583,13 @@ export function ShopView({
               const swatch =
                 SWATCH_STYLES[item.previewToken ?? item.id] ?? SWATCH_STYLES.default;
               const isShield = item.id === 'streak_shield' || item.id === 'streak_shield_bundle';
+              const rarity = normalizeRarity(item.rarity);
+              const rarityLabel = RARITY_META[rarity].label;
 
               return (
                 <article
                   key={item.id}
-                  className={`shopv-item ${item.equipped ? 'is-equipped' : ''} ${isKeyEffect ? 'is-previewable' : ''} ${isPreviewing ? 'is-previewing' : ''}`}
+                  className={`shopv-item rarity-${rarity} ${item.equipped ? 'is-equipped' : ''} ${isKeyEffect ? 'is-previewable' : ''} ${isPreviewing ? 'is-previewing' : ''}`}
                   onClick={
                     isKeyEffect ? () => handleSelectPreview(item.id as KeyEffectId) : undefined
                   }
@@ -576,14 +609,22 @@ export function ShopView({
                     <div className="shopv-item-copy">
                       <div className="shopv-item-name-row">
                         <span className="shopv-item-name">{item.name}</span>
-                        {isShield && (
-                          <span className="shopv-qty-pill tabular">
-                            拥有 ×{progression.streakShields}
-                          </span>
-                        )}
-                        {isPreviewing && !item.equipped && (
-                          <span className="shopv-preview-tag">试玩中</span>
-                        )}
+                        <span className="shopv-item-pills">
+                          <span className={`achv-rarity rarity-${rarity}`}>{rarityLabel}</span>
+                          {item.badgeText && (
+                            <span className={`shopv-badge-pill rarity-${rarity}`}>
+                              {item.badgeText}
+                            </span>
+                          )}
+                          {isShield && (
+                            <span className="shopv-qty-pill tabular">
+                              拥有 ×{progression.streakShields}
+                            </span>
+                          )}
+                          {isPreviewing && !item.equipped && (
+                            <span className="shopv-preview-tag">试玩中</span>
+                          )}
+                        </span>
                       </div>
                       <div className="shopv-item-desc">{item.description}</div>
                     </div>

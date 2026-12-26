@@ -234,6 +234,7 @@ export function KeyboardHandGuide({
   const [hoveredKeyId, setHoveredKeyId] = useState<string | null>(null);
   const [pointerKeyId, setPointerKeyId] = useState<string | null>(null);
   const [hand3dUnavailable, setHand3dUnavailable] = useState(false);
+  const [hand3dMountReady, setHand3dMountReady] = useState(false);
   const tapTimersRef = useRef<Map<string, number>>(new Map());
   const stageRef = useRef<HTMLDivElement | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -243,6 +244,27 @@ export function KeyboardHandGuide({
   const resolvedKeyEffect = normalizeKeyEffect(keyEffect);
   const handsVisible = showHands && !hand3dUnavailable;
   const svgH = handsVisible ? SVG_H_WITH_HANDS : SVG_H_COMPACT;
+
+  // Defer WebGLRenderer + PBR shader compilation until after the typing canvas and
+  // 2D keyboard have painted cleanly, avoiding a first-open blank/stutter frame.
+  useEffect(() => {
+    if (!handsVisible || !active || hand3dMountReady) return;
+    let cancelled = false;
+    let rafId = 0;
+    let timerId: number | null = null;
+    rafId = requestAnimationFrame(() => {
+      timerId = window.setTimeout(() => {
+        if (!cancelled) {
+          setHand3dMountReady(true);
+        }
+      }, 140);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [handsVisible, active, hand3dMountReady]);
 
   const triggerKeyEffect = useCallback(
     (keyId: string, tone: KeyEffectTone) => {
@@ -761,7 +783,7 @@ export function KeyboardHandGuide({
           <g className="st-kbd-keys-layer">{keys.map((key) => key.cap)}</g>
         </svg>
 
-        {handsVisible && (
+        {handsVisible && hand3dMountReady && (
           <div className="st-hand3d-layer" aria-hidden="true">
             <Hand3DErrorBoundary onError={handle3dUnavailable}>
               <Suspense fallback={null}>

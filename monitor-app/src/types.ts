@@ -331,9 +331,12 @@ export type AchievementCategory =
   | 'streak'
   | 'finger'
   | 'wordbank'
-  | 'hidden';
+  | 'hidden'
+  | 'rank';
 
-export type AchievementRarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export type AchievementRarity = ItemRarity;
 
 export interface AchievementItem {
   id: string;
@@ -362,6 +365,7 @@ export type RewardCategory =
 export interface RewardItem {
   id: string;
   category: RewardCategory | string;
+  rarity?: ItemRarity | string;
   name: string;
   description: string;
   costCoins: number;
@@ -369,6 +373,13 @@ export interface RewardItem {
   equipped: boolean;
   repeatable?: boolean;
   previewToken?: string;
+  // Reserved future extension fields for upcoming shop packs / seasonal / achievement-gated items
+  unlockRequirement?: string | null;
+  seriesTag?: string | null;
+  badgeText?: string | null;
+  sortOrder?: number;
+  isLimited?: boolean;
+  isActive?: boolean;
 }
 
 export interface EquippedCosmetics {
@@ -535,6 +546,38 @@ export interface SyncRunResult {
   progressionMerged?: boolean;
   resetEpoch?: number;
   status: SyncStatus;
+  message: string;
+}
+
+export interface SshTunnelConfig {
+  enabled: boolean;
+  host: string;
+  sshPort: number;
+  username: string;
+  identityFile: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  strictHostKey: boolean;
+}
+
+export type SshTunnelState =
+  | 'disabled'
+  | 'invalid_config'
+  | 'missing_ssh'
+  | 'port_in_use'
+  | 'starting'
+  | 'connected'
+  | 'reconnecting'
+  | 'error';
+
+export interface SshTunnelStatus {
+  config: SshTunnelConfig;
+  state: SshTunnelState | string;
+  pid: number | null;
+  reconnectCount: number;
+  lastError: string | null;
+  sshBinary: string | null;
   message: string;
 }
 

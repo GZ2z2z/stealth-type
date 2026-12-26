@@ -503,9 +503,13 @@ test('rank titles stay distinct and shortcut badges partition all unclaimed rewa
   });
   const p = getPreviewProgression();
   assert.equal(countUnclaimedGrowth(p) + countUnclaimedAchievements(p), p.unclaimedCount);
-  assert.equal(p.achievements.length, 46);
-  assert.equal(new Set(p.achievements.map((a) => a.id)).size, 46);
+  assert.equal(p.achievements.length, 108);
+  assert.equal(new Set(p.achievements.map((a) => a.id)).size, 108);
+  assert.equal(p.achievements[p.achievements.length - 1]?.id, 'ach_rank_challenger');
   assert.equal(p.rewards.length, 39);
+  for (const r of p.rewards) {
+    assert.ok(['common', 'rare', 'epic', 'legendary'].includes(r.rarity ?? ''));
+  }
 });
 
 test('key effects require purchase and the selected one survives view reloads', () => {
@@ -521,7 +525,7 @@ test('key effects require purchase and the selected one survives view reloads', 
   purchasePreviewRewardItem('spark_firework');
   equipPreviewRewardItem('spark_firework');
   assert.equal(getPreviewProgression().equipped.keyEffect, 'spark_firework');
-  assert.equal(purchasePreviewRewardItem('spark_firework').coins, before - 260);
+  assert.equal(purchasePreviewRewardItem('spark_firework').coins, before - 800);
   equipPreviewRewardItem('none');
 });
 
@@ -560,7 +564,13 @@ test('growth reset hint and streak shield bundle work cleanly', () => {
   assert.equal(formatTodayGrowthResetHint(0, now), null);
 
   const before = getPreviewProgression();
+  const claimable = before.achievements.filter((a) => a.unlocked && !a.claimed);
+  for (const a of claimable) {
+    if (getPreviewProgression().coins >= 650) break;
+    claimPreviewReward(a.claimKey);
+  }
+  const funded = getPreviewProgression();
   const after = purchasePreviewRewardItem('streak_shield_bundle');
-  assert.equal(after.streakShields, before.streakShields + 3);
-  assert.equal(after.coins, before.coins - 480);
+  assert.equal(after.streakShields, funded.streakShields + 3);
+  assert.equal(after.coins, funded.coins - 650);
 });

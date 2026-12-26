@@ -277,371 +277,67 @@ fn exam_bank_label(bank_id: &str) -> &'static str {
 struct RewardCatalogEntry {
     id: &'static str,
     category: &'static str,
+    rarity: &'static str,
     name: &'static str,
     description: &'static str,
     cost_coins: i64,
     preview_token: &'static str,
     repeatable: bool,
+    // Reserved future extension hooks (kept None / defaults for now)
+    unlock_requirement: Option<&'static str>,
+    series_tag: Option<&'static str>,
+    badge_text: Option<&'static str>,
+    sort_order: i32,
+    is_limited: bool,
+    is_active: bool,
 }
 
 const REWARD_CATALOG: [RewardCatalogEntry; 39] = [
     // key_effect (9)
-    RewardCatalogEntry {
-        id: "none",
-        category: "key_effect",
-        name: "极简纯净",
-        description: "无额外粒子覆盖，专注纯粹的机械键帽下压与回弹反馈",
-        cost_coins: 0,
-        preview_token: "none",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "aqua_ripple",
-        category: "key_effect",
-        name: "清泉水波纹",
-        description: "每次敲击绽放三层柔滑青碧水波涟漪，静谧通透",
-        cost_coins: 220,
-        preview_token: "aqua_ripple",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "spark_firework",
-        category: "key_effect",
-        name: "余烬烟花",
-        description: "炽橙与琥珀金火星自键帽四周迸射，自带微重力弧线拖尾",
-        cost_coins: 260,
-        preview_token: "spark_firework",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "plasma_ring",
-        category: "key_effect",
-        name: "霓虹冲击波",
-        description: "高能双色能量冲击环叠加星芒闪烁，高速连击极具张力",
-        cost_coins: 340,
-        preview_token: "plasma_ring",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "sakura_petals",
-        category: "key_effect",
-        name: "落樱微风",
-        description: "半透明樱瓣随每次落键轻盈旋舞飘散，浪漫灵动",
-        cost_coins: 380,
-        preview_token: "sakura_petals",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "cyber_matrix",
-        category: "key_effect",
-        name: "代码光粒",
-        description: "赛博青绿像素光粒与上升流光线条自键位升腾",
-        cost_coins: 420,
-        preview_token: "cyber_matrix",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "starlight_burst",
-        category: "key_effect",
-        name: "星河碎屑",
-        description: "金蓝微星与流光闪烁散落，静谧绚烂",
-        cost_coins: 460,
-        preview_token: "starlight_burst",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "ink_splash",
-        category: "key_effect",
-        name: "水墨晕染",
-        description: "东方淡墨宣纸涟漪与飞墨水滴扩散",
-        cost_coins: 480,
-        preview_token: "ink_splash",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "lightning_arc",
-        category: "key_effect",
-        name: "紫电雷弧",
-        description: "锐利紫青折线电弧瞬时划过键帽，极客张力十足",
-        cost_coins: 560,
-        preview_token: "lightning_arc",
-        repeatable: false,
-    },
+    RewardCatalogEntry { id: "none", category: "key_effect", rarity: "common", name: "极简纯净", description: "无额外粒子覆盖，专注纯粹的机械键帽下压与回弹反馈", cost_coins: 0, preview_token: "none", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 10, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "aqua_ripple", category: "key_effect", rarity: "rare", name: "清泉水波纹", description: "每次敲击绽放三层柔滑青碧水波涟漪，静谧通透", cost_coins: 550, preview_token: "aqua_ripple", repeatable: false, unlock_requirement: None, series_tag: Some("nature"), badge_text: None, sort_order: 20, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "spark_firework", category: "key_effect", rarity: "epic", name: "余烬烟花", description: "炽橙与琥珀金火星自键帽四周迸射，自带微重力弧线拖尾", cost_coins: 800, preview_token: "spark_firework", repeatable: false, unlock_requirement: None, series_tag: Some("ember"), badge_text: None, sort_order: 30, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "plasma_ring", category: "key_effect", rarity: "epic", name: "霓虹冲击波", description: "高能双色能量冲击环叠加星芒闪烁，高速连击极具张力", cost_coins: 960, preview_token: "plasma_ring", repeatable: false, unlock_requirement: None, series_tag: Some("cyber"), badge_text: None, sort_order: 40, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "sakura_petals", category: "key_effect", rarity: "epic", name: "落樱微风", description: "半透明樱瓣随每次落键轻盈旋舞飘散，浪漫灵动", cost_coins: 1200, preview_token: "sakura_petals", repeatable: false, unlock_requirement: None, series_tag: Some("sakura"), badge_text: None, sort_order: 50, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "cyber_matrix", category: "key_effect", rarity: "legendary", name: "代码光粒", description: "赛博青绿像素光粒与上升流光线条自键位升腾", cost_coins: 1600, preview_token: "cyber_matrix", repeatable: false, unlock_requirement: None, series_tag: Some("cyber"), badge_text: Some("典藏"), sort_order: 60, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "starlight_burst", category: "key_effect", rarity: "legendary", name: "星河碎屑", description: "金蓝微星与流光闪烁散落，静谧绚烂", cost_coins: 1800, preview_token: "starlight_burst", repeatable: false, unlock_requirement: None, series_tag: Some("cosmos"), badge_text: Some("典藏"), sort_order: 70, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "ink_splash", category: "key_effect", rarity: "legendary", name: "水墨晕染", description: "东方淡墨宣纸涟漪与飞墨水滴扩散", cost_coins: 1900, preview_token: "ink_splash", repeatable: false, unlock_requirement: None, series_tag: Some("oriental"), badge_text: Some("典藏"), sort_order: 80, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "lightning_arc", category: "key_effect", rarity: "legendary", name: "紫电雷弧", description: "锐利紫青折线电弧瞬时划过键帽，极客张力十足", cost_coins: 2400, preview_token: "lightning_arc", repeatable: false, unlock_requirement: None, series_tag: Some("storm"), badge_text: Some("限定"), sort_order: 90, is_limited: false, is_active: true },
     // hand_material (7)
-    RewardCatalogEntry {
-        id: "frost",
-        category: "hand_material",
-        name: "默认霜白",
-        description: "柔和半透明磨砂玻璃手部材质，适配浅色与深色工作室",
-        cost_coins: 0,
-        preview_token: "frost",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "aurora",
-        category: "hand_material",
-        name: "极光青璃",
-        description: "冷调青碧琉璃折射材质，自带精准青色边缘菲涅尔高光",
-        cost_coins: 240,
-        preview_token: "aurora",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "ember",
-        category: "hand_material",
-        name: "熔岩炽橙",
-        description: "暖阳琥珀熏玻璃质感，击键时透出炽热余烬光泽",
-        cost_coins: 360,
-        preview_token: "ember",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "obsidian_gold",
-        category: "hand_material",
-        name: "曜石流金",
-        description: "深邃黑曜烟熏玻璃搭配香槟金轮廓反光",
-        cost_coins: 520,
-        preview_token: "obsidian_gold",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "jade_glass",
-        category: "hand_material",
-        name: "温润翡翠",
-        description: "清透玉质翠绿半透玻璃与柔润白边高光",
-        cost_coins: 320,
-        preview_token: "jade_glass",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "rose_quartz",
-        category: "hand_material",
-        name: "绯樱粉晶",
-        description: "浪漫玫瑰晶石质感与珠光樱粉菲涅尔边",
-        cost_coins: 400,
-        preview_token: "rose_quartz",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "cobalt_neon",
-        category: "hand_material",
-        name: "钴蓝全息",
-        description: "深海电光蓝全息镀膜与冰青锐利轮廓",
-        cost_coins: 580,
-        preview_token: "cobalt_neon",
-        repeatable: false,
-    },
+    RewardCatalogEntry { id: "frost", category: "hand_material", rarity: "common", name: "默认霜白", description: "柔和半透明磨砂玻璃手部材质，适配浅色与深色工作室", cost_coins: 0, preview_token: "frost", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 110, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "aurora", category: "hand_material", rarity: "rare", name: "极光青璃", description: "冷调青碧琉璃折射材质，自带精准青色边缘菲涅尔高光", cost_coins: 480, preview_token: "aurora", repeatable: false, unlock_requirement: None, series_tag: Some("nature"), badge_text: None, sort_order: 120, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "jade_glass", category: "hand_material", rarity: "epic", name: "温润翡翠", description: "清透玉质翠绿半透玻璃与柔润白边高光", cost_coins: 820, preview_token: "jade_glass", repeatable: false, unlock_requirement: None, series_tag: Some("oriental"), badge_text: None, sort_order: 130, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "ember", category: "hand_material", rarity: "epic", name: "熔岩炽橙", description: "暖阳琥珀熏玻璃质感，击键时透出炽热余烬光泽", cost_coins: 980, preview_token: "ember", repeatable: false, unlock_requirement: None, series_tag: Some("ember"), badge_text: None, sort_order: 140, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "rose_quartz", category: "hand_material", rarity: "epic", name: "绯樱粉晶", description: "浪漫玫瑰晶石质感与珠光樱粉菲涅尔边", cost_coins: 1150, preview_token: "rose_quartz", repeatable: false, unlock_requirement: None, series_tag: Some("sakura"), badge_text: None, sort_order: 150, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "obsidian_gold", category: "hand_material", rarity: "legendary", name: "曜石流金", description: "深邃黑曜烟熏玻璃搭配香槟金轮廓反光", cost_coins: 2000, preview_token: "obsidian_gold", repeatable: false, unlock_requirement: None, series_tag: Some("royal"), badge_text: Some("典藏"), sort_order: 160, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "cobalt_neon", category: "hand_material", rarity: "legendary", name: "钴蓝全息", description: "深海电光蓝全息镀膜与冰青锐利轮廓", cost_coins: 2200, preview_token: "cobalt_neon", repeatable: false, unlock_requirement: None, series_tag: Some("cyber"), badge_text: Some("典藏"), sort_order: 170, is_limited: false, is_active: true },
     // desk_theme (7)
-    RewardCatalogEntry {
-        id: "porcelain",
-        category: "desk_theme",
-        name: "默认日光瓷白",
-        description: "温润白瓷桌面与精雕点阵纹理，清透耐看",
-        cost_coins: 0,
-        preview_token: "porcelain",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "matcha",
-        category: "desk_theme",
-        name: "静谧抹茶",
-        description: "低饱和静谧茶绿桌面氛围，长时间盲打更护眼",
-        cost_coins: 200,
-        preview_token: "matcha",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "graphite",
-        category: "desk_theme",
-        name: "极简石墨",
-        description: "冷灰阳极氧化铝桌垫与极简网格线条",
-        cost_coins: 280,
-        preview_token: "graphite",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "sunset",
-        category: "desk_theme",
-        name: "暖阳余烬",
-        description: "落日暖调橙金工作台光影，充满律动活力",
-        cost_coins: 420,
-        preview_token: "sunset",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "lavender",
-        category: "desk_theme",
-        name: "暮霭薰衣草",
-        description: "淡雅雾紫柔光工作台，柔和放松",
-        cost_coins: 260,
-        preview_token: "lavender",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "ocean",
-        category: "desk_theme",
-        name: "深海蔚蓝",
-        description: "冷静湖蓝点阵与清冽海洋气息台面",
-        cost_coins: 340,
-        preview_token: "ocean",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "sakura",
-        category: "desk_theme",
-        name: "绯樱雾粉",
-        description: "柔和樱霞暖粉点阵台面，搭配落樱特效绝配",
-        cost_coins: 380,
-        preview_token: "sakura",
-        repeatable: false,
-    },
+    RewardCatalogEntry { id: "porcelain", category: "desk_theme", rarity: "common", name: "默认日光瓷白", description: "温润白瓷桌面与精雕点阵纹理，清透耐看", cost_coins: 0, preview_token: "porcelain", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 210, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "matcha", category: "desk_theme", rarity: "rare", name: "静谧抹茶", description: "低饱和静谧茶绿桌面氛围，长时间盲打更护眼", cost_coins: 400, preview_token: "matcha", repeatable: false, unlock_requirement: None, series_tag: Some("nature"), badge_text: None, sort_order: 220, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "lavender", category: "desk_theme", rarity: "rare", name: "暮霭薰衣草", description: "淡雅雾紫柔光工作台，柔和放松", cost_coins: 450, preview_token: "lavender", repeatable: false, unlock_requirement: None, series_tag: Some("nature"), badge_text: None, sort_order: 230, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "graphite", category: "desk_theme", rarity: "rare", name: "极简石墨", description: "冷灰阳极氧化铝桌垫与极简网格线条", cost_coins: 550, preview_token: "graphite", repeatable: false, unlock_requirement: None, series_tag: Some("studio"), badge_text: None, sort_order: 240, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "ocean", category: "desk_theme", rarity: "epic", name: "深海蔚蓝", description: "冷静湖蓝点阵与清冽海洋气息台面", cost_coins: 880, preview_token: "ocean", repeatable: false, unlock_requirement: None, series_tag: Some("cosmos"), badge_text: None, sort_order: 250, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "sakura", category: "desk_theme", rarity: "epic", name: "绯樱雾粉", description: "柔和樱霞暖粉点阵台面，搭配落樱特效绝配", cost_coins: 1050, preview_token: "sakura", repeatable: false, unlock_requirement: None, series_tag: Some("sakura"), badge_text: None, sort_order: 260, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "sunset", category: "desk_theme", rarity: "epic", name: "暖阳余烬", description: "落日暖调橙金工作台光影，充满律动活力", cost_coins: 1280, preview_token: "sunset", repeatable: false, unlock_requirement: None, series_tag: Some("ember"), badge_text: None, sort_order: 270, is_limited: false, is_active: true },
     // sound_pack (8)
-    RewardCatalogEntry {
-        id: "thock",
-        category: "sound_pack",
-        name: "沉闷闷响",
-        description: "厚润低频腔体闷响，柔和不刺耳",
-        cost_coins: 0,
-        preview_token: "thock",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "click",
-        category: "sound_pack",
-        name: "清脆青轴",
-        description: "明快利落的高频段落敲击声",
-        cost_coins: 0,
-        preview_token: "click",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "soft",
-        category: "sound_pack",
-        name: "轻柔静音",
-        description: "极低音量微阻尼触感音，适合夜间专注",
-        cost_coins: 0,
-        preview_token: "soft",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "marble",
-        category: "sound_pack",
-        name: "麻将音 HiFi",
-        description: "清脆共鸣石子音叠加紧致下沉底噪，客制化热插拔听感",
-        cost_coins: 300,
-        preview_token: "marble",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "tactile",
-        category: "sound_pack",
-        name: "提前段落茶轴",
-        description: "双阶段提前大段落回弹与温润触底声学合成",
-        cost_coins: 320,
-        preview_token: "tactile",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "typewriter",
-        category: "sound_pack",
-        name: "复古打字机",
-        description: "清亮金属敲击与清脆纸辊回响感",
-        cost_coins: 280,
-        preview_token: "typewriter",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "creamy",
-        category: "sound_pack",
-        name: "糯米麻薯轴",
-        description: "温润绵密线性闷音，顺滑饱满无杂音",
-        cost_coins: 360,
-        preview_token: "creamy",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "crystal",
-        category: "sound_pack",
-        name: "冰晶微光轴",
-        description: "晶莹剔透高频泛音与清冽短促触底声",
-        cost_coins: 400,
-        preview_token: "crystal",
-        repeatable: false,
-    },
+    RewardCatalogEntry { id: "thock", category: "sound_pack", rarity: "common", name: "沉闷闷响", description: "厚润低频腔体闷响，柔和不刺耳", cost_coins: 0, preview_token: "thock", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 310, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "click", category: "sound_pack", rarity: "common", name: "清脆青轴", description: "明快利落的高频段落敲击声", cost_coins: 0, preview_token: "click", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 320, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "soft", category: "sound_pack", rarity: "common", name: "轻柔静音", description: "极低音量微阻尼触感音，适合夜间专注", cost_coins: 0, preview_token: "soft", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 330, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "typewriter", category: "sound_pack", rarity: "rare", name: "复古打字机", description: "清亮金属敲击与清脆纸辊回响感", cost_coins: 520, preview_token: "typewriter", repeatable: false, unlock_requirement: None, series_tag: Some("retro"), badge_text: None, sort_order: 340, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "marble", category: "sound_pack", rarity: "rare", name: "麻将音 HiFi", description: "清脆共鸣石子音叠加紧致下沉底噪，客制化热插拔听感", cost_coins: 600, preview_token: "marble", repeatable: false, unlock_requirement: None, series_tag: Some("hifi"), badge_text: None, sort_order: 350, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "tactile", category: "sound_pack", rarity: "epic", name: "提前段落茶轴", description: "双阶段提前大段落回弹与温润触底声学合成", cost_coins: 850, preview_token: "tactile", repeatable: false, unlock_requirement: None, series_tag: Some("hifi"), badge_text: None, sort_order: 360, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "creamy", category: "sound_pack", rarity: "epic", name: "糯米麻薯轴", description: "温润绵密线性闷音，顺滑饱满无杂音", cost_coins: 1000, preview_token: "creamy", repeatable: false, unlock_requirement: None, series_tag: Some("hifi"), badge_text: None, sort_order: 370, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "crystal", category: "sound_pack", rarity: "legendary", name: "冰晶微光轴", description: "晶莹剔透高频泛音与清冽短促触底声", cost_coins: 1650, preview_token: "crystal", repeatable: false, unlock_requirement: None, series_tag: Some("cosmos"), badge_text: Some("典藏"), sort_order: 380, is_limited: false, is_active: true },
     // rank_frame (6)
-    RewardCatalogEntry {
-        id: "default",
-        category: "rank_frame",
-        name: "标准段位徽章",
-        description: "经典多面体金属段位纹章边框",
-        cost_coins: 0,
-        preview_token: "default",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "ember_ring",
-        category: "rank_frame",
-        name: "余烬光环",
-        description: "炽橙光晕环绕段位徽章，彰显高能连击状态",
-        cost_coins: 260,
-        preview_token: "ember_ring",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "teal_prism",
-        category: "rank_frame",
-        name: "青棱晶体",
-        description: "精密切割青绿棱镜边框，随光影流转折射",
-        cost_coins: 380,
-        preview_token: "teal_prism",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "obsidian_crown",
-        category: "rank_frame",
-        name: "宗师鎏金冠",
-        description: "曜石黑底与鎏金冠冕边框，宗师级荣耀象征",
-        cost_coins: 680,
-        preview_token: "obsidian_crown",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "frost_halo",
-        category: "rank_frame",
-        name: "冰霜圣环",
-        description: "双层晶蓝雪光圆环，冷静优雅",
-        cost_coins: 320,
-        preview_token: "frost_halo",
-        repeatable: false,
-    },
-    RewardCatalogEntry {
-        id: "phoenix_wings",
-        category: "rank_frame",
-        name: "赤凰羽翼",
-        description: "绯金双翼环绕段位纹章，王者风范",
-        cost_coins: 780,
-        preview_token: "phoenix_wings",
-        repeatable: false,
-    },
+    RewardCatalogEntry { id: "default", category: "rank_frame", rarity: "common", name: "标准段位徽章", description: "经典多面体金属段位纹章边框", cost_coins: 0, preview_token: "default", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 410, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "ember_ring", category: "rank_frame", rarity: "rare", name: "余烬光环", description: "炽橙光晕环绕段位徽章，彰显高能连击状态", cost_coins: 600, preview_token: "ember_ring", repeatable: false, unlock_requirement: None, series_tag: Some("ember"), badge_text: None, sort_order: 420, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "frost_halo", category: "rank_frame", rarity: "epic", name: "冰霜圣环", description: "双层晶蓝雪光圆环，冷静优雅", cost_coins: 900, preview_token: "frost_halo", repeatable: false, unlock_requirement: None, series_tag: Some("cosmos"), badge_text: None, sort_order: 430, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "teal_prism", category: "rank_frame", rarity: "epic", name: "青棱晶体", description: "精密切割青绿棱镜边框，随光影流转折射", cost_coins: 1100, preview_token: "teal_prism", repeatable: false, unlock_requirement: None, series_tag: Some("cyber"), badge_text: None, sort_order: 440, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "obsidian_crown", category: "rank_frame", rarity: "legendary", name: "宗师鎏金冠", description: "曜石黑底与鎏金冠冕边框，宗师级荣耀象征", cost_coins: 2800, preview_token: "obsidian_crown", repeatable: false, unlock_requirement: None, series_tag: Some("royal"), badge_text: Some("典藏"), sort_order: 450, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "phoenix_wings", category: "rank_frame", rarity: "legendary", name: "赤凰羽翼", description: "绯金双翼环绕段位纹章，王者风范", cost_coins: 3200, preview_token: "phoenix_wings", repeatable: false, unlock_requirement: None, series_tag: Some("royal"), badge_text: Some("至尊"), sort_order: 460, is_limited: false, is_active: true },
     // consumable (2)
-    RewardCatalogEntry {
-        id: "streak_shield",
-        category: "consumable",
-        name: "连胜保护卡 +1",
-        description: "漏打 1 天时在次日打卡自动抵扣，守住连续打卡记录（可重复兑换）",
-        cost_coins: 180,
-        preview_token: "streak_shield",
-        repeatable: true,
-    },
-    RewardCatalogEntry {
-        id: "streak_shield_bundle",
-        category: "consumable",
-        name: "连胜保护卡 ×3 礼盒",
-        description: "一次补充 3 张连胜保护卡，立省 60 积分（可重复兑换）",
-        cost_coins: 480,
-        preview_token: "streak_shield_bundle",
-        repeatable: true,
-    },
+    RewardCatalogEntry { id: "streak_shield", category: "consumable", rarity: "common", name: "连胜保护卡 +1", description: "漏打 1 天时在次日打卡自动抵扣，守住连续打卡记录（可重复兑换）", cost_coins: 240, preview_token: "streak_shield", repeatable: true, unlock_requirement: None, series_tag: Some("utility"), badge_text: None, sort_order: 510, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "streak_shield_bundle", category: "consumable", rarity: "rare", name: "连胜保护卡 ×3 礼盒", description: "一次补充 3 张连胜保护卡，立省 70 积分（可重复兑换）", cost_coins: 650, preview_token: "streak_shield_bundle", repeatable: true, unlock_requirement: None, series_tag: Some("utility"), badge_text: Some("超值"), sort_order: 520, is_limited: false, is_active: true },
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -821,6 +517,7 @@ pub struct AchievementItem {
 pub struct RewardItem {
     pub id: String,
     pub category: String,
+    pub rarity: String,
     pub name: String,
     pub description: String,
     pub cost_coins: i64,
@@ -828,6 +525,12 @@ pub struct RewardItem {
     pub equipped: bool,
     pub repeatable: bool,
     pub preview_token: String,
+    pub unlock_requirement: Option<String>,
+    pub series_tag: Option<String>,
+    pub badge_text: Option<String>,
+    pub sort_order: i32,
+    pub is_limited: bool,
+    pub is_active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1184,12 +887,20 @@ fn evaluate_progression_in_conn(
     let mut lshift_good_lines = 0i64;
     let mut rshift_good_lines = 0i64;
     let mut num_good_lines = 0i64;
+    let mut num_ladder_good_lines = 0i64;
+    let mut mixed_all_good_lines = 0i64;
+    let mut weak_drill_lines = 0i64;
+    let mut lines_ge_95 = 0i64;
     let mut poetry_lines = 0i64;
+    let mut idiom_lines = 0i64;
+    let mut quote_lines = 0i64;
     let mut dev_lines = 0i64;
     let mut benchmark_lines = 0i64;
     let mut weekend_lines = 0i64;
     let mut night_owl_lines = 0i64;
     let mut early_bird_lines = 0i64;
+    let mut lunch_lines = 0i64;
+    let mut evening_lines = 0i64;
     let mut lifetime_cpm_sum = 0.0f64;
     let mut lifetime_cpm_count = 0i64;
 
@@ -1236,6 +947,9 @@ fn evaluate_progression_in_conn(
                     max_line_cpm = cpm;
                 }
             }
+            if acc >= 0.95 {
+                lines_ge_95 += 1;
+            }
             if acc >= 0.96 {
                 high_acc_lines_96 += 1;
             }
@@ -1280,11 +994,26 @@ fn evaluate_progression_in_conn(
             if bank_id == "num-pure" && acc >= 0.94 {
                 num_good_lines += 1;
             }
+            if bank_id == "num-ladder" && acc >= 0.92 {
+                num_ladder_good_lines += 1;
+            }
+            if bank_id == "mixed-all" && acc >= 0.94 {
+                mixed_all_good_lines += 1;
+            }
+            if bank_id == "weak-drill" {
+                weak_drill_lines += 1;
+            }
             if matches!(
                 bank_id.as_str(),
                 "zh-literature" | "zh-idioms" | "zh-tang-poetry" | "zh-song-ci" | "zh-poetry"
             ) || bank_id.starts_with("zh-idiom") || bank_id.starts_with("zh-poet") {
                 poetry_lines += 1;
+            }
+            if bank_id.starts_with("zh-idiom") {
+                idiom_lines += 1;
+            }
+            if bank_id.starts_with("en-quote") {
+                quote_lines += 1;
             }
             if matches!(bank_id.as_str(), "en-tech" | "zh-tech") || bank_id.starts_with("en-dev") {
                 dev_lines += 1;
@@ -1305,6 +1034,10 @@ fn evaluate_progression_in_conn(
                     night_owl_lines += 1;
                 } else if (5..=7).contains(&hour) {
                     early_bird_lines += 1;
+                } else if (12..=13).contains(&hour) {
+                    lunch_lines += 1;
+                } else if (19..=21).contains(&hour) {
+                    evening_lines += 1;
                 }
             }
 
@@ -1396,6 +1129,7 @@ fn evaluate_progression_in_conn(
     }
 
     let mut active_main_fingers = 0i64;
+    let mut active_main_fingers_200 = 0i64;
     let mut active_main_fingers_500 = 0i64;
     {
         let mut stmt = conn
@@ -1408,6 +1142,9 @@ fn evaluate_progression_in_conn(
             if MAIN_9_FINGERS.contains(&finger.as_str()) {
                 if cnt >= 50 {
                     active_main_fingers += 1;
+                }
+                if cnt >= 200 {
+                    active_main_fingers_200 += 1;
                 }
                 if cnt >= 500 {
                     active_main_fingers_500 += 1;
@@ -1946,62 +1683,128 @@ fn evaluate_progression_in_conn(
     let dual_end_progress = (has_vscode as i64) + (has_desktop as i64);
     let double_goal_target = (daily_goal_chars * 2).max(200);
 
+    let rank_idx = find_tier_index(&rank.tier_id).unwrap_or(0) as i64;
+    let level_ach_progress = if total_xp == 0 { 0 } else { level };
+
     let achievements = vec![
-        // speed (7)
+        // speed (15)
         make_ach("ach_speed_100", "speed", "common", "速度起步", "单行速度达到 100 CPM", "gauge", peak_cpm_i, 100, 60, 25),
+        make_ach("ach_speed_140", "speed", "common", "节奏渐起", "单行速度达到 140 CPM", "gauge", peak_cpm_i, 140, 80, 35),
         make_ach("ach_speed_180", "speed", "common", "行云初现", "单行速度达到 180 CPM", "zap", peak_cpm_i, 180, 110, 45),
+        make_ach("ach_speed_220", "speed", "common", "流畅盲打", "单行速度达到 220 CPM", "zap", peak_cpm_i, 220, 130, 55),
         make_ach("ach_speed_260", "speed", "rare", "疾风指影", "单行速度达到 260 CPM", "wind", peak_cpm_i, 260, 200, 80),
+        make_ach("ach_speed_300", "speed", "rare", "三百俱乐部", "单行速度达到 300 CPM", "wind", peak_cpm_i, 300, 240, 100),
+        make_ach("ach_speed_avg_180", "speed", "rare", "稳态巡航", "累计 ≥ 20 行且生涯均速 ≥ 180 CPM", "plane", career_avg_cpm_i, 180, 220, 90),
         make_ach("ach_speed_350", "speed", "epic", "音速键盘", "单行速度达到 350 CPM", "flame", peak_cpm_i, 350, 360, 150),
-        make_ach("ach_speed_450", "speed", "legendary", "无影神手", "单行速度达到 450 CPM", "crown", peak_cpm_i, 450, 640, 280),
-        make_ach("ach_speed_550", "speed", "legendary", "破界闪电", "单行速度达到 550 CPM", "zap", peak_cpm_i, 550, 880, 380),
+        make_ach("ach_speed_400", "speed", "epic", "四百破风", "单行速度达到 400 CPM", "flame", peak_cpm_i, 400, 440, 190),
         make_ach("ach_speed_avg_240", "speed", "epic", "巡航高速", "累计 ≥ 20 行且生涯均速 ≥ 240 CPM", "plane", career_avg_cpm_i, 240, 420, 180),
-        // accuracy (8)
+        make_ach("ach_speed_450", "speed", "legendary", "无影神手", "单行速度达到 450 CPM", "crown", peak_cpm_i, 450, 640, 280),
+        make_ach("ach_speed_500", "speed", "legendary", "五百极限", "单行速度达到 500 CPM", "zap", peak_cpm_i, 500, 760, 340),
+        make_ach("ach_speed_550", "speed", "legendary", "破界闪电", "单行速度达到 550 CPM", "zap", peak_cpm_i, 550, 880, 380),
+        make_ach("ach_speed_600", "speed", "legendary", "光速传奇", "单行速度达到 600 CPM", "sparkles", peak_cpm_i, 600, 1_100, 480),
+        make_ach("ach_speed_avg_320", "speed", "legendary", "疾驰常态", "累计 ≥ 20 行且生涯均速 ≥ 320 CPM", "plane", career_avg_cpm_i, 320, 780, 340),
+        // accuracy (16)
         make_ach("ach_acc_perfect_1", "accuracy", "common", "零失误起手", "完成 1 行 100% 一次准确率练习", "target", perfect_lines, 1, 70, 30),
+        make_ach("ach_acc_95_10", "accuracy", "common", "稳步精准", "累计完成 10 行准确率 ≥ 95% 的练习", "check-circle", lines_ge_95, 10, 90, 40),
         make_ach("ach_acc_98_5", "accuracy", "common", "精准控键", "累计完成 5 行准确率 ≥ 98% 的练习", "check-circle", lines_ge_98, 5, 120, 50),
+        make_ach("ach_acc_95_50", "accuracy", "rare", "精益求精", "累计完成 50 行准确率 ≥ 95% 的练习", "crosshair", lines_ge_95, 50, 240, 100),
         make_ach("ach_acc_98_20", "accuracy", "rare", "稳定输出", "累计完成 20 行准确率 ≥ 98% 的练习", "crosshair", lines_ge_98, 20, 240, 95),
-        make_ach("ach_acc_career_95", "accuracy", "epic", "精密仪轨", "累计完成 ≥ 20 行且生涯一次准确率 ≥ 95%", "shield-check", career_acc_pct, 95, 340, 140),
-        make_ach("ach_acc_streak_5", "accuracy", "legendary", "连贯零误", "连续 5 行达成 100% 零失误冲刺", "sparkles", max_perfect_run, 5, 520, 220),
         make_ach("ach_acc_perfect_10", "accuracy", "rare", "十次完美", "累计完成 10 行 100% 零失误练习", "star", perfect_lines, 10, 220, 90),
+        make_ach("ach_acc_98_50", "accuracy", "epic", "五十行精工", "累计完成 50 行准确率 ≥ 98% 的练习", "microscope", lines_ge_98, 50, 420, 180),
+        make_ach("ach_acc_perfect_25", "accuracy", "epic", "二十五行无瑕", "累计完成 25 行 100% 零失误练习", "ring", perfect_lines, 25, 380, 160),
         make_ach("ach_acc_perfect_50", "accuracy", "epic", "五十行无瑕", "累计完成 50 行 100% 零失误练习", "medal", perfect_lines, 50, 480, 210),
+        make_ach("ach_acc_career_95", "accuracy", "epic", "精密仪轨", "累计完成 ≥ 20 行且生涯一次准确率 ≥ 95%", "shield-check", career_acc_pct, 95, 340, 140),
+        make_ach("ach_acc_career_97", "accuracy", "epic", "大师准心", "累计完成 ≥ 20 行且生涯一次准确率 ≥ 97%", "telescope", career_acc_pct, 97, 480, 210),
+        make_ach("ach_acc_98_100", "accuracy", "legendary", "百行如一", "累计完成 100 行准确率 ≥ 98% 的练习", "gem", lines_ge_98, 100, 820, 360),
+        make_ach("ach_acc_perfect_100", "accuracy", "legendary", "百行完美殿堂", "累计完成 100 行 100% 零失误练习", "trophy", perfect_lines, 100, 960, 420),
+        make_ach("ach_acc_streak_5", "accuracy", "legendary", "连贯零误", "连续 5 行达成 100% 零失误冲刺", "sparkles", max_perfect_run, 5, 520, 220),
         make_ach("ach_acc_streak_10", "accuracy", "legendary", "十连零误神迹", "连续 10 行达成 100% 零失误冲刺", "sparkles", max_perfect_run, 10, 850, 360),
-        // streak (9)
+        make_ach("ach_acc_streak_15", "accuracy", "legendary", "十五连神迹", "连续 15 行达成 100% 零失误冲刺", "sparkles", max_perfect_run, 15, 1_200, 520),
+        // streak (20)
         make_ach("ach_streak_first", "streak", "common", "初次打卡", "完成你的第一次每日签到打卡", "calendar-check", total_checkins, 1, 50, 20),
+        make_ach("ach_streak_check_5", "streak", "common", "五次签到", "累计完成 5 次每日签到打卡", "calendar-check", total_checkins, 5, 75, 30),
         make_ach("ach_streak_3", "streak", "common", "三日成习", "历史最长连续练习达到 3 天", "flame", best_streak_days, 3, 90, 35),
+        make_ach("ach_daily_500", "streak", "common", "每日热身", "单日累计击键达到 500 次", "keyboard", best_single_day_keys, 500, 60, 25),
+        make_ach("ach_daily_1500", "streak", "common", "千五冲量", "单日累计击键达到 1,500 次", "keyboard", best_single_day_keys, 1_500, 110, 45),
+        make_ach("ach_lines_10", "streak", "common", "十行起步", "生涯累计完成 10 行练习", "file-text", total_lines, 10, 55, 25),
+        make_ach("ach_lines_50", "streak", "common", "五十行练习", "生涯累计完成 50 行练习", "file-text", total_lines, 50, 100, 40),
+        make_ach("ach_streak_check_15", "streak", "rare", "半月打卡", "累计完成 15 次每日签到打卡", "clock", total_checkins, 15, 200, 85),
         make_ach("ach_streak_7", "streak", "rare", "七日自律", "历史最长连续练习达到 7 天", "award", best_streak_days, 7, 180, 75),
+        make_ach("ach_daily_3000", "streak", "rare", "单日三千键", "单日累计击键达到 3,000 次", "keyboard", best_single_day_keys, 3_000, 220, 90),
+        make_ach("ach_lines_200", "streak", "rare", "二百行耕耘", "生涯累计完成 200 行练习", "book", total_lines, 200, 220, 95),
+        make_ach("ach_streak_check_30", "streak", "epic", "满月签到", "累计完成 30 次每日签到打卡", "hourglass", total_checkins, 30, 400, 170),
         make_ach("ach_streak_14", "streak", "epic", "双周恒心", "历史最长连续练习达到 14 天", "medal", best_streak_days, 14, 340, 140),
+        make_ach("ach_daily_5000", "streak", "epic", "单日五千键", "单日累计击键达到 5,000 次", "battery", best_single_day_keys, 5_000, 360, 150),
+        make_ach("ach_lines_500", "streak", "epic", "五百行精进", "生涯累计完成 500 行练习", "ledger", total_lines, 500, 460, 200),
         make_ach("ach_streak_30", "streak", "legendary", "月度常青", "历史最长连续练习达到 30 天", "trophy", best_streak_days, 30, 680, 300),
         make_ach("ach_streak_60", "streak", "legendary", "两月如一日", "历史最长连续练习达到 60 天", "trophy", best_streak_days, 60, 1_100, 480),
-        make_ach("ach_daily_3000", "streak", "rare", "单日三千键", "单日累计击键达到 3,000 次", "keyboard", best_single_day_keys, 3_000, 220, 90),
-        make_ach("ach_daily_5000", "streak", "epic", "单日五千键", "单日累计击键达到 5,000 次", "battery", best_single_day_keys, 5_000, 360, 150),
+        make_ach("ach_streak_90", "streak", "legendary", "九十日长跑", "历史最长连续练习达到 90 天", "tree", best_streak_days, 90, 1_600, 700),
         make_ach("ach_daily_10000", "streak", "legendary", "单日万键狂潮", "单日累计击键达到 10,000 次", "flame", best_single_day_keys, 10_000, 720, 320),
-        // finger (7)
+        make_ach("ach_lines_1500", "streak", "legendary", "千五百行宗师", "生涯累计完成 1,500 行练习", "building", total_lines, 1_500, 1_050, 460),
+        // finger (16)
+        make_ach("ach_keys_total_500", "finger", "common", "五百次敲击", "生涯累计有效击键 500 次", "pin", total_keystrokes, 500, 50, 20),
+        make_ach("ach_keys_total_5k", "finger", "common", "五千次敲击", "生涯累计有效击键 5,000 次", "paperclip", total_keystrokes, 5_000, 100, 45),
+        make_ach("ach_finger_weak_drill", "finger", "common", "直面弱项", "在「强化弱项」完成 3 行练习", "bandage", weak_drill_lines, 3, 80, 35),
         make_ach("ach_finger_pinky", "finger", "rare", "右小指征服者", "在「右小指符号」完成 5 行且准确率 ≥ 92%", "hand", pinky_good_lines, 5, 180, 75),
         make_ach("ach_finger_lshift", "finger", "rare", "左 Shift 掌控", "在「左 Shift」完成 5 行且准确率 ≥ 92%", "arrow-up-circle", lshift_good_lines, 5, 180, 75),
         make_ach("ach_finger_rshift", "finger", "rare", "右 Shift 掌控", "在「右 Shift」完成 5 行且准确率 ≥ 92%", "arrow-up-circle", rshift_good_lines, 5, 180, 75),
         make_ach("ach_finger_num", "finger", "rare", "顶排盲打大师", "在「纯数字」完成 5 行且准确率 ≥ 94%", "hash", num_good_lines, 5, 190, 80),
-        make_ach("ach_finger_all9", "finger", "epic", "全指觉醒", "全部 9 根主击键手指均累计 ≥ 50 次敲击", "fingerprint", active_main_fingers, 9, 280, 120),
         make_ach("ach_finger_sym_pure", "finger", "rare", "符号盲打达人", "在「纯符号」完成 5 行且准确率 ≥ 92%", "puzzle", sym_pure_good_lines, 5, 190, 80),
+        make_ach("ach_finger_num_ladder", "finger", "rare", "数字回弹精熟", "在「数字回弹」完成 5 行且准确率 ≥ 92%", "ladder", num_ladder_good_lines, 5, 190, 80),
+        make_ach("ach_keys_total_25k", "finger", "rare", "两万五千键", "生涯累计有效击键 25,000 次", "toolbox", total_keystrokes, 25_000, 260, 110),
+        make_ach("ach_finger_all9", "finger", "epic", "全指觉醒", "全部 9 根主击键手指均累计 ≥ 50 次敲击", "fingerprint", active_main_fingers, 9, 280, 120),
+        make_ach("ach_finger_all9_200", "finger", "epic", "九指稳健协同", "全部 9 根主击键手指均累计 ≥ 200 次敲击", "hand", active_main_fingers_200, 9, 380, 165),
+        make_ach("ach_finger_mixed_all", "finger", "epic", "全键域统御", "在「综合混打」完成 10 行且准确率 ≥ 94%", "chess", mixed_all_good_lines, 10, 360, 155),
+        make_ach("ach_keys_total_100k", "finger", "epic", "十万键铁指", "生涯累计有效击键 100,000 次", "hammer", total_keystrokes, 100_000, 560, 240),
         make_ach("ach_finger_all9_500", "finger", "legendary", "十指均臻化境", "全部 9 根主击键手指均累计 ≥ 500 次敲击", "keyboard", active_main_fingers_500, 9, 580, 240),
-        // wordbank (9)
+        make_ach("ach_keys_total_500k", "finger", "legendary", "半百万键魂", "生涯累计有效击键 500,000 次", "swords", total_keystrokes, 500_000, 1_300, 560),
+        // wordbank (20)
+        make_ach("ach_bank_2", "wordbank", "common", "初窥门径", "完成 2 套不同内置词库", "bookmark", builtin_count, 2, 50, 20),
         make_ach("ach_bank_4", "wordbank", "common", "词库初探", "完成 4 套不同内置词库", "book-open", builtin_count, 4, 80, 30),
+        make_ach("ach_bank_en_5", "wordbank", "common", "英文热身", "在英文类词库累计完成 5 行", "book", en_lines, 5, 70, 30),
+        make_ach("ach_bank_zh_5", "wordbank", "common", "中文热身", "在中文类词库累计完成 5 行", "lantern", zh_lines, 5, 70, 30),
         make_ach("ach_bank_8", "wordbank", "rare", "博闻强识", "完成 8 套不同内置词库", "layers", builtin_count, 8, 180, 75),
-        make_ach("ach_bank_12", "wordbank", "epic", "全能键客", "完成 12 套不同内置词库", "compass", builtin_count, 12, 320, 130),
-        make_ach("ach_bank_16", "wordbank", "legendary", "词库大满贯", "16 套内置词库全部通关", "gem", builtin_count, 16, 600, 260),
         make_ach("ach_bank_bilingual", "wordbank", "rare", "中英双修", "中文类与英文类词库各完成至少 10 行", "languages", bilingual_progress, 20, 200, 85),
+        make_ach("ach_bank_zh_50", "wordbank", "rare", "汉字行云", "在中文类词库累计完成 50 行", "brush", zh_lines, 50, 240, 100),
+        make_ach("ach_bank_en_50", "wordbank", "rare", "英文如流", "在英文类词库累计完成 50 行", "book", en_lines, 50, 240, 100),
         make_ach("ach_bank_poetry", "wordbank", "rare", "诗韵指尖", "在诗词成语类词库累计完成 10 行", "scroll", poetry_lines, 10, 200, 85),
+        make_ach("ach_bank_idioms", "wordbank", "rare", "出口成章", "在四字成语词库累计完成 10 行", "feather", idiom_lines, 10, 210, 90),
+        make_ach("ach_bank_quotes", "wordbank", "rare", "名言拾萃", "在英文名言/格言词库累计完成 10 行", "quote", quote_lines, 10, 210, 90),
         make_ach("ach_bank_dev", "wordbank", "rare", "码上生花", "在代码/技术类词库累计完成 15 行", "wrench", dev_lines, 15, 220, 90),
+        make_ach("ach_bank_12", "wordbank", "epic", "全能键客", "完成 12 套不同内置词库", "compass", builtin_count, 12, 320, 130),
+        make_ach("ach_bank_poetry_30", "wordbank", "epic", "腹有诗书", "在诗词成语类词库累计完成 30 行", "pen", poetry_lines, 30, 380, 160),
+        make_ach("ach_bank_dev_50", "wordbank", "epic", "代码工匠", "在代码/技术类词库累计完成 50 行", "monitor", dev_lines, 50, 440, 190),
         make_ach("ach_bank_benchmark", "wordbank", "epic", "全能体检官", "在「全面测试」中完成至少 20 题", "bar-chart", benchmark_lines, 20, 260, 110),
+        make_ach("ach_bank_benchmark_60", "wordbank", "epic", "体检常客", "在「全面测试」中累计完成 60 题", "clipboard", benchmark_lines, 60, 420, 180),
+        make_ach("ach_bank_16", "wordbank", "legendary", "词库大满贯", "16 套内置词库全部通关", "gem", builtin_count, 16, 600, 260),
         make_ach("ach_bank_24", "wordbank", "legendary", "词海漫游者", "体验 24 套不同词库（含 12 万词扩展词池）", "map", all_banks_count, 24, 660, 280),
-        // hidden (6)
+        make_ach("ach_bank_32", "wordbank", "legendary", "万卷藏书阁", "体验 32 套不同词库（含 12 万词扩展词池）", "tabs", all_banks_count, 32, 920, 400),
+        // hidden (10)
+        make_ach("ach_spec_lunch_break", "hidden", "common", "午休小练", "在 12:00–13:59 午间时段完成至少 1 行练习", "sandwich", lunch_lines, 1, 70, 30),
+        make_ach("ach_spec_evening", "hidden", "common", "晚间专注", "在 19:00–21:59 晚间时段完成至少 1 行练习", "sunset", evening_lines, 1, 70, 30),
+        make_ach("ach_spec_collector_1", "hidden", "common", "首次兑换", "在键力商店首次解锁 1 件外观或特效", "bag", unlocked_non_free_count, 1, 90, 40),
         make_ach("ach_spec_night_owl", "hidden", "rare", "深夜敲击者", "在 23:00–04:59 深夜时段完成至少 1 行练习", "moon", night_owl_lines, 1, 150, 65),
         make_ach("ach_spec_early_bird", "hidden", "rare", "晨间唤醒者", "在 05:00–07:59 清晨时段完成至少 1 行练习", "sunrise", early_bird_lines, 1, 150, 65),
+        make_ach("ach_spec_weekend_warrior", "hidden", "rare", "周末不停键", "在周六或周日累计完成至少 20 行练习", "gamepad", weekend_lines, 20, 240, 100),
         make_ach("ach_spec_double_goal", "hidden", "epic", "双倍超额", "单日击键达到每日目标的 200%", "rocket", best_single_day_keys, double_goal_target, 280, 120),
         make_ach("ach_spec_dual_end", "hidden", "epic", "双端联动", "同时在 VS Code 插件与桌面端 Studio 完成练习", "link", dual_end_progress, 2, 300, 130),
-        make_ach("ach_spec_weekend_warrior", "hidden", "rare", "周末不停键", "在周六或周日累计完成至少 20 行练习", "gamepad", weekend_lines, 20, 240, 100),
         make_ach("ach_spec_collector", "hidden", "epic", "典藏鉴赏家", "在键力商店累计解锁 6 件外观或特效", "gift", unlocked_non_free_count, 6, 380, 160),
+        make_ach("ach_spec_collector_12", "hidden", "epic", "收藏大家", "在键力商店累计解锁 12 件外观或特效", "coins", unlocked_non_free_count, 12, 540, 230),
+        // rank & level honors (11 — finale #108: 王者降临)
+        make_ach("ach_level_5", "rank", "common", "初阶行者", "成长等级达到 Lv.5", "herb", level_ach_progress, 5, 100, 45),
+        make_ach("ach_rank_silver", "rank", "common", "白银启封", "通过白银考核并达到「白银」段位", "medal", rank_idx, 1, 140, 60),
+        make_ach("ach_level_15", "rank", "rare", "熟练键士", "成长等级达到 Lv.15", "clover", level_ach_progress, 15, 260, 115),
+        make_ach("ach_rank_gold", "rank", "rare", "黄金律动", "通过黄金考核并达到「黄金」段位", "medal", rank_idx, 2, 280, 120),
+        make_ach("ach_rank_platinum", "rank", "rare", "铂金行者", "通过铂金考核并达到「铂金」段位", "mirror", rank_idx, 3, 420, 180),
+        make_ach("ach_level_30", "rank", "epic", "精锐宗匠", "成长等级达到 Lv.30", "ribbon", level_ach_progress, 30, 540, 235),
+        make_ach("ach_rank_diamond", "rank", "epic", "钻石熟手", "通过钻石考核并达到「钻石」段位", "snowflake", rank_idx, 4, 640, 280),
+        make_ach("ach_rank_master", "rank", "epic", "疾风大师", "通过大师考核并达到「大师」段位", "medal", rank_idx, 5, 920, 400),
+        make_ach("ach_level_50", "rank", "legendary", "满阶传说", "成长等级达到 Lv.50", "sun", level_ach_progress, 50, 1_200, 520),
+        make_ach("ach_rank_grandmaster", "rank", "legendary", "无影宗师", "通过宗师考核并达到「宗师」段位", "rosette", rank_idx, 6, 1_500, 650),
+        make_ach("ach_rank_challenger", "rank", "legendary", "王者降临", "最终成就 · 通过巅峰考核并达到「王者」段位", "dragon", rank_idx, 7, 3_000, 1_500),
     ];
 
-    // 11. Rewards vault (39 items across 6 categories)
+    // 11. Rewards vault (39 items across 6 categories × 4 rarities)
     let rewards: Vec<RewardItem> = REWARD_CATALOG
         .iter()
         .map(|entry| {
@@ -2018,6 +1821,7 @@ fn evaluate_progression_in_conn(
             RewardItem {
                 id: entry.id.to_string(),
                 category: entry.category.to_string(),
+                rarity: entry.rarity.to_string(),
                 name: entry.name.to_string(),
                 description: entry.description.to_string(),
                 cost_coins: entry.cost_coins,
@@ -2025,6 +1829,12 @@ fn evaluate_progression_in_conn(
                 equipped: is_equipped,
                 repeatable: entry.repeatable,
                 preview_token: entry.preview_token.to_string(),
+                unlock_requirement: entry.unlock_requirement.map(str::to_string),
+                series_tag: entry.series_tag.map(str::to_string),
+                badge_text: entry.badge_text.map(str::to_string),
+                sort_order: entry.sort_order,
+                is_limited: entry.is_limited,
+                is_active: entry.is_active,
             }
         })
         .collect();
@@ -3309,7 +3119,11 @@ mod tests {
         assert_eq!(p0.daily_quests.len(), 6);
         assert_eq!(p0.weekly_quests.len(), 5);
         assert_eq!(p0.milestones.len(), 18);
-        assert_eq!(p0.achievements.len(), 46);
+        assert_eq!(p0.achievements.len(), 108);
+        assert_eq!(
+            p0.achievements.last().map(|a| a.id.as_str()),
+            Some("ach_rank_challenger")
+        );
         assert_eq!(p0.rewards.len(), 39);
         assert_eq!(p0.equipped.key_effect, "none");
         assert_eq!(p0.unclaimed_quest_count, 6);
@@ -3342,9 +3156,19 @@ mod tests {
         // Cannot equip locked key_effect before buying
         assert!(equip_reward_item(&db, "spark_firework", None).is_err());
 
-        // Purchase & equip spark_firework (260 coins) -> 271 left
+        // Seed enough coins to verify tiered epic (800) and rare (480) shop accounting
+        db.lock_conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO meta (key, value) VALUES ('growth_coin_credit', '1000')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )
+            .unwrap();
+
+        // Purchase & equip spark_firework (epic, 800 coins) -> 1531 - 800 = 731 left
         let bought_fx = purchase_reward_item(&db, "spark_firework").unwrap();
-        assert_eq!(bought_fx.coins, 271);
+        assert_eq!(bought_fx.coins, 731);
         let eq_fx = equip_reward_item(&db, "spark_firework", None).unwrap();
         assert_eq!(eq_fx.equipped.key_effect, "spark_firework");
         assert!(eq_fx
@@ -3354,10 +3178,12 @@ mod tests {
             .unwrap()
             .equipped);
 
-        // Purchase aurora (240 coins) -> 31 left, cannot buy streak_shield (180)
+        // Purchase aurora (rare, 480 coins) -> 251 left; buy streak_shield (common, 240) -> 11 left
         let bought = purchase_reward_item(&db, "aurora").unwrap();
-        assert_eq!(bought.coins, 31);
+        assert_eq!(bought.coins, 251);
         assert!(purchase_reward_item(&db, "aurora").is_err());
+        let bought_shield = purchase_reward_item(&db, "streak_shield").unwrap();
+        assert_eq!(bought_shield.coins, 11);
         assert!(purchase_reward_item(&db, "streak_shield").is_err());
 
         let eq = equip_reward_item(&db, "aurora", None).unwrap();

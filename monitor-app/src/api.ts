@@ -15,6 +15,8 @@ import type {
   RankExamSubmission,
   RankTierId,
   SessionSummaryRow,
+  SshTunnelConfig,
+  SshTunnelStatus,
   SyncConfig,
   SyncRunResult,
   SyncStatus,
@@ -289,6 +291,36 @@ export const api = {
       return mod.runPreviewSyncNow();
     }
     return invoke<SyncRunResult>('sync_now');
+  },
+  getSshTunnelStatus: async (): Promise<SshTunnelStatus> => {
+    if (!isTauriEnv()) {
+      return {
+        config: {
+          enabled: false,
+          host: '',
+          sshPort: 22,
+          username: '',
+          identityFile: '',
+          localPort: 37890,
+          remoteHost: '127.0.0.1',
+          remotePort: 37890,
+          strictHostKey: true
+        },
+        state: 'disabled',
+        pid: null,
+        reconnectCount: 0,
+        lastError: null,
+        sshBinary: null,
+        message: '仅在桌面端支持内置 SSH 隧道'
+      };
+    }
+    return invoke<SshTunnelStatus>('get_ssh_tunnel_status');
+  },
+  updateSshTunnelConfig: async (config: SshTunnelConfig): Promise<SshTunnelStatus> => {
+    if (!isTauriEnv()) {
+      throw new Error(DESKTOP_ONLY_ERROR);
+    }
+    return invoke<SshTunnelStatus>('update_ssh_tunnel_config', { config });
   },
   getAppVersion: async (): Promise<string> => {
     if (!isTauriEnv()) {

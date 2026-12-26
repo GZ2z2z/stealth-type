@@ -2,8 +2,10 @@ import type { Update } from '@tauri-apps/plugin-updater';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { api, isTauriEnv } from './api';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { AchievementUnlockToast } from './components/AchievementUnlockToast';
 import { Navigation } from './components/Navigation';
 import type {
+  AchievementItem,
   AppSettings,
   FingerKeyStats,
   NavTab,
@@ -53,14 +55,15 @@ const HistoryView = lazy(loadHistoryView);
 const SettingsView = lazy(loadSettingsView);
 
 const IDLE_VIEW_PREFETCHERS = [
-  loadProgressionView,
   loadAchievementsView,
+  loadPracticeView,
+  loadProgressionView,
   loadShopView,
   loadWordbanksView,
   loadFingersKeysView,
   loadHistoryView,
   loadSettingsView,
-  loadPracticeView
+  () => import('./components/Hand3DOverlay')
 ] as const;
 
 function ViewLoadingFallback() {
@@ -95,7 +98,25 @@ export function App() {
     };
 
     const scheduleNext = () => {
-      if (cancelled || index >= IDLE_VIEW_PREFETCHERS.length) return;
+      if (cancelled || index >= IDLE_VIEW_PREFETCHERS.length) {
+        if (!cancelled) {
+          // Warm the two tiny 3D hand models (~94 KB each) and first-screen achievement PNGs.
+          void fetch('/models/left.glb').catch(() => undefined);
+          void fetch('/models/right.glb').catch(() => undefined);
+          const warmIds = [
+            'ach_speed_100', 'ach_speed_180', 'ach_speed_260', 'ach_speed_350',
+            'ach_speed_450', 'ach_speed_550', 'ach_speed_avg_240',
+            'ach_acc_perfect_1', 'ach_acc_98_5', 'ach_acc_98_20',
+            'ach_acc_career_95', 'ach_acc_streak_5'
+          ];
+          for (const id of warmIds) {
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = `/icons/achievements/${id}.png`;
+          }
+        }
+        return;
+      }
       const run = () => {
         if (cancelled || index >= IDLE_VIEW_PREFETCHERS.length) return;
         const loader = IDLE_VIEW_PREFETCHERS[index++];
@@ -103,13 +124,13 @@ export function App() {
         scheduleNext();
       };
       if (typeof win.requestIdleCallback === 'function') {
-        idleId = win.requestIdleCallback(run, { timeout: 1200 });
+        idleId = win.requestIdleCallback(run, { timeout: 900 });
       } else {
-        timerId = window.setTimeout(run, 180);
+        timerId = window.setTimeout(run, 120);
       }
     };
 
-    timerId = window.setTimeout(scheduleNext, 700);
+    timerId = window.setTimeout(scheduleNext, 250);
     return () => {
       cancelled = true;
       if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
@@ -145,6 +166,7 @@ export function App() {
   const [progressionError, setProgressionError] = useState<string | null>(null);
   const [progressionBusyKey, setProgressionBusyKey] = useState<string | null>(null);
   const [progressionToast, setProgressionToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [achToasts, setAchToasts] = useState<AchievementItem[]>([]);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -188,6 +210,8 @@ export function App() {
   const wordbankReqRef = useRef(0);
   const statsDebounceTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const seenUnlockedAchRef = useRef<Set<string> | null>(null);
+  const achToastTimersRef = useRef<Map<string, number>>(new Map());
   const startupSyncedRef = useRef(false);
   const pendingUpdateRef = useRef<Update | null>(null);
   const updateBusyRef = useRef(false);
@@ -210,8 +234,40 @@ export function App() {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
+      for (const timer of achToastTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      achToastTimersRef.current.clear();
     };
   }, []);
+
+  // Diff newly unlocked achievements whenever progression updates (silent on first load).
+  useEffect(() => {
+    if (!progression) return;
+    const unlocked = progression.achievements.filter((a) => a.unlocked);
+    if (seenUnlockedAchRef.current === null) {
+      seenUnlockedAchRef.current = new Set(unlocked.map((a) => a.id));
+      return;
+    }
+    const newlyUnlocked = unlocked.filter((a) => !seenUnlockedAchRef.current!.has(a.id));
+    if (newlyUnlocked.length === 0) return;
+    for (const a of newlyUnlocked) {
+      seenUnlockedAchRef.current.add(a.id);
+    }
+    setAchToasts((prev) => {
+      const existing = new Set(prev.map((x) => x.id));
+      const additions = newlyUnlocked.filter((x) => !existing.has(x.id));
+      return additions.length > 0 ? [...additions, ...prev].slice(0, 6) : prev;
+    });
+    for (const a of newlyUnlocked) {
+      if (achToastTimersRef.current.has(a.id)) continue;
+      const t = window.setTimeout(() => {
+        achToastTimersRef.current.delete(a.id);
+        setAchToasts((prev) => prev.filter((x) => x.id !== a.id));
+      }, 4200);
+      achToastTimersRef.current.set(a.id, t);
+    }
+  }, [progression]);
 
   // Apply light/dark theme + persist resolved theme for flicker-free next startup
   useEffect(() => {
@@ -710,6 +766,12 @@ export function App() {
 
   const handleCleared = useCallback(async () => {
     clearStoredAutoCoach();
+    seenUnlockedAchRef.current = null;
+    for (const timer of achToastTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    achToastTimersRef.current.clear();
+    setAchToasts([]);
     dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
     setFingerStats(null);
     setWordbanks(null);
@@ -1006,6 +1068,8 @@ export function App() {
           </ErrorBoundary>
         )}
       </main>
+
+      <AchievementUnlockToast items={achToasts} onInspect={() => setTab('achievements')} />
     </div>
   );
 }
