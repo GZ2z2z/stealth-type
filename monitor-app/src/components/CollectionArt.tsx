@@ -1,11 +1,12 @@
 import { memo, useRef, type PointerEvent } from 'react';
+import { RelicFrame } from './RelicFrame';
 import { Play } from 'lucide-react';
 import { sharedSoundEngine as fx, qualityOrder, type Quality } from '../typing/soundEngine';
 import { useMix } from '../typing/mixer';
 
 // Engraving profiles: machined arcs, refracted facets, orbits and a solar corona.
 export const Engraving = memo(function Engraving({tier}: {tier: Quality}) {
-  return <svg aria-hidden="true" className="engraving" viewBox="0 0 160 140" fill="none" stroke="currentColor">
+  return <><RelicFrame tier={tier}/><svg aria-hidden="true" className="engraving" viewBox="0 0 160 140" fill="none" stroke="currentColor">
     <g transform="translate(104 66)">
       {tier === 'common' && [42,48,54,60].map(r => <circle key={r} r={r} strokeDasharray={r===48?'2 4':undefined}/>)}
       {tier === 'rare' && Array.from({length:6},(_,i) =>
@@ -21,7 +22,7 @@ export const Engraving = memo(function Engraving({tier}: {tier: Quality}) {
           d={i%2?'M0 -34V-58':'M-4 -33 0 -85 4 -33Z'} fill={i%3?'none':'currentColor'}/>)}
       </>}
     </g>
-  </svg>;
+  </svg></>;
 });
 
 export function Insignia({tier}: {tier: Quality}) {

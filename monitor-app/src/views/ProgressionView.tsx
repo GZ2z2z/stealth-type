@@ -1,3 +1,4 @@
+import { RankTrim, RelicFrame } from '../components/RelicFrame';
 import {
   ArrowRight,
   Keyboard,
@@ -177,6 +178,7 @@ export function ProgressionView({
 
       {/* 1. Pure Light / Pure Carbon Dark 8-Tier Rank Hero */}
       <section className="rank-hero stagger-1" data-rank={data.rank.tierId}>
+        <RankTrim/>
         <div className="rank-hero-main">
           <RankEmblem
             tierId={data.rank.tierId}
@@ -246,6 +248,7 @@ export function ProgressionView({
                   className={`rank-ladder-pill ${tier.current ? 'is-current' : tier.unlocked ? 'is-unlocked' : ''} ${isChallenger ? 'is-challenger' : ''}`}
                   title={`${tier.name} · ${tier.title}（${tier.minRp.toLocaleString()} RP 起）`}
                 >
+                  <RankTrim/>
                   <RankEmblem tierId={tier.tierId} size={46} theme={theme}/>
                   <strong>{tier.name}{tier.current && data.rank.division ? ' ' + data.rank.division : ''}</strong>
                   <small className="tabular">{tier.minRp.toLocaleString()} RP</small>
@@ -258,7 +261,8 @@ export function ProgressionView({
 
         {/* Prominent Comprehensive Rank Promotion Exam Card */}
         {nextExam ? (
-          <div className={`exam-card ${nextExam.eligible ? 'is-eligible' : 'is-locked'}`}>
+          <div data-rank={nextExam.targetTierId} className={`exam-card ${nextExam.eligible ? 'is-eligible' : 'is-locked'}`}>
+            <RankTrim/>
             <div className="exam-card-left">
               <div className="exam-card-eyebrow">
                 <span className={`exam-status-tag ${nextExam.eligible ? 'is-ready' : ''}`}>
@@ -343,7 +347,8 @@ export function ProgressionView({
             </div>
           </div>
         ) : (
-          <div className="exam-card is-pinnacle">
+          <div className="exam-card is-pinnacle" data-rank="challenger">
+            <RankTrim/>
             <div className="exam-card-left">
               <div className="exam-card-eyebrow">
                 <span className="exam-status-tag is-ready">
@@ -411,6 +416,9 @@ export function ProgressionView({
             </div>
             <div className="milestones-grid is-two-col">
               {data.milestones.map((m) => {
+                // Milestones have no server rarity. Use the immutable XP value as the visual tier.
+                const finish = m.xpReward >= 1000 ? 'legendary' : m.xpReward >= 500 ? 'epic' :
+                  m.xpReward >= 250 ? 'rare' : 'common';
                 const SymbolIcon = m.id.includes('streak') ? Flame : m.id.includes('lines') ? AlignLeft :
                   m.id.includes('perfect') ? Target : m.id.includes('banks') ? BookOpen : Keyboard;
                 const pct = m.target > 0 ? Math.min(100, Math.floor((m.current / m.target) * 100)) : 0;
@@ -418,8 +426,9 @@ export function ProgressionView({
                 return (
                   <div
                     key={m.id} data-kind={m.id.split('_')[1]}
-                    className={`milestone-tile ${m.claimed ? 'is-claimed' : m.unlocked ? 'is-claimable' : ''}`}
+                    className={`milestone-tile rarity-${finish} ${m.claimed ? 'is-claimed' : m.unlocked ? 'is-claimable' : ''}`}
                   >
+                    <RelicFrame tier={finish}/>
                     <div className="milestone-head">
                       <div className="milestone-gauge" aria-label={pct+'%'}>
                         <svg viewBox="0 0 48 48" aria-hidden="true">

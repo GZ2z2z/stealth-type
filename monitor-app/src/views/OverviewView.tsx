@@ -1,3 +1,4 @@
+import { RankTrim } from '../components/RelicFrame';
 import {
   Activity,
   ArrowRight,
@@ -144,6 +145,7 @@ export function OverviewView({
               onClick={onOpenProgression}
               title="点击前往成长中心"
             >
+              <RankTrim/>
               <RankEmblem
                 tierId={progression.rank.tierId}
                 frameId={progression.equipped.rankFrame}
@@ -172,10 +174,11 @@ export function OverviewView({
             {nextExam && nextExam.eligible && !nextExam.passed && (
               <button
                 type="button"
-                className="exam-quick-cta"
+                className="exam-quick-cta" data-rank={nextExam.targetTierId}
                 onClick={() => onStartExam(nextExam.targetTierId as RankTierId)}
                 title={`立即参加 ${nextExam.targetTierName} 晋级综合考试（≥${Math.round(nextExam.minCpm)} CPM · ≥${formatPercent(nextExam.minAccuracy)}）`}
               >
+                <RankTrim/>
                 <GraduationCap size={15} aria-hidden="true" />
                 参加 {nextExam.targetTierName} 晋级考
               </button>

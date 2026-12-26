@@ -1,3 +1,4 @@
+import { RankTrim } from '../components/RelicFrame';
 import { Sparks } from '../components/CollectionArt';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -1937,7 +1938,8 @@ export function PracticeView({
 
       {/* Rank Promotion Exam HUD Strip OR AutoCoach 7-Stage Progress Ribbon */}
       {activeExam ? (
-        <div className="pv-exam-hud" role="status" aria-label="段位晋级考试进度">
+        <div className="pv-exam-hud" data-rank={activeExam.targetTierId} role="status" aria-label="段位晋级考试进度">
+          <RankTrim/>
           <div className="pv-exam-hud-left">
             <span className="pv-exam-tier-badge">
               <Award size={13} strokeWidth={2.2} aria-hidden="true" />
@@ -2206,10 +2208,12 @@ export function PracticeView({
       {activeExam && examResult && (
         <div className="pv-overlay" role="dialog" aria-modal="true" aria-labelledby="pv-exam-modal-title">
           <div
+            data-rank={examResult.targetTierId}
             className={`pv-modal pv-exam-modal st-modal-celebrate${
               examResult.passed ? ' is-passed' : ' is-failed'
             }`}
           >
+            <RankTrim/>
             <div className="pv-exam-modal-hero">
               <div className={`pv-exam-emblem-wrap${examResult.passed ? ' is-passed' : ''}`}>
                 {examResult.passed && <Sparks/>}

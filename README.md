@@ -39,7 +39,7 @@
 
 在「商店 → 键盘音色」试听 12 种按键音。练习页的音色按钮可以轮换已解锁音色。「设置 → 声音与音量」提供总音量、键盘、练习、界面、奖励五项独立调节和静音。音量偏好保存在本机。
 
-从 v1.1.0 起，已有 XP 按新门槛计算段位。通过的晋级考试保留，补足 RP 后自动晋升。商店积分独立结算，兑换商品不会扣除 RP。
+从 v1.1.1 起，已有 XP 按新门槛计算段位。通过的晋级考试保留，补足 RP 后自动晋升。商店积分独立结算，兑换商品不会扣除 RP。
 
 <table>
 <tr><td width="50%"><a href="docs/images/growth.png"><img src="docs/images/growth.png" alt="成长页展示晋级条件、任务和里程碑"></a></td><td width="50%"><a href="docs/images/exam.png"><img src="docs/images/exam.png" alt="钻石晋级考试包含多词库综合输入"></a></td></tr>
