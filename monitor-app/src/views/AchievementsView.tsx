@@ -168,7 +168,7 @@ export function AchievementsView({
             <div>
               <h1 className="achv-title">成就勋章馆</h1>
               <p className="achv-subtitle">
-                点亮 30 枚专属立体勋章，记录速度、准度、毅力与十指进阶的高光时刻
+                点亮 {totalCount} 枚专属立体勋章，记录速度、准度、毅力与十指进阶的高光时刻
               </p>
             </div>
           </div>

@@ -57,6 +57,27 @@ export const KEY_EFFECT_OPTIONS: readonly KeyEffectOptionMeta[] = [
     tagline: '青翠光束与微矩阵方块垂直升腾',
     previewAccent: '#14b8a6',
     previewSecondary: '#34d399'
+  },
+  {
+    id: 'starlight_burst',
+    name: '星河碎屑',
+    tagline: '金蓝微星与流光闪烁散落，静谧绚烂',
+    previewAccent: '#3b82f6',
+    previewSecondary: '#fbbf24'
+  },
+  {
+    id: 'ink_splash',
+    name: '水墨晕染',
+    tagline: '东方淡墨宣纸涟漪与飞墨水滴扩散',
+    previewAccent: '#334155',
+    previewSecondary: '#64748b'
+  },
+  {
+    id: 'lightning_arc',
+    name: '紫电雷弧',
+    tagline: '锐利紫青折线电弧瞬时划过键帽',
+    previewAccent: '#8b5cf6',
+    previewSecondary: '#22d3ee'
   }
 ];
 
@@ -194,6 +215,16 @@ interface ScanbarParticle {
   color: string;
 }
 
+interface BoltParticle {
+  kind: 'bolt';
+  points: Array<{ x: number; y: number }>;
+  age: number;
+  life: number;
+  width: number;
+  color: string;
+  glowColor: string;
+}
+
 type Particle =
   | SparkParticle
   | FlashParticle
@@ -203,7 +234,8 @@ type Particle =
   | StarGlintParticle
   | PetalParticle
   | MatrixBitParticle
-  | ScanbarParticle;
+  | ScanbarParticle
+  | BoltParticle;
 
 const MAX_PARTICLES = 260;
 
@@ -561,6 +593,158 @@ function spawnParticles(
     return out;
   }
 
+  if (effect === 'starlight_burst') {
+    const palette =
+      tone === 'error'
+        ? isDark
+          ? ['#fb7185', '#fda4af', '#fde68a']
+          : ['#e11d48', '#f97316', '#f59e0b']
+        : tone === 'teal'
+          ? isDark
+            ? ['#67e8f9', '#a5f3fc', '#fde68a']
+            : ['#0891b2', '#0284c7', '#eab308']
+          : isDark
+            ? ['#93c5fd', '#c4b5fd', '#fde68a', '#ffffff']
+            : ['#2563eb', '#6366f1', '#d97706', '#0ea5e9'];
+    out.push({
+      kind: 'flash',
+      x,
+      y,
+      age: 0,
+      life: 0.24,
+      maxRadius: 34,
+      color: isDark ? 'rgba(147, 197, 253, 0.45)' : 'rgba(59, 130, 246, 0.26)'
+    });
+    for (let i = 0; i < 12; i++) {
+      const ang = (Math.PI * 2 * i) / 12 + rand(-0.24, 0.24);
+      const spd = rand(48, 128);
+      out.push({
+        kind: 'star',
+        x: x + Math.cos(ang) * rand(3, 9),
+        y: y + Math.sin(ang) * rand(3, 9),
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - rand(12, 28),
+        age: 0,
+        life: rand(0.42, 0.78),
+        size: rand(4.2, 8.2),
+        rot: rand(0, Math.PI),
+        rotSpeed: rand(-4.5, 4.5),
+        color: pick(palette)
+      });
+    }
+    return out;
+  }
+
+  if (effect === 'ink_splash') {
+    const primary =
+      tone === 'error'
+        ? isDark
+          ? '#f87171'
+          : '#b91c1c'
+        : tone === 'teal'
+          ? isDark
+            ? '#5eead4'
+            : '#115e59'
+          : isDark
+            ? '#cbd5e1'
+            : '#1e293b';
+    const secondary =
+      tone === 'error'
+        ? '#ef4444'
+        : isDark
+          ? '#94a3b8'
+          : '#475569';
+    for (let i = 0; i < 2; i++) {
+      out.push({
+        kind: 'ripple',
+        x,
+        y,
+        age: 0,
+        delay: i * 0.08,
+        life: 0.56 + i * 0.14,
+        startR: 6 + i * 4,
+        endR: 44 + i * 18,
+        lineWidth: 2.2 - i * 0.6,
+        color: primary,
+        accentColor: secondary,
+        withFill: i === 0
+      });
+    }
+    for (let i = 0; i < 12; i++) {
+      const ang = rand(0, Math.PI * 2);
+      const spd = rand(52, 138);
+      out.push({
+        kind: 'droplet',
+        x: x + Math.cos(ang) * rand(4, 10),
+        y: y + Math.sin(ang) * rand(4, 10),
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - rand(18, 42),
+        age: 0,
+        life: rand(0.32, 0.58),
+        radius: rand(1.6, 3.8),
+        color: i % 3 === 0 ? secondary : primary
+      });
+    }
+    return out;
+  }
+
+  if (effect === 'lightning_arc') {
+    const boltColor =
+      tone === 'error'
+        ? isDark
+          ? '#fca5a5'
+          : '#dc2626'
+        : tone === 'teal'
+          ? isDark
+            ? '#a5f3fc'
+            : '#0891b2'
+          : isDark
+            ? '#e9d5ff'
+            : '#7c3aed';
+    const glowColor =
+      tone === 'error'
+        ? '#ef4444'
+        : isDark
+          ? '#22d3ee'
+          : '#06b6d4';
+    out.push({
+      kind: 'plasma_ring',
+      x,
+      y,
+      age: 0,
+      delay: 0,
+      life: 0.28,
+      startR: 6,
+      endR: 38,
+      lineWidth: 1.8,
+      color: glowColor
+    });
+    const boltCount = 4;
+    for (let b = 0; b < boltCount; b++) {
+      const baseAng = (Math.PI * 2 * b) / boltCount + rand(-0.45, 0.45);
+      const totalLen = rand(34, 58);
+      const segs = 5;
+      const pts: Array<{ x: number; y: number }> = [{ x, y }];
+      for (let s = 1; s <= segs; s++) {
+        const ratio = s / segs;
+        const jitter = s === segs ? 0 : rand(-10, 10);
+        const px = x + Math.cos(baseAng) * totalLen * ratio - Math.sin(baseAng) * jitter;
+        const py = y + Math.sin(baseAng) * totalLen * ratio + Math.cos(baseAng) * jitter;
+        pts.push({ x: px, y: py });
+      }
+      out.push({
+        kind: 'bolt',
+        points: pts,
+        age: 0,
+        life: rand(0.16, 0.26),
+        width: rand(1.4, 2.2),
+        color: boltColor,
+        glowColor
+      });
+    }
+    return out;
+  }
+
   // cyber_matrix
   const matPalette =
     tone === 'error'
@@ -850,6 +1034,27 @@ export const KeyEffectCanvas = forwardRef<KeyEffectCanvasHandle, KeyEffectCanvas
               ctx.fillStyle = grad;
             }
             ctx.fillRect(p.x - p.w * 0.5, p.y - p.h * 0.5, p.w, p.h);
+            ctx.restore();
+          } else if (p.kind === 'bolt') {
+            const alpha = (1 - t) * (t < 0.2 ? 1 : 0.85);
+            ctx.save();
+            ctx.globalCompositeOperation = isDark ? 'lighter' : 'source-over';
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            for (let k = 0; k < p.points.length; k++) {
+              const pt = p.points[k];
+              if (k === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
+            }
+            ctx.globalAlpha = alpha * 0.45;
+            ctx.strokeStyle = p.glowColor;
+            ctx.lineWidth = p.width * 2.6;
+            ctx.stroke();
+            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = p.width;
+            ctx.stroke();
             ctx.restore();
           } else if (p.kind === 'scanbar') {
             const halfW = p.halfWidth * (0.4 + 0.8 * easeOutCubic(t));

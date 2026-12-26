@@ -440,11 +440,23 @@ describe('SoundEngine', () => {
       mockEngine.playKeyClick(false);
       assert.equal(oscStarts, 0);
 
-      // Once running, synthesis fires cleanly across all 5 profiles (including marble & tactile)
+      // Once running, synthesis fires cleanly across all 8 profiles
       ctxState = 'running';
-      assert.deepEqual(ALL_SOUND_PROFILES, ['thock', 'click', 'soft', 'marble', 'tactile']);
+      assert.deepEqual(ALL_SOUND_PROFILES, [
+        'thock',
+        'click',
+        'soft',
+        'marble',
+        'tactile',
+        'typewriter',
+        'creamy',
+        'crystal'
+      ]);
       assert.equal(normalizeSoundProfile('marble'), 'marble');
       assert.equal(normalizeSoundProfile('tactile'), 'tactile');
+      assert.equal(normalizeSoundProfile('typewriter'), 'typewriter');
+      assert.equal(normalizeSoundProfile('creamy'), 'creamy');
+      assert.equal(normalizeSoundProfile('crystal'), 'crystal');
       assert.equal(normalizeSoundProfile('unknown-pack'), 'thock');
 
       mockEngine.playKeyClick(false); // thock: 1 osc
@@ -452,10 +464,16 @@ describe('SoundEngine', () => {
       mockEngine.playKeyClick(false); // marble: 2 oscs (resonant pop + sub-thump)
       mockEngine.setProfile('tactile');
       mockEngine.playKeyClick(true); // tactile: 2 oscs (early snap + bottom-out)
+      mockEngine.setProfile('typewriter');
+      mockEngine.playKeyClick(false); // typewriter: 2 oscs (platen ping + body)
+      mockEngine.setProfile('creamy');
+      mockEngine.playKeyClick(false); // creamy: 2 oscs
+      mockEngine.setProfile('crystal');
+      mockEngine.playKeyClick(false); // crystal: 2 oscs
       mockEngine.playBackspace(); // 1 osc
       mockEngine.playErrorThud(); // 1 osc
       mockEngine.playLineComplete(); // 2 chime notes
-      assert.equal(oscStarts, 9);
+      assert.equal(oscStarts, 15);
 
       // Disabling suspends the active AudioContext
       mockEngine.setEnabled(false);

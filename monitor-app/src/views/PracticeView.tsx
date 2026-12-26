@@ -74,7 +74,10 @@ const SOUND_PROFILE_LABELS: Record<SoundProfile, string> = {
   click: '清脆',
   soft: '轻柔',
   marble: '麻将音',
-  tactile: '茶轴'
+  tactile: '茶轴',
+  typewriter: '打字机',
+  creamy: '麻薯',
+  crystal: '冰晶'
 };
 
 const STAGE_SHORT_LABELS: readonly string[] = [
@@ -119,14 +122,30 @@ interface ReplayStageContext {
 }
 
 function normalizeDeskTheme(id: string | undefined): DeskThemeId {
-  if (id === 'matcha' || id === 'graphite' || id === 'sunset' || id === 'porcelain') {
+  if (
+    id === 'matcha' ||
+    id === 'graphite' ||
+    id === 'sunset' ||
+    id === 'lavender' ||
+    id === 'ocean' ||
+    id === 'sakura' ||
+    id === 'porcelain'
+  ) {
     return id;
   }
   return 'porcelain';
 }
 
 function normalizeHandMaterial(id: string | undefined): HandMaterialId {
-  if (id === 'aurora' || id === 'ember' || id === 'obsidian_gold' || id === 'frost') {
+  if (
+    id === 'aurora' ||
+    id === 'ember' ||
+    id === 'obsidian_gold' ||
+    id === 'jade_glass' ||
+    id === 'rose_quartz' ||
+    id === 'cobalt_neon' ||
+    id === 'frost'
+  ) {
     return id;
   }
   return 'frost';
@@ -138,7 +157,10 @@ function normalizeKeyEffect(id: string | undefined): KeyEffectId {
     id === 'spark_firework' ||
     id === 'plasma_ring' ||
     id === 'sakura_petals' ||
-    id === 'cyber_matrix'
+    id === 'cyber_matrix' ||
+    id === 'starlight_burst' ||
+    id === 'ink_splash' ||
+    id === 'lightning_arc'
   ) {
     return id;
   }
@@ -2110,7 +2132,11 @@ export function PracticeView({
             {!activeExam && prefs.autoMode && activeBank && (
               <span className="pv-bank-badge">{activeBank.name}</span>
             )}
-            {coachTip && <span className="pv-stage-label pv-stage-tip">· {coachTip}</span>}
+            {coachTip && (
+              <span className="pv-stage-label pv-stage-tip" title={coachTip}>
+                · {coachTip}
+              </span>
+            )}
           </span>
           <span className="tabular pv-line-count">
             {sessionItems.length > 0 ? `${currentIndex + 1} / ${sessionItems.length}` : ''}

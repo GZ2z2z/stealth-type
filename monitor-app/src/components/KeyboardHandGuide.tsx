@@ -200,7 +200,10 @@ function normalizeKeyEffect(id: string | undefined): KeyEffectId {
     id === 'spark_firework' ||
     id === 'plasma_ring' ||
     id === 'sakura_petals' ||
-    id === 'cyber_matrix'
+    id === 'cyber_matrix' ||
+    id === 'starlight_burst' ||
+    id === 'ink_splash' ||
+    id === 'lightning_arc'
   ) {
     return id;
   }

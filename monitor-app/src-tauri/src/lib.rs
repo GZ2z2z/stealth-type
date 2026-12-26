@@ -517,6 +517,11 @@ pub fn run() {
                 }
             });
 
+            // Warm gzipped wordbank pools off the UI thread so first tab opens stay instant.
+            thread::spawn(|| {
+                pools::warm_all_pools();
+            });
+
             show_main_window(&handle);
             Ok(())
         })

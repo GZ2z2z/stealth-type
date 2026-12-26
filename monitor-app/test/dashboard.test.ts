@@ -41,6 +41,7 @@ import {
   countUnclaimedGrowth,
   countUnclaimedAchievements,
   formatRankLabel,
+  formatTodayGrowthResetHint,
   KEY_EFFECT_IDS,
   normalizeKeyEffect,
   formatDateTime,
@@ -502,8 +503,9 @@ test('rank titles stay distinct and shortcut badges partition all unclaimed rewa
   });
   const p = getPreviewProgression();
   assert.equal(countUnclaimedGrowth(p) + countUnclaimedAchievements(p), p.unclaimedCount);
-  assert.equal(p.achievements.length, 30);
-  assert.equal(new Set(p.achievements.map((a) => a.id)).size, 30);
+  assert.equal(p.achievements.length, 46);
+  assert.equal(new Set(p.achievements.map((a) => a.id)).size, 46);
+  assert.equal(p.rewards.length, 39);
 });
 
 test('key effects require purchase and the selected one survives view reloads', () => {
@@ -547,4 +549,18 @@ test('promotion requires all mixed prompts, RP, speed and accuracy, granting rew
   assert.equal(result.progression.rank.tierId, 'diamond');
   assert.equal(result.coinsAwarded, 220);
   assert.equal(submitPreviewRankExam(submission).xpAwarded, 0);
+});
+
+test('growth reset hint and streak shield bundle work cleanly', () => {
+  const now = new Date(2026, 11, 26, 16, 20, 0).getTime();
+  const earlierToday = new Date(2026, 11, 26, 13, 59, 34).getTime();
+  const yesterday = new Date(2026, 11, 25, 22, 10, 0).getTime();
+  assert.equal(formatTodayGrowthResetHint(earlierToday, now), '自 13:59 重置起');
+  assert.equal(formatTodayGrowthResetHint(yesterday, now), null);
+  assert.equal(formatTodayGrowthResetHint(0, now), null);
+
+  const before = getPreviewProgression();
+  const after = purchasePreviewRewardItem('streak_shield_bundle');
+  assert.equal(after.streakShields, before.streakShields + 3);
+  assert.equal(after.coins, before.coins - 480);
 });

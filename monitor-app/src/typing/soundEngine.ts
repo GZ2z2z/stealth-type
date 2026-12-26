@@ -6,7 +6,10 @@ export const ALL_SOUND_PROFILES: readonly SoundProfile[] = [
   'click',
   'soft',
   'marble',
-  'tactile'
+  'tactile',
+  'typewriter',
+  'creamy',
+  'crystal'
 ];
 
 interface ProfileParams {
@@ -160,6 +163,99 @@ const PROFILE_PARAMS: Record<SoundProfile, ProfileParams> = {
       decay: 0.011,
       wave: 'sine'
     }
+  },
+  // 复古打字机 — crisp metallic strike + brief platen ping
+  typewriter: {
+    noiseFreq: 4100,
+    noiseSpread: 420,
+    spaceNoiseFreq: 1700,
+    noiseQ: 3.6,
+    noiseGain: 0.085,
+    spaceNoiseGain: 0.095,
+    noiseDecay: 0.022,
+    bodyFreq: 520,
+    bodySpread: 55,
+    bodyEndFreq: 240,
+    spaceBodyFreq: 260,
+    spaceBodyEndFreq: 130,
+    bodyGain: 0.036,
+    spaceBodyGain: 0.052,
+    bodyDecay: 0.024,
+    bodyWave: 'square',
+    accent: {
+      delayS: 0.004,
+      freq: 1480,
+      spread: 110,
+      endFreq: 1020,
+      spaceFreq: 880,
+      spaceEndFreq: 560,
+      gain: 0.022,
+      spaceGain: 0.028,
+      decay: 0.032,
+      wave: 'triangle'
+    }
+  },
+  // 糯米麻薯轴 — velvety creamy linear bottom-out, deep and mellow
+  creamy: {
+    noiseFreq: 1720,
+    noiseSpread: 190,
+    spaceNoiseFreq: 820,
+    noiseQ: 2.3,
+    noiseGain: 0.055,
+    spaceNoiseGain: 0.072,
+    noiseDecay: 0.024,
+    bodyFreq: 185,
+    bodySpread: 18,
+    bodyEndFreq: 84,
+    spaceBodyFreq: 122,
+    spaceBodyEndFreq: 66,
+    bodyGain: 0.062,
+    spaceBodyGain: 0.082,
+    bodyDecay: 0.04,
+    bodyWave: 'sine',
+    accent: {
+      delayS: 0,
+      freq: 520,
+      spread: 45,
+      endFreq: 310,
+      spaceFreq: 340,
+      spaceEndFreq: 195,
+      gain: 0.032,
+      spaceGain: 0.04,
+      decay: 0.022,
+      wave: 'triangle'
+    }
+  },
+  // 冰晶微光轴 — bright crystalline overtone + crisp quick release
+  crystal: {
+    noiseFreq: 3750,
+    noiseSpread: 320,
+    spaceNoiseFreq: 1620,
+    noiseQ: 4.2,
+    noiseGain: 0.058,
+    spaceNoiseGain: 0.07,
+    noiseDecay: 0.015,
+    bodyFreq: 330,
+    bodySpread: 32,
+    bodyEndFreq: 145,
+    spaceBodyFreq: 195,
+    spaceBodyEndFreq: 98,
+    bodyGain: 0.038,
+    spaceBodyGain: 0.054,
+    bodyDecay: 0.025,
+    bodyWave: 'sine',
+    accent: {
+      delayS: 0,
+      freq: 1920,
+      spread: 140,
+      endFreq: 1260,
+      spaceFreq: 1120,
+      spaceEndFreq: 720,
+      gain: 0.028,
+      spaceGain: 0.032,
+      decay: 0.028,
+      wave: 'sine'
+    }
   }
 };
 
@@ -172,8 +268,8 @@ function clampVolume(v: number): number {
 }
 
 export function normalizeSoundProfile(p: unknown): SoundProfile {
-  if (p === 'click' || p === 'soft' || p === 'thock' || p === 'marble' || p === 'tactile') {
-    return p;
+  if (typeof p === 'string' && (ALL_SOUND_PROFILES as readonly string[]).includes(p)) {
+    return p as SoundProfile;
   }
   return 'thock';
 }

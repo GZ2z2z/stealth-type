@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { RankEmblem } from '../components/RankEmblem';
 import type { NavTab, ProgressionOverview, QuestItem, RankTierId } from '../types';
-import { formatPercent, formatRankLabel } from '../utils/dashboard';
+import { formatPercent, formatRankLabel, formatTodayGrowthResetHint } from '../utils/dashboard';
 
 interface ProgressionViewProps {
   data: ProgressionOverview | null;
@@ -130,6 +130,17 @@ export function ProgressionView({
           </div>
           <span className="quest-progress-text">
             {Math.min(q.current, q.target).toLocaleString()} / {q.target.toLocaleString()} {q.unit}
+            {q.id === 'daily_keys' && (() => {
+              const resetHint = formatTodayGrowthResetHint(data.growthStartedAt);
+              return resetHint ? (
+                <span
+                  className="quest-reset-note"
+                  title="每日任务自成长重置时刻起重新统计，次日 00:00 与今日目标自动对齐。"
+                >
+                  {resetHint}
+                </span>
+              ) : null;
+            })()}
           </span>
           <span className="quest-reward-meta">
             +{q.xpReward} XP · +{q.coinReward} 积分

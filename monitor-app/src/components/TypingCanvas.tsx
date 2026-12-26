@@ -213,18 +213,23 @@ const ZhStackedLine = memo(function ZhStackedLine({
           : 'pending';
         const isPunct = col.kind === 'punct';
         // Treat English words, digits, and ASCII punctuation (where display === keys, e.g. '=')
-        // as centered inline tokens rather than awkwardly duplicating or pushing to the bottom row.
+        // as inline baseline tokens rather than stacking duplicate top/bottom glyphs.
         const isInlineAscii =
           col.kind === 'en' ||
           col.kind === 'num' ||
           (isPunct && col.displayChar === col.keyChars.join(''));
+        // Render full-width Chinese punctuation (。，！？；：、) cleanly on the single typing
+        // baseline instead of stacking a large upper circle above a tiny floating ASCII dot.
+        const isInlineFullPunct = isPunct && !isInlineAscii;
+        const hideUpperGlyph = isInlineAscii || isInlineFullPunct;
 
         return (
           <div
             key={key}
-            className={`st-zh-col${isPunct && !isInlineAscii ? ' is-punct' : ''}${isInlineAscii ? ' is-inline' : ''} col-${colStatus}`}
+            className={`st-zh-col${isInlineFullPunct ? ' is-punct' : ''}${isInlineAscii ? ' is-inline' : ''} col-${colStatus}`}
+            title={isInlineFullPunct ? `标点按键：${col.keyChars.join('')}` : undefined}
           >
-            {!isInlineAscii && (
+            {!hideUpperGlyph && (
               <span className="st-zh-hanzi">{col.displayChar}</span>
             )}
             <span className="st-zh-pinyin">
@@ -235,9 +240,11 @@ const ZhStackedLine = memo(function ZhStackedLine({
                 // True blind-pinyin: when showPinyin is false, do NOT reveal pending letters (including at cursor).
                 const shouldShowPinyin =
                   col.kind !== 'zh' || showPinyin || st !== 'pending';
-                const expectedGlyph = showPinyin
-                  ? (col.pinyinDisplay[kOffset] ?? expectedCh)
-                  : expectedCh;
+                const expectedGlyph = isInlineFullPunct
+                  ? col.displayChar
+                  : showPinyin
+                    ? (col.pinyinDisplay[kOffset] ?? expectedCh)
+                    : expectedCh;
                 const wrongBadge =
                   st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
 

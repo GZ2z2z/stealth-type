@@ -516,7 +516,15 @@ interface HandMaterialLook {
 }
 
 function normalizeHandMaterial(id: HandMaterialId | string | undefined): HandMaterialId {
-  if (id === 'aurora' || id === 'ember' || id === 'obsidian_gold' || id === 'frost') {
+  if (
+    id === 'aurora' ||
+    id === 'ember' ||
+    id === 'obsidian_gold' ||
+    id === 'jade_glass' ||
+    id === 'rose_quartz' ||
+    id === 'cobalt_neon' ||
+    id === 'frost'
+  ) {
     return id;
   }
   return 'frost';
@@ -597,6 +605,114 @@ function getHandMaterialLook(
           rimColor: '#8f310c',
           rimStrength: 0.7,
           rimAlphaBoost: 0.35,
+          rimEmissive: false
+        };
+  }
+
+  if (mat === 'jade_glass') {
+    return isDark
+      ? {
+          baseColor: '#2f9e75',
+          roughness: 0.2,
+          metalness: 0.14,
+          clearcoat: 0.86,
+          clearcoatRoughness: 0.14,
+          opacity: 0.34,
+          activeColor: '#56e39f',
+          activeTintStrength: 0.82,
+          activeEmissive: 0.42,
+          activeAlphaBoost: 0.34,
+          rimColor: '#a7f3d0',
+          rimStrength: 0.8,
+          rimAlphaBoost: 0.38,
+          rimEmissive: true
+        }
+      : {
+          baseColor: '#69c29f',
+          roughness: 0.22,
+          metalness: 0.06,
+          clearcoat: 0.8,
+          clearcoatRoughness: 0.16,
+          opacity: 0.3,
+          activeColor: '#10b981',
+          activeTintStrength: 0.84,
+          activeEmissive: 0.18,
+          activeAlphaBoost: 0.34,
+          rimColor: '#047857',
+          rimStrength: 0.72,
+          rimAlphaBoost: 0.36,
+          rimEmissive: false
+        };
+  }
+
+  if (mat === 'rose_quartz') {
+    return isDark
+      ? {
+          baseColor: '#d98fa8',
+          roughness: 0.24,
+          metalness: 0.12,
+          clearcoat: 0.82,
+          clearcoatRoughness: 0.15,
+          opacity: 0.32,
+          activeColor: '#ff79b0',
+          activeTintStrength: 0.85,
+          activeEmissive: 0.46,
+          activeAlphaBoost: 0.35,
+          rimColor: '#fbcfe8',
+          rimStrength: 0.78,
+          rimAlphaBoost: 0.38,
+          rimEmissive: true
+        }
+      : {
+          baseColor: '#e6a8be',
+          roughness: 0.26,
+          metalness: 0.05,
+          clearcoat: 0.76,
+          clearcoatRoughness: 0.18,
+          opacity: 0.29,
+          activeColor: '#e11d74',
+          activeTintStrength: 0.84,
+          activeEmissive: 0.2,
+          activeAlphaBoost: 0.34,
+          rimColor: '#9d174d',
+          rimStrength: 0.7,
+          rimAlphaBoost: 0.35,
+          rimEmissive: false
+        };
+  }
+
+  if (mat === 'cobalt_neon') {
+    return isDark
+      ? {
+          baseColor: '#2563eb',
+          roughness: 0.18,
+          metalness: 0.3,
+          clearcoat: 0.92,
+          clearcoatRoughness: 0.12,
+          opacity: 0.36,
+          activeColor: '#38bdf8',
+          activeTintStrength: 0.88,
+          activeEmissive: 0.56,
+          activeAlphaBoost: 0.36,
+          rimColor: '#7dd3fc',
+          rimStrength: 0.9,
+          rimAlphaBoost: 0.42,
+          rimEmissive: true
+        }
+      : {
+          baseColor: '#4f7de0',
+          roughness: 0.22,
+          metalness: 0.2,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.15,
+          opacity: 0.31,
+          activeColor: '#0284c7',
+          activeTintStrength: 0.86,
+          activeEmissive: 0.22,
+          activeAlphaBoost: 0.34,
+          rimColor: '#1d4ed8',
+          rimStrength: 0.78,
+          rimAlphaBoost: 0.38,
           rimEmissive: false
         };
   }
@@ -1578,6 +1694,15 @@ export function Hand3DOverlay({
       if (mat === 'obsidian_gold') {
         rimLight.color.set('#ffe4a3');
         rimLight.intensity = isDark ? 1.65 : 1.25;
+      } else if (mat === 'cobalt_neon') {
+        rimLight.color.set('#7dd3fc');
+        rimLight.intensity = isDark ? 1.7 : 1.25;
+      } else if (mat === 'jade_glass') {
+        rimLight.color.set('#a7f3d0');
+        rimLight.intensity = isDark ? 1.58 : 1.16;
+      } else if (mat === 'rose_quartz') {
+        rimLight.color.set('#fbcfe8');
+        rimLight.intensity = isDark ? 1.55 : 1.14;
       } else if (mat === 'aurora') {
         rimLight.color.set('#a8f5ec');
         rimLight.intensity = isDark ? 1.55 : 1.15;

@@ -45,7 +45,10 @@ export const KEY_EFFECT_IDS: readonly KeyEffectId[] = [
   'spark_firework',
   'plasma_ring',
   'sakura_petals',
-  'cyber_matrix'
+  'cyber_matrix',
+  'starlight_burst',
+  'ink_splash',
+  'lightning_arc'
 ];
 
 export function normalizeKeyEffect(raw: unknown): KeyEffectId {
@@ -173,6 +176,24 @@ export function countUnclaimedProgression(prog: ProgressionOverview | null | und
     return 0;
   }
   return countUnclaimedGrowth(prog) + countUnclaimedAchievements(prog);
+}
+
+export function formatTodayGrowthResetHint(
+  growthStartedAt: number | null | undefined,
+  nowMs = Date.now()
+): string | null {
+  if (!growthStartedAt || !Number.isFinite(growthStartedAt) || growthStartedAt <= 0) {
+    return null;
+  }
+  const now = new Date(nowMs);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (growthStartedAt <= startOfToday || growthStartedAt > nowMs + 60_000) {
+    return null;
+  }
+  const d = new Date(growthStartedAt);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `自 ${hh}:${mm} 重置起`;
 }
 
 export function formatRankLabel(rank: Pick<RankInfo, 'tierName' | 'division' | 'title'>): {

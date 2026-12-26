@@ -32,21 +32,36 @@ import {
   type AppUpdateState
 } from './utils/updater';
 
-const PracticeView = lazy(() => import('./views/PracticeView').then((m) => ({ default: m.PracticeView })));
-const OverviewView = lazy(() => import('./views/OverviewView').then((m) => ({ default: m.OverviewView })));
-const ProgressionView = lazy(() =>
-  import('./views/ProgressionView').then((m) => ({ default: m.ProgressionView }))
-);
-const AchievementsView = lazy(() =>
-  import('./views/AchievementsView').then((m) => ({ default: m.AchievementsView }))
-);
-const ShopView = lazy(() => import('./views/ShopView').then((m) => ({ default: m.ShopView })));
-const FingersKeysView = lazy(() =>
-  import('./views/FingersKeysView').then((m) => ({ default: m.FingersKeysView }))
-);
-const WordbanksView = lazy(() => import('./views/WordbanksView').then((m) => ({ default: m.WordbanksView })));
-const HistoryView = lazy(() => import('./views/HistoryView').then((m) => ({ default: m.HistoryView })));
-const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
+const loadPracticeView = () => import('./views/PracticeView').then((m) => ({ default: m.PracticeView }));
+const loadOverviewView = () => import('./views/OverviewView').then((m) => ({ default: m.OverviewView }));
+const loadProgressionView = () => import('./views/ProgressionView').then((m) => ({ default: m.ProgressionView }));
+const loadAchievementsView = () => import('./views/AchievementsView').then((m) => ({ default: m.AchievementsView }));
+const loadShopView = () => import('./views/ShopView').then((m) => ({ default: m.ShopView }));
+const loadFingersKeysView = () => import('./views/FingersKeysView').then((m) => ({ default: m.FingersKeysView }));
+const loadWordbanksView = () => import('./views/WordbanksView').then((m) => ({ default: m.WordbanksView }));
+const loadHistoryView = () => import('./views/HistoryView').then((m) => ({ default: m.HistoryView }));
+const loadSettingsView = () => import('./views/SettingsView').then((m) => ({ default: m.SettingsView }));
+
+const PracticeView = lazy(loadPracticeView);
+const OverviewView = lazy(loadOverviewView);
+const ProgressionView = lazy(loadProgressionView);
+const AchievementsView = lazy(loadAchievementsView);
+const ShopView = lazy(loadShopView);
+const FingersKeysView = lazy(loadFingersKeysView);
+const WordbanksView = lazy(loadWordbanksView);
+const HistoryView = lazy(loadHistoryView);
+const SettingsView = lazy(loadSettingsView);
+
+const IDLE_VIEW_PREFETCHERS = [
+  loadProgressionView,
+  loadAchievementsView,
+  loadShopView,
+  loadWordbanksView,
+  loadFingersKeysView,
+  loadHistoryView,
+  loadSettingsView,
+  loadPracticeView
+] as const;
 
 function ViewLoadingFallback() {
   return (
@@ -67,6 +82,44 @@ export function App() {
     scroll.current?.scrollTo(0, 0);
     if (tab === 'practice') setPracticeMounted(true);
   }, [tab]);
+
+  // Silently warm lazy view chunks during browser idle time so first tab switches feel instant.
+  useEffect(() => {
+    let cancelled = false;
+    let index = 0;
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || index >= IDLE_VIEW_PREFETCHERS.length) return;
+      const run = () => {
+        if (cancelled || index >= IDLE_VIEW_PREFETCHERS.length) return;
+        const loader = IDLE_VIEW_PREFETCHERS[index++];
+        void loader().catch(() => undefined);
+        scheduleNext();
+      };
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(run, { timeout: 1200 });
+      } else {
+        timerId = window.setTimeout(run, 180);
+      }
+    };
+
+    timerId = window.setTimeout(scheduleNext, 700);
+    return () => {
+      cancelled = true;
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, []);
 
   const [overviewRange, setOverviewRange] = useState<number>(30);
   const [fingerRange, setFingerRange] = useState<number | null>(30);

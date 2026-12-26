@@ -1458,8 +1458,7 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
         name: "全面测试".to_string(),
         mode: "mixed".to_string(),
         item_count: 20,
-        description: "跨全库随机抽样（词池/名言/诗词/中英混排/代码/数符/Shift），出具诊断报告"
-            .to_string(),
+        description: "跨全库随机抽样 · 综合诊断".to_string(),
         layer: Some("dynamic".to_string()),
         has_gloss: Some(true),
     });

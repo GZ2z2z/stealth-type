@@ -90,6 +90,18 @@ pub fn zh_poetry() -> &'static [ZhPoetryEntry] {
     CACHE.get_or_init(|| decompress_json(ZH_POETRY_GZ))
 }
 
+/// Decompress all 7 embedded `.json.gz` wordbank pools on a background thread
+/// so the first open of WordbanksView or PracticeView never stalls on gzip parsing.
+pub fn warm_all_pools() {
+    let _ = en_pool();
+    let _ = en_ngrams();
+    let _ = en_dev();
+    let _ = zh_pool();
+    let _ = zh_idioms();
+    let _ = en_quotes();
+    let _ = zh_poetry();
+}
+
 static SEED_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 pub struct SimpleRng(u64);
@@ -861,7 +873,7 @@ pub fn build_full_benchmark(
         name: "全面测试".to_string(),
         mode: "mixed".to_string(),
         items,
-        description: Some("跨全库随机抽样（词池/名言/诗词/中英混排/代码/数符/Shift），出具综合诊断报告".to_string()),
+        description: Some("跨全库随机抽样 · 综合诊断".to_string()),
     }
 }
 

@@ -205,7 +205,15 @@ export type HintMode = 'always' | 'smart' | 'off';
 
 export type SpeedUnit = 'cpm' | 'wpm';
 
-export type SoundProfile = 'thock' | 'click' | 'soft' | 'marble' | 'tactile';
+export type SoundProfile =
+  | 'thock'
+  | 'click'
+  | 'soft'
+  | 'marble'
+  | 'tactile'
+  | 'typewriter'
+  | 'creamy'
+  | 'crystal';
 
 export type KeyEffectId =
   | 'none'
@@ -213,13 +221,36 @@ export type KeyEffectId =
   | 'spark_firework'
   | 'plasma_ring'
   | 'sakura_petals'
-  | 'cyber_matrix';
+  | 'cyber_matrix'
+  | 'starlight_burst'
+  | 'ink_splash'
+  | 'lightning_arc';
 
-export type HandMaterialId = 'frost' | 'aurora' | 'ember' | 'obsidian_gold';
+export type HandMaterialId =
+  | 'frost'
+  | 'aurora'
+  | 'ember'
+  | 'obsidian_gold'
+  | 'jade_glass'
+  | 'rose_quartz'
+  | 'cobalt_neon';
 
-export type DeskThemeId = 'porcelain' | 'matcha' | 'graphite' | 'sunset';
+export type DeskThemeId =
+  | 'porcelain'
+  | 'matcha'
+  | 'graphite'
+  | 'sunset'
+  | 'lavender'
+  | 'ocean'
+  | 'sakura';
 
-export type RankFrameId = 'default' | 'ember_ring' | 'teal_prism' | 'obsidian_crown';
+export type RankFrameId =
+  | 'default'
+  | 'ember_ring'
+  | 'teal_prism'
+  | 'obsidian_crown'
+  | 'frost_halo'
+  | 'phoenix_wings';
 
 export type RankTierId =
   | 'bronze'
@@ -425,6 +456,7 @@ export interface ProgressionOverview {
   streakDays: number;
   bestStreakDays: number;
   streakShields: number;
+  growthStartedAt?: number;
   checkedInToday: boolean;
   checkinCycleDay: number;
   checkinWeek: CheckinDayStatus[];

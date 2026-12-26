@@ -26,34 +26,50 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Icon Mapping (30 unique Color SVGs):
-- ach_speed_100.svg        <- High voltage/Color/high_voltage_color.svg
-- ach_speed_180.svg        <- Comet/Color/comet_color.svg
-- ach_speed_260.svg        <- Rocket/Color/rocket_color.svg
-- ach_speed_350.svg        <- Fire/Color/fire_color.svg
-- ach_speed_450.svg        <- Crown/Color/crown_color.svg
-- ach_acc_perfect_1.svg    <- Bullseye/Color/bullseye_color.svg
-- ach_acc_98_5.svg         <- Check mark button/Color/check_mark_button_color.svg
-- ach_acc_98_20.svg        <- Crystal ball/Color/crystal_ball_color.svg
-- ach_acc_career_95.svg    <- Shield/Color/shield_color.svg
-- ach_acc_streak_5.svg     <- Sparkles/Color/sparkles_color.svg
-- ach_streak_first.svg     <- Calendar/Color/calendar_color.svg
-- ach_streak_3.svg         <- Seedling/Color/seedling_color.svg
-- ach_streak_7.svg         <- Glowing star/Color/glowing_star_color.svg
-- ach_streak_14.svg        <- 1st place medal/Color/1st_place_medal_color.svg
-- ach_streak_30.svg        <- Trophy/Color/trophy_color.svg
-- ach_daily_3000.svg       <- Keyboard/Color/keyboard_color.svg
-- ach_finger_pinky.svg     <- Magic wand/Color/magic_wand_color.svg
-- ach_finger_lshift.svg    <- Up arrow/Color/up_arrow_color.svg
-- ach_finger_rshift.svg    <- Joystick/Color/joystick_color.svg
-- ach_finger_num.svg       <- Abacus/Color/abacus_color.svg
-- ach_finger_all9.svg      <- Hand with fingers splayed/Default/Color/hand_with_fingers_splayed_color_default.svg
-- ach_bank_4.svg           <- Open book/Color/open_book_color.svg
-- ach_bank_8.svg           <- Books/Color/books_color.svg
-- ach_bank_12.svg          <- Compass/Color/compass_color.svg
-- ach_bank_16.svg          <- Gem stone/Color/gem_stone_color.svg
-- ach_bank_bilingual.svg   <- Globe showing asia-australia/Color/globe_showing_asia-australia_color.svg
-- ach_spec_night_owl.svg   <- Owl/Color/owl_color.svg
-- ach_spec_early_bird.svg  <- Sunrise/Color/sunrise_color.svg
-- ach_spec_double_goal.svg <- Party popper/Color/party_popper_color.svg
-- ach_spec_dual_end.svg    <- Laptop/Color/laptop_color.svg
+Icon Mapping (46 unique Color SVGs):
+- ach_speed_100.svg            <- High voltage/Color/high_voltage_color.svg
+- ach_speed_180.svg            <- Comet/Color/comet_color.svg
+- ach_speed_260.svg            <- Rocket/Color/rocket_color.svg
+- ach_speed_350.svg            <- Fire/Color/fire_color.svg
+- ach_speed_450.svg            <- Crown/Color/crown_color.svg
+- ach_speed_550.svg            <- Collision/Color/collision_color.svg
+- ach_speed_avg_240.svg        <- Airplane/Color/airplane_color.svg
+- ach_acc_perfect_1.svg        <- Bullseye/Color/bullseye_color.svg
+- ach_acc_98_5.svg             <- Check mark button/Color/check_mark_button_color.svg
+- ach_acc_98_20.svg            <- Crystal ball/Color/crystal_ball_color.svg
+- ach_acc_career_95.svg        <- Shield/Color/shield_color.svg
+- ach_acc_streak_5.svg         <- Sparkles/Color/sparkles_color.svg
+- ach_acc_perfect_10.svg       <- Star/Color/star_color.svg
+- ach_acc_perfect_50.svg       <- Military medal/Color/military_medal_color.svg
+- ach_acc_streak_10.svg        <- Dizzy/Color/dizzy_color.svg
+- ach_streak_first.svg         <- Calendar/Color/calendar_color.svg
+- ach_streak_3.svg             <- Seedling/Color/seedling_color.svg
+- ach_streak_7.svg             <- Glowing star/Color/glowing_star_color.svg
+- ach_streak_14.svg            <- 1st place medal/Color/1st_place_medal_color.svg
+- ach_streak_30.svg            <- Trophy/Color/trophy_color.svg
+- ach_streak_60.svg            <- Evergreen tree/Color/evergreen_tree_color.svg
+- ach_daily_3000.svg           <- Keyboard/Color/keyboard_color.svg
+- ach_daily_5000.svg           <- Battery/Color/battery_color.svg
+- ach_daily_10000.svg          <- Volcano/Color/volcano_color.svg
+- ach_finger_pinky.svg         <- Magic wand/Color/magic_wand_color.svg
+- ach_finger_lshift.svg        <- Up arrow/Color/up_arrow_color.svg
+- ach_finger_rshift.svg        <- Joystick/Color/joystick_color.svg
+- ach_finger_num.svg           <- Abacus/Color/abacus_color.svg
+- ach_finger_all9.svg          <- Hand with fingers splayed/Default/Color/hand_with_fingers_splayed_color_default.svg
+- ach_finger_sym_pure.svg      <- Puzzle piece/Color/puzzle_piece_color.svg
+- ach_finger_all9_500.svg      <- Musical keyboard/Color/musical_keyboard_color.svg
+- ach_bank_4.svg               <- Open book/Color/open_book_color.svg
+- ach_bank_8.svg               <- Books/Color/books_color.svg
+- ach_bank_12.svg              <- Compass/Color/compass_color.svg
+- ach_bank_16.svg              <- Gem stone/Color/gem_stone_color.svg
+- ach_bank_bilingual.svg       <- Globe showing asia-australia/Color/globe_showing_asia-australia_color.svg
+- ach_bank_poetry.svg          <- Scroll/Color/scroll_color.svg
+- ach_bank_dev.svg             <- Hammer and wrench/Color/hammer_and_wrench_color.svg
+- ach_bank_benchmark.svg       <- Bar chart/Color/bar_chart_color.svg
+- ach_bank_24.svg              <- World map/Color/world_map_color.svg
+- ach_spec_night_owl.svg       <- Owl/Color/owl_color.svg
+- ach_spec_early_bird.svg      <- Sunrise/Color/sunrise_color.svg
+- ach_spec_double_goal.svg     <- Party popper/Color/party_popper_color.svg
+- ach_spec_dual_end.svg        <- Laptop/Color/laptop_color.svg
+- ach_spec_weekend_warrior.svg <- Video game/Color/video_game_color.svg
+- ach_spec_collector.svg       <- Wrapped gift/Color/wrapped_gift_color.svg

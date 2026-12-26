@@ -27,6 +27,7 @@ import {
   formatFixed,
   formatPercent,
   formatRankLabel,
+  formatTodayGrowthResetHint,
   hasOverviewRangeActivity,
   normalizeKeyEffect,
   resolvePrescriptionTargetBank,
@@ -289,6 +290,17 @@ export function OverviewView({
                         <span className="mini-quest-title">{q.title}</span>
                         <span className="mini-quest-sub tabular">
                           {Math.min(q.current, q.target).toLocaleString()} / {q.target.toLocaleString()} {q.unit}
+                          {q.id === 'daily_keys' && (() => {
+                            const resetHint = formatTodayGrowthResetHint(progression?.growthStartedAt);
+                            return resetHint ? (
+                              <span
+                                className="mini-quest-note"
+                                title="今日总览包含今日 00:00 起的全部击键；每日任务自成长重置时刻起重新统计，次日 00:00 自动对齐。"
+                              >
+                                {resetHint}
+                              </span>
+                            ) : null;
+                          })()}
                         </span>
                       </div>
                       {q.claimed ? (

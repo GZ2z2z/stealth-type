@@ -113,6 +113,42 @@
   --st-desk-border: rgba(255, 120, 69, 0.24);
 }
 
+.pv-lower[data-desk="lavender"] {
+  --st-desk-dot: rgba(124, 92, 196, 0.12);
+  --st-desk-bg: linear-gradient(135deg, rgba(249, 246, 255, 0.94) 0%, rgba(240, 234, 252, 0.9) 55%, rgba(247, 244, 255, 0.94) 100%);
+  --st-desk-border: rgba(139, 92, 246, 0.22);
+}
+
+[data-theme="dark"] .pv-lower[data-desk="lavender"] {
+  --st-desk-dot: rgba(167, 139, 250, 0.12);
+  --st-desk-bg: linear-gradient(135deg, rgba(25, 22, 34, 0.95) 0%, rgba(19, 17, 27, 0.97) 100%);
+  --st-desk-border: rgba(167, 139, 250, 0.24);
+}
+
+.pv-lower[data-desk="ocean"] {
+  --st-desk-dot: rgba(14, 116, 144, 0.12);
+  --st-desk-bg: linear-gradient(135deg, rgba(242, 250, 255, 0.94) 0%, rgba(226, 243, 252, 0.9) 55%, rgba(240, 249, 255, 0.94) 100%);
+  --st-desk-border: rgba(14, 165, 233, 0.22);
+}
+
+[data-theme="dark"] .pv-lower[data-desk="ocean"] {
+  --st-desk-dot: rgba(56, 189, 248, 0.12);
+  --st-desk-bg: linear-gradient(135deg, rgba(16, 25, 34, 0.95) 0%, rgba(13, 19, 27, 0.97) 100%);
+  --st-desk-border: rgba(56, 189, 248, 0.24);
+}
+
+.pv-lower[data-desk="sakura"] {
+  --st-desk-dot: rgba(219, 70, 128, 0.11);
+  --st-desk-bg: linear-gradient(135deg, rgba(255, 245, 249, 0.95) 0%, rgba(254, 232, 241, 0.9) 55%, rgba(255, 246, 250, 0.94) 100%);
+  --st-desk-border: rgba(244, 114, 182, 0.24);
+}
+
+[data-theme="dark"] .pv-lower[data-desk="sakura"] {
+  --st-desk-dot: rgba(244, 114, 182, 0.12);
+  --st-desk-bg: linear-gradient(135deg, rgba(33, 21, 28, 0.95) 0%, rgba(23, 17, 22, 0.97) 100%);
+  --st-desk-border: rgba(244, 114, 182, 0.24);
+}
+
 /* ---------- Animations ---------- */
 
 @keyframes st-line-in {
@@ -692,6 +728,10 @@
 .pv-stage-tip {
   color: var(--text-muted);
   font-weight: 400;
+  max-width: 36ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pv-root .pv-bank-badge {
@@ -798,9 +838,9 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  width: min(100%, 920px);
+  width: min(100%, 1080px);
   margin-block: auto;
-  gap: 12px;
+  gap: 10px;
   padding-bottom: 4px;
   transition: opacity 200ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
@@ -841,8 +881,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  column-gap: 7px;
-  row-gap: 12px;
+  column-gap: 3px;
+  row-gap: 8px;
   width: 100%;
   transition:
     opacity 240ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1)),
@@ -850,19 +890,19 @@
 }
 
 .st-zh-line.is-preview.preview-1 {
-  opacity: 0.68;
+  opacity: 0.56;
 }
 
 .st-zh-line.is-preview.preview-2 {
-  opacity: 0.44;
+  opacity: 0.38;
 }
 
 [data-theme="dark"] .st-zh-line.is-preview.preview-1 {
-  opacity: 0.74;
+  opacity: 0.62;
 }
 
 [data-theme="dark"] .st-zh-line.is-preview.preview-2 {
-  opacity: 0.5;
+  opacity: 0.42;
 }
 
 .st-zh-col {
@@ -870,9 +910,9 @@
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  min-width: 22px;
-  padding: 2px 4px 5px;
-  border-radius: 8px;
+  min-width: 18px;
+  padding: 2px 2px 4px;
+  border-radius: 7px;
   border: 1px solid transparent;
   transition:
     background-color 150ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1)),
@@ -880,30 +920,36 @@
 }
 
 .st-zh-col.is-punct {
-  min-width: 16px;
-  padding: 2px 3px 5px;
+  min-width: 14px;
+  padding: 2px 1.5px 4px;
+  justify-content: flex-end;
+}
+
+.st-zh-col.is-punct .st-zh-pinyin {
+  font-size: clamp(16px, 1.55vw, 19px);
+  line-height: 1.2;
 }
 
 .st-zh-col.is-inline {
-  justify-content: center;
-  align-self: stretch;
-  padding: 4px 6px 5px;
+  justify-content: flex-end;
+  padding: 2px 4px 4px;
 }
 
 .st-zh-col.is-inline .st-zh-pinyin {
   font-family: var(--st-font-studio);
-  font-size: clamp(18px, 1.85vw, 22px);
+  font-size: clamp(16px, 1.55vw, 19px);
   font-weight: 400;
+  line-height: 1.22;
   letter-spacing: 0.01em;
 }
 
 .st-zh-col.is-space {
-  min-width: 14px;
-  padding: 2px 2px 5px;
+  min-width: 12px;
+  padding: 2px 2px 4px;
 }
 
 .st-zh-col.is-space .st-zh-pinyin-char {
-  min-width: 0.85ch;
+  min-width: 0.8ch;
 }
 
 .st-zh-col.col-active,
@@ -920,9 +966,9 @@
 
 .st-zh-hanzi {
   font-family: var(--st-font-studio);
-  font-size: clamp(19px, 2.0vw, 25px);
+  font-size: clamp(18px, 1.8vw, 22px);
   font-weight: 400;
-  line-height: 1.22;
+  line-height: 1.2;
   letter-spacing: 0.01em;
   color: var(--st-hanzi-pending);
   margin-bottom: 2px;
@@ -944,10 +990,10 @@
   justify-content: center;
   gap: 0.5px;
   font-family: var(--st-font-studio);
-  font-size: clamp(15px, 1.55vw, 19px);
+  font-size: clamp(14px, 1.35vw, 17px);
   font-weight: 400;
   line-height: 1.22;
-  letter-spacing: 0.012em;
+  letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
 }
 

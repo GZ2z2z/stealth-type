@@ -800,72 +800,109 @@ function createInitialPreviewProgression(): ProgressionOverview {
       { id: 'ms_streak_30', claimKey: 'milestone:ms_streak_30', title: '月度铁人', description: '最高连续打卡 30 天', current: 21, target: 30, unit: '天', xpReward: 500, coinReward: 240, unlocked: false, claimed: false },
       { id: 'ms_banks_8', claimKey: 'milestone:ms_banks_8', title: '半数词库', description: '体验 8 套不同词库', current: 11, target: 8, unit: '套', xpReward: 180, coinReward: 80, unlocked: true, claimed: true },
       { id: 'ms_banks_16', claimKey: 'milestone:ms_banks_16', title: '全库大师', description: '体验全部 16 套内置词库', current: 11, target: 16, unit: '套', xpReward: 420, coinReward: 200, unlocked: false, claimed: false },
-      { id: 'ms_lines_500', claimKey: 'milestone:ms_lines_500', title: '五百整行', description: '累计完成 500 行练习', current: 218, target: 500, unit: '行', xpReward: 320, coinReward: 150, unlocked: false, claimed: false }
+      { id: 'ms_lines_100', claimKey: 'milestone:ms_lines_100', title: '百行积淀', description: '累计完成 100 行练习', current: 218, target: 100, unit: '行', xpReward: 180, coinReward: 75, unlocked: true, claimed: true },
+      { id: 'ms_lines_500', claimKey: 'milestone:ms_lines_500', title: '五百整行', description: '累计完成 500 行练习', current: 218, target: 500, unit: '行', xpReward: 420, coinReward: 180, unlocked: false, claimed: false },
+      { id: 'ms_lines_1000', claimKey: 'milestone:ms_lines_1000', title: '千行大成', description: '累计完成 1,000 行练习', current: 218, target: 1000, unit: '行', xpReward: 860, coinReward: 360, unlocked: false, claimed: false },
+      { id: 'ms_perfect_25', claimKey: 'milestone:ms_perfect_25', title: '二十五行零误', description: '累计完成 25 行 100% 零失误练习', current: 18, target: 25, unit: '行', xpReward: 460, coinReward: 190, unlocked: false, claimed: false },
+      { id: 'ms_streak_14', claimKey: 'milestone:ms_streak_14', title: '十四日持之以恒', description: '最高连续打卡 14 天', current: 21, target: 14, unit: '天', xpReward: 420, coinReward: 175, unlocked: true, claimed: true },
+      { id: 'ms_streak_60', claimKey: 'milestone:ms_streak_60', title: '六十日键坛常青', description: '最高连续打卡 60 天', current: 21, target: 60, unit: '天', xpReward: 1600, coinReward: 680, unlocked: false, claimed: false },
+      { id: 'ms_banks_24', claimKey: 'milestone:ms_banks_24', title: '二十四库博学者', description: '完成 24 套不同内置或扩展词库', current: 11, target: 24, unit: '套', xpReward: 720, coinReward: 300, unlocked: false, claimed: false }
     ],
-    // Exact 30 canonical achievement IDs matching Rust progression.rs & public/icons/achievements/*.svg
+    // Exact 46 canonical achievement IDs matching Rust progression.rs & public/icons/achievements/*.svg
     achievements: [
       { id: 'ach_speed_100', claimKey: 'achievement:ach_speed_100', category: 'speed', rarity: 'common', title: '速度起步', description: '单行速度达到 100 CPM', icon: 'gauge', current: 312, target: 100, unlocked: true, claimed: true, xpReward: 60, coinReward: 25 },
       { id: 'ach_speed_180', claimKey: 'achievement:ach_speed_180', category: 'speed', rarity: 'common', title: '行云初现', description: '单行速度达到 180 CPM', icon: 'zap', current: 312, target: 180, unlocked: true, claimed: true, xpReward: 110, coinReward: 45 },
       { id: 'ach_speed_260', claimKey: 'achievement:ach_speed_260', category: 'speed', rarity: 'rare', title: '疾风指影', description: '单行速度达到 260 CPM', icon: 'wind', current: 312, target: 260, unlocked: true, claimed: false, xpReward: 200, coinReward: 80 },
       { id: 'ach_speed_350', claimKey: 'achievement:ach_speed_350', category: 'speed', rarity: 'epic', title: '音速键盘', description: '单行速度达到 350 CPM', icon: 'flame', current: 312, target: 350, unlocked: false, claimed: false, xpReward: 360, coinReward: 150 },
       { id: 'ach_speed_450', claimKey: 'achievement:ach_speed_450', category: 'speed', rarity: 'legendary', title: '无影神手', description: '单行速度达到 450 CPM', icon: 'crown', current: 312, target: 450, unlocked: false, claimed: false, xpReward: 640, coinReward: 280 },
+      { id: 'ach_speed_550', claimKey: 'achievement:ach_speed_550', category: 'speed', rarity: 'legendary', title: '破界闪电', description: '单行速度达到 550 CPM', icon: 'zap', current: 312, target: 550, unlocked: false, claimed: false, xpReward: 880, coinReward: 380 },
+      { id: 'ach_speed_avg_240', claimKey: 'achievement:ach_speed_avg_240', category: 'speed', rarity: 'epic', title: '巡航高速', description: '累计 ≥ 20 行且生涯均速 ≥ 240 CPM', icon: 'plane', current: 224, target: 240, unlocked: false, claimed: false, xpReward: 420, coinReward: 180 },
       { id: 'ach_acc_perfect_1', claimKey: 'achievement:ach_acc_perfect_1', category: 'accuracy', rarity: 'common', title: '零失误起手', description: '完成 1 行 100% 一次准确率练习', icon: 'target', current: 18, target: 1, unlocked: true, claimed: true, xpReward: 70, coinReward: 30 },
       { id: 'ach_acc_98_5', claimKey: 'achievement:ach_acc_98_5', category: 'accuracy', rarity: 'common', title: '精准控键', description: '累计完成 5 行准确率 ≥ 98% 的练习', icon: 'check-circle', current: 14, target: 5, unlocked: true, claimed: true, xpReward: 120, coinReward: 50 },
       { id: 'ach_acc_98_20', claimKey: 'achievement:ach_acc_98_20', category: 'accuracy', rarity: 'rare', title: '稳定输出', description: '累计完成 20 行准确率 ≥ 98% 的练习', icon: 'crosshair', current: 14, target: 20, unlocked: false, claimed: false, xpReward: 240, coinReward: 95 },
       { id: 'ach_acc_career_95', claimKey: 'achievement:ach_acc_career_95', category: 'accuracy', rarity: 'epic', title: '精密仪轨', description: '累计完成 ≥ 20 行且生涯一次准确率 ≥ 95%', icon: 'shield-check', current: 96, target: 95, unlocked: true, claimed: true, xpReward: 340, coinReward: 140 },
       { id: 'ach_acc_streak_5', claimKey: 'achievement:ach_acc_streak_5', category: 'accuracy', rarity: 'legendary', title: '连贯零误', description: '连续 5 行达成 100% 零失误冲刺', icon: 'sparkles', current: 3, target: 5, unlocked: false, claimed: false, xpReward: 520, coinReward: 220 },
+      { id: 'ach_acc_perfect_10', claimKey: 'achievement:ach_acc_perfect_10', category: 'accuracy', rarity: 'rare', title: '十次完美', description: '累计完成 10 行 100% 零失误练习', icon: 'star', current: 10, target: 10, unlocked: true, claimed: false, xpReward: 220, coinReward: 90 },
+      { id: 'ach_acc_perfect_50', claimKey: 'achievement:ach_acc_perfect_50', category: 'accuracy', rarity: 'epic', title: '五十行无瑕', description: '累计完成 50 行 100% 零失误练习', icon: 'medal', current: 18, target: 50, unlocked: false, claimed: false, xpReward: 480, coinReward: 210 },
+      { id: 'ach_acc_streak_10', claimKey: 'achievement:ach_acc_streak_10', category: 'accuracy', rarity: 'legendary', title: '十连零误神迹', description: '连续 10 行达成 100% 零失误冲刺', icon: 'sparkles', current: 3, target: 10, unlocked: false, claimed: false, xpReward: 850, coinReward: 360 },
       { id: 'ach_streak_first', claimKey: 'achievement:ach_streak_first', category: 'streak', rarity: 'common', title: '初次打卡', description: '完成你的第一次每日签到打卡', icon: 'calendar-check', current: 14, target: 1, unlocked: true, claimed: true, xpReward: 50, coinReward: 20 },
       { id: 'ach_streak_3', claimKey: 'achievement:ach_streak_3', category: 'streak', rarity: 'common', title: '三日成习', description: '历史最长连续练习达到 3 天', icon: 'flame', current: 21, target: 3, unlocked: true, claimed: true, xpReward: 90, coinReward: 35 },
       { id: 'ach_streak_7', claimKey: 'achievement:ach_streak_7', category: 'streak', rarity: 'rare', title: '七日自律', description: '历史最长连续练习达到 7 天', icon: 'award', current: 21, target: 7, unlocked: true, claimed: true, xpReward: 180, coinReward: 75 },
       { id: 'ach_streak_14', claimKey: 'achievement:ach_streak_14', category: 'streak', rarity: 'epic', title: '双周恒心', description: '历史最长连续练习达到 14 天', icon: 'medal', current: 21, target: 14, unlocked: true, claimed: true, xpReward: 340, coinReward: 140 },
       { id: 'ach_streak_30', claimKey: 'achievement:ach_streak_30', category: 'streak', rarity: 'legendary', title: '月度常青', description: '历史最长连续练习达到 30 天', icon: 'trophy', current: 21, target: 30, unlocked: false, claimed: false, xpReward: 680, coinReward: 300 },
+      { id: 'ach_streak_60', claimKey: 'achievement:ach_streak_60', category: 'streak', rarity: 'legendary', title: '两月如一日', description: '历史最长连续练习达到 60 天', icon: 'trophy', current: 21, target: 60, unlocked: false, claimed: false, xpReward: 1100, coinReward: 480 },
       { id: 'ach_daily_3000', claimKey: 'achievement:ach_daily_3000', category: 'streak', rarity: 'rare', title: '单日三千键', description: '单日累计击键达到 3,000 次', icon: 'keyboard', current: 3420, target: 3000, unlocked: true, claimed: true, xpReward: 220, coinReward: 90 },
+      { id: 'ach_daily_5000', claimKey: 'achievement:ach_daily_5000', category: 'streak', rarity: 'epic', title: '单日五千键', description: '单日累计击键达到 5,000 次', icon: 'battery', current: 3420, target: 5000, unlocked: false, claimed: false, xpReward: 360, coinReward: 150 },
+      { id: 'ach_daily_10000', claimKey: 'achievement:ach_daily_10000', category: 'streak', rarity: 'legendary', title: '单日万键狂潮', description: '单日累计击键达到 10,000 次', icon: 'flame', current: 3420, target: 10000, unlocked: false, claimed: false, xpReward: 720, coinReward: 320 },
       { id: 'ach_finger_pinky', claimKey: 'achievement:ach_finger_pinky', category: 'finger', rarity: 'rare', title: '右小指征服者', description: '在「右小指符号」完成 5 行且准确率 ≥ 92%', icon: 'hand', current: 4, target: 5, unlocked: false, claimed: false, xpReward: 180, coinReward: 75 },
       { id: 'ach_finger_lshift', claimKey: 'achievement:ach_finger_lshift', category: 'finger', rarity: 'rare', title: '左 Shift 掌控', description: '在「左 Shift」完成 5 行且准确率 ≥ 92%', icon: 'arrow-up-circle', current: 5, target: 5, unlocked: true, claimed: true, xpReward: 180, coinReward: 75 },
       { id: 'ach_finger_rshift', claimKey: 'achievement:ach_finger_rshift', category: 'finger', rarity: 'rare', title: '右 Shift 掌控', description: '在「右 Shift」完成 5 行且准确率 ≥ 92%', icon: 'arrow-up-circle', current: 3, target: 5, unlocked: false, claimed: false, xpReward: 180, coinReward: 75 },
       { id: 'ach_finger_num', claimKey: 'achievement:ach_finger_num', category: 'finger', rarity: 'rare', title: '顶排盲打大师', description: '在「纯数字」完成 5 行且准确率 ≥ 94%', icon: 'hash', current: 5, target: 5, unlocked: true, claimed: true, xpReward: 190, coinReward: 80 },
       { id: 'ach_finger_all9', claimKey: 'achievement:ach_finger_all9', category: 'finger', rarity: 'epic', title: '全指觉醒', description: '全部 9 根主击键手指均累计 ≥ 50 次敲击', icon: 'fingerprint', current: 9, target: 9, unlocked: true, claimed: true, xpReward: 280, coinReward: 120 },
+      { id: 'ach_finger_sym_pure', claimKey: 'achievement:ach_finger_sym_pure', category: 'finger', rarity: 'rare', title: '符号盲打达人', description: '在「纯符号」完成 5 行且准确率 ≥ 92%', icon: 'puzzle', current: 3, target: 5, unlocked: false, claimed: false, xpReward: 190, coinReward: 80 },
+      { id: 'ach_finger_all9_500', claimKey: 'achievement:ach_finger_all9_500', category: 'finger', rarity: 'legendary', title: '十指均臻化境', description: '全部 9 根主击键手指均累计 ≥ 500 次敲击', icon: 'keyboard', current: 6, target: 9, unlocked: false, claimed: false, xpReward: 580, coinReward: 240 },
       { id: 'ach_bank_4', claimKey: 'achievement:ach_bank_4', category: 'wordbank', rarity: 'common', title: '词库初探', description: '完成 4 套不同内置词库', icon: 'book-open', current: 11, target: 4, unlocked: true, claimed: true, xpReward: 80, coinReward: 30 },
       { id: 'ach_bank_8', claimKey: 'achievement:ach_bank_8', category: 'wordbank', rarity: 'rare', title: '博闻强识', description: '完成 8 套不同内置词库', icon: 'layers', current: 11, target: 8, unlocked: true, claimed: true, xpReward: 180, coinReward: 75 },
       { id: 'ach_bank_12', claimKey: 'achievement:ach_bank_12', category: 'wordbank', rarity: 'epic', title: '全能键客', description: '完成 12 套不同内置词库', icon: 'compass', current: 11, target: 12, unlocked: false, claimed: false, xpReward: 320, coinReward: 130 },
       { id: 'ach_bank_16', claimKey: 'achievement:ach_bank_16', category: 'wordbank', rarity: 'legendary', title: '词库大满贯', description: '16 套内置词库全部通关', icon: 'gem', current: 11, target: 16, unlocked: false, claimed: false, xpReward: 600, coinReward: 260 },
       { id: 'ach_bank_bilingual', claimKey: 'achievement:ach_bank_bilingual', category: 'wordbank', rarity: 'rare', title: '中英双修', description: '中文类与英文类词库各完成至少 10 行', icon: 'languages', current: 20, target: 20, unlocked: true, claimed: true, xpReward: 200, coinReward: 85 },
+      { id: 'ach_bank_poetry', claimKey: 'achievement:ach_bank_poetry', category: 'wordbank', rarity: 'rare', title: '诗韵指尖', description: '在诗词成语类词库累计完成 10 行', icon: 'scroll', current: 6, target: 10, unlocked: false, claimed: false, xpReward: 200, coinReward: 85 },
+      { id: 'ach_bank_dev', claimKey: 'achievement:ach_bank_dev', category: 'wordbank', rarity: 'rare', title: '码上生花', description: '在代码/技术类词库累计完成 15 行', icon: 'wrench', current: 11, target: 15, unlocked: false, claimed: false, xpReward: 220, coinReward: 90 },
+      { id: 'ach_bank_benchmark', claimKey: 'achievement:ach_bank_benchmark', category: 'wordbank', rarity: 'epic', title: '全能体检官', description: '在「全面测试」中完成至少 20 题', icon: 'bar-chart', current: 0, target: 20, unlocked: false, claimed: false, xpReward: 260, coinReward: 110 },
+      { id: 'ach_bank_24', claimKey: 'achievement:ach_bank_24', category: 'wordbank', rarity: 'legendary', title: '词海漫游者', description: '体验 24 套不同词库（含 12 万词扩展词池）', icon: 'map', current: 11, target: 24, unlocked: false, claimed: false, xpReward: 660, coinReward: 280 },
       { id: 'ach_spec_night_owl', claimKey: 'achievement:ach_spec_night_owl', category: 'hidden', rarity: 'rare', title: '深夜敲击者', description: '在 23:00–04:59 深夜时段完成至少 1 行练习', icon: 'moon', current: 1, target: 1, unlocked: true, claimed: false, xpReward: 150, coinReward: 65 },
       { id: 'ach_spec_early_bird', claimKey: 'achievement:ach_spec_early_bird', category: 'hidden', rarity: 'rare', title: '晨间唤醒者', description: '在 05:00–07:59 清晨时段完成至少 1 行练习', icon: 'sunrise', current: 0, target: 1, unlocked: false, claimed: false, xpReward: 150, coinReward: 65 },
       { id: 'ach_spec_double_goal', claimKey: 'achievement:ach_spec_double_goal', category: 'hidden', rarity: 'epic', title: '双倍超额', description: '单日击键达到每日目标的 200%', icon: 'rocket', current: 3420, target: 3000, unlocked: true, claimed: true, xpReward: 280, coinReward: 120 },
-      { id: 'ach_spec_dual_end', claimKey: 'achievement:ach_spec_dual_end', category: 'hidden', rarity: 'epic', title: '双端联动', description: '同时在 VS Code 插件与桌面端 Studio 完成练习', icon: 'link', current: 2, target: 2, unlocked: true, claimed: true, xpReward: 300, coinReward: 130 }
+      { id: 'ach_spec_dual_end', claimKey: 'achievement:ach_spec_dual_end', category: 'hidden', rarity: 'epic', title: '双端联动', description: '同时在 VS Code 插件与桌面端 Studio 完成练习', icon: 'link', current: 2, target: 2, unlocked: true, claimed: true, xpReward: 300, coinReward: 130 },
+      { id: 'ach_spec_weekend_warrior', claimKey: 'achievement:ach_spec_weekend_warrior', category: 'hidden', rarity: 'rare', title: '周末不停键', description: '在周六或周日累计完成至少 20 行练习', icon: 'gamepad', current: 12, target: 20, unlocked: false, claimed: false, xpReward: 240, coinReward: 100 },
+      { id: 'ach_spec_collector', claimKey: 'achievement:ach_spec_collector', category: 'hidden', rarity: 'epic', title: '典藏鉴赏家', description: '在键力商店累计解锁 6 件外观或特效', icon: 'gift', current: 0, target: 6, unlocked: false, claimed: false, xpReward: 380, coinReward: 160 }
     ],
     rewards: [
-      // 6 persistent keystroke effects
+      // 9 persistent keystroke effects
       { id: 'none', category: 'key_effect', name: '极简纯净', description: '零粒子干扰，专注纯机械触底手感', costCoins: 0, unlocked: true, equipped: true, previewToken: 'none' },
       { id: 'aqua_ripple', category: 'key_effect', name: '清泉水波纹', description: '三重青碧水纹柔润扩散，轻盈清澈', costCoins: 220, unlocked: false, equipped: false, previewToken: 'aqua_ripple' },
       { id: 'spark_firework', category: 'key_effect', name: '余烬烟花', description: '暖金炽橙火花四溅拖尾，微光绽放', costCoins: 260, unlocked: false, equipped: false, previewToken: 'spark_firework' },
       { id: 'plasma_ring', category: 'key_effect', name: '霓虹冲击波', description: '双色高能震波环叠加六芒星芒闪烁', costCoins: 340, unlocked: false, equipped: false, previewToken: 'plasma_ring' },
       { id: 'sakura_petals', category: 'key_effect', name: '落樱微风', description: '柔粉樱瓣摇曳翻转飘散，温润诗意', costCoins: 380, unlocked: false, equipped: false, previewToken: 'sakura_petals' },
       { id: 'cyber_matrix', category: 'key_effect', name: '代码光粒', description: '青翠光束与微矩阵方块垂直升腾', costCoins: 420, unlocked: false, equipped: false, previewToken: 'cyber_matrix' },
-      // 4 3D hand materials
+      { id: 'starlight_burst', category: 'key_effect', name: '星河碎屑', description: '金蓝微星与流光闪烁散落，静谧绚烂', costCoins: 460, unlocked: false, equipped: false, previewToken: 'starlight_burst' },
+      { id: 'ink_splash', category: 'key_effect', name: '水墨晕染', description: '东方淡墨宣纸涟漪与飞墨水滴扩散', costCoins: 480, unlocked: false, equipped: false, previewToken: 'ink_splash' },
+      { id: 'lightning_arc', category: 'key_effect', name: '紫电雷弧', description: '锐利紫青折线电弧瞬时划过键帽', costCoins: 560, unlocked: false, equipped: false, previewToken: 'lightning_arc' },
+      // 7 3D hand materials
       { id: 'frost', category: 'hand_material', name: '默认霜白', description: '默认 3D 磨砂半透玻璃手部材质', costCoins: 0, unlocked: true, equipped: true, previewToken: 'frost' },
       { id: 'aurora', category: 'hand_material', name: '极光青璃', description: '清澈青绿冷光半透晶璃着色器', costCoins: 240, unlocked: false, equipped: false, previewToken: 'aurora' },
       { id: 'ember', category: 'hand_material', name: '熔岩炽橙', description: '暖橘烟熏玻璃与余烬边缘高光', costCoins: 360, unlocked: false, equipped: false, previewToken: 'ember' },
       { id: 'obsidian_gold', category: 'hand_material', name: '曜石流金', description: '黑曜石质感配合香槟金菲涅尔边光', costCoins: 520, unlocked: false, equipped: false, previewToken: 'obsidian_gold' },
-      // 4 desk themes
+      { id: 'jade_glass', category: 'hand_material', name: '温润翡翠', description: '清透玉质翠绿半透玻璃与柔润白边高光', costCoins: 320, unlocked: false, equipped: false, previewToken: 'jade_glass' },
+      { id: 'rose_quartz', category: 'hand_material', name: '绯樱粉晶', description: '浪漫玫瑰晶石质感与珠光樱粉菲涅尔边', costCoins: 400, unlocked: false, equipped: false, previewToken: 'rose_quartz' },
+      { id: 'cobalt_neon', category: 'hand_material', name: '钴蓝全息', description: '深海电光蓝全息镀膜与冰青锐利轮廓', costCoins: 580, unlocked: false, equipped: false, previewToken: 'cobalt_neon' },
+      // 7 desk themes
       { id: 'porcelain', category: 'desk_theme', name: '默认日光瓷白', description: '默认纯净机械工作室桌垫质感', costCoins: 0, unlocked: true, equipped: true, previewToken: 'porcelain' },
       { id: 'matcha', category: 'desk_theme', name: '静谧抹茶', description: '低饱和青岚点阵与温润键帽氛围', costCoins: 200, unlocked: false, equipped: false, previewToken: 'matcha' },
       { id: 'graphite', category: 'desk_theme', name: '极简石墨', description: '冷静建筑感工业灰点阵台面', costCoins: 280, unlocked: false, equipped: false, previewToken: 'graphite' },
       { id: 'sunset', category: 'desk_theme', name: '暖阳余烬', description: '浅暖霞光与琥珀微光渐变台面', costCoins: 420, unlocked: false, equipped: false, previewToken: 'sunset' },
-      // 5 sound packs
+      { id: 'lavender', category: 'desk_theme', name: '暮霭薰衣草', description: '淡雅雾紫柔光工作台，柔和放松', costCoins: 260, unlocked: false, equipped: false, previewToken: 'lavender' },
+      { id: 'ocean', category: 'desk_theme', name: '深海蔚蓝', description: '冷静湖蓝点阵与清冽海洋气息台面', costCoins: 340, unlocked: false, equipped: false, previewToken: 'ocean' },
+      { id: 'sakura', category: 'desk_theme', name: '绯樱雾粉', description: '柔和樱霞暖粉点阵台面，搭配落樱特效绝配', costCoins: 380, unlocked: false, equipped: false, previewToken: 'sakura' },
+      // 8 sound packs
       { id: 'thock', category: 'sound_pack', name: '沉闷闷响', description: '低频厚重客制化闷音轴体', costCoins: 0, unlocked: true, equipped: true, previewToken: 'thock' },
       { id: 'click', category: 'sound_pack', name: '清脆青轴', description: '明亮干脆金属发声片咔哒声', costCoins: 0, unlocked: true, equipped: false, previewToken: 'click' },
       { id: 'soft', category: 'sound_pack', name: '轻柔静音', description: '低噪办公环境阻尼静音轴体', costCoins: 0, unlocked: true, equipped: false, previewToken: 'soft' },
       { id: 'marble', category: 'sound_pack', name: '麻将音 HiFi', description: '清澈润耳石子感麻将音调校', costCoins: 300, unlocked: false, equipped: false, previewToken: 'marble' },
       { id: 'tactile', category: 'sound_pack', name: '提前段落茶轴', description: '双段微震触感与温润触底声', costCoins: 320, unlocked: false, equipped: false, previewToken: 'tactile' },
-      // 4 rank frames
+      { id: 'typewriter', category: 'sound_pack', name: '复古打字机', description: '清亮金属敲击与清脆纸辊回响感', costCoins: 280, unlocked: false, equipped: false, previewToken: 'typewriter' },
+      { id: 'creamy', category: 'sound_pack', name: '糯米麻薯轴', description: '温润绵密线性闷音，顺滑饱满无杂音', costCoins: 360, unlocked: false, equipped: false, previewToken: 'creamy' },
+      { id: 'crystal', category: 'sound_pack', name: '冰晶微光轴', description: '晶莹剔透高频泛音与清冽短促触底声', costCoins: 400, unlocked: false, equipped: false, previewToken: 'crystal' },
+      // 6 rank frames
       { id: 'default', category: 'rank_frame', name: '标准段位徽章', description: '经典多切面金属盾形徽章', costCoins: 0, unlocked: true, equipped: true, previewToken: 'default' },
       { id: 'ember_ring', category: 'rank_frame', name: '余烬光环', description: '暖橙鎏光描边与呼吸微光', costCoins: 260, unlocked: false, equipped: false, previewToken: 'ember_ring' },
       { id: 'teal_prism', category: 'rank_frame', name: '青棱晶体', description: '冷青精密棱镜折射边框', costCoins: 380, unlocked: false, equipped: false, previewToken: 'teal_prism' },
       { id: 'obsidian_crown', category: 'rank_frame', name: '宗师鎏金冠', description: '顶阶黑曜金纹高光徽章框', costCoins: 680, unlocked: false, equipped: false, previewToken: 'obsidian_crown' },
-      // 1 consumable
-      { id: 'streak_shield', category: 'consumable', name: '连胜保护卡 +1', description: '断签日自动触发，守护连续打卡天数', costCoins: 180, unlocked: true, equipped: false, repeatable: true, previewToken: 'streak_shield' }
+      { id: 'frost_halo', category: 'rank_frame', name: '冰霜圣环', description: '双层晶蓝雪光圆环，冷静优雅', costCoins: 320, unlocked: false, equipped: false, previewToken: 'frost_halo' },
+      { id: 'phoenix_wings', category: 'rank_frame', name: '赤凰羽翼', description: '绯金双翼环绕段位纹章，王者风范', costCoins: 780, unlocked: false, equipped: false, previewToken: 'phoenix_wings' },
+      // 2 consumables
+      { id: 'streak_shield', category: 'consumable', name: '连胜保护卡 +1', description: '断签日自动触发，守护连续打卡天数', costCoins: 180, unlocked: true, equipped: false, repeatable: true, previewToken: 'streak_shield' },
+      { id: 'streak_shield_bundle', category: 'consumable', name: '连胜保护卡 ×3 礼盒', description: '一次补充 3 张连胜保护卡，立省 60 积分', costCoins: 480, unlocked: true, equipped: false, repeatable: true, previewToken: 'streak_shield_bundle' }
     ],
     equipped: {
       handMaterial: 'frost',
@@ -970,8 +1007,8 @@ export function purchasePreviewRewardItem(itemId: string): ProgressionOverview {
     throw new Error(`键力积分不足（需要 ${item.costCoins}，当前 ${prog.coins}）`);
   }
   prog.coins -= item.costCoins;
-  if (item.id === 'streak_shield') {
-    prog.streakShields += 1;
+  if (item.id === 'streak_shield' || item.id === 'streak_shield_bundle') {
+    prog.streakShields += item.id === 'streak_shield_bundle' ? 3 : 1;
   } else {
     item.unlocked = true;
   }

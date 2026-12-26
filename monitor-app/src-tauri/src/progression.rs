@@ -284,8 +284,8 @@ struct RewardCatalogEntry {
     repeatable: bool,
 }
 
-const REWARD_CATALOG: [RewardCatalogEntry; 24] = [
-    // key_effect (6)
+const REWARD_CATALOG: [RewardCatalogEntry; 39] = [
+    // key_effect (9)
     RewardCatalogEntry {
         id: "none",
         category: "key_effect",
@@ -340,7 +340,34 @@ const REWARD_CATALOG: [RewardCatalogEntry; 24] = [
         preview_token: "cyber_matrix",
         repeatable: false,
     },
-    // hand_material (4)
+    RewardCatalogEntry {
+        id: "starlight_burst",
+        category: "key_effect",
+        name: "星河碎屑",
+        description: "金蓝微星与流光闪烁散落，静谧绚烂",
+        cost_coins: 460,
+        preview_token: "starlight_burst",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "ink_splash",
+        category: "key_effect",
+        name: "水墨晕染",
+        description: "东方淡墨宣纸涟漪与飞墨水滴扩散",
+        cost_coins: 480,
+        preview_token: "ink_splash",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "lightning_arc",
+        category: "key_effect",
+        name: "紫电雷弧",
+        description: "锐利紫青折线电弧瞬时划过键帽，极客张力十足",
+        cost_coins: 560,
+        preview_token: "lightning_arc",
+        repeatable: false,
+    },
+    // hand_material (7)
     RewardCatalogEntry {
         id: "frost",
         category: "hand_material",
@@ -377,7 +404,34 @@ const REWARD_CATALOG: [RewardCatalogEntry; 24] = [
         preview_token: "obsidian_gold",
         repeatable: false,
     },
-    // desk_theme (4)
+    RewardCatalogEntry {
+        id: "jade_glass",
+        category: "hand_material",
+        name: "温润翡翠",
+        description: "清透玉质翠绿半透玻璃与柔润白边高光",
+        cost_coins: 320,
+        preview_token: "jade_glass",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "rose_quartz",
+        category: "hand_material",
+        name: "绯樱粉晶",
+        description: "浪漫玫瑰晶石质感与珠光樱粉菲涅尔边",
+        cost_coins: 400,
+        preview_token: "rose_quartz",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "cobalt_neon",
+        category: "hand_material",
+        name: "钴蓝全息",
+        description: "深海电光蓝全息镀膜与冰青锐利轮廓",
+        cost_coins: 580,
+        preview_token: "cobalt_neon",
+        repeatable: false,
+    },
+    // desk_theme (7)
     RewardCatalogEntry {
         id: "porcelain",
         category: "desk_theme",
@@ -414,7 +468,34 @@ const REWARD_CATALOG: [RewardCatalogEntry; 24] = [
         preview_token: "sunset",
         repeatable: false,
     },
-    // sound_pack (5)
+    RewardCatalogEntry {
+        id: "lavender",
+        category: "desk_theme",
+        name: "暮霭薰衣草",
+        description: "淡雅雾紫柔光工作台，柔和放松",
+        cost_coins: 260,
+        preview_token: "lavender",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "ocean",
+        category: "desk_theme",
+        name: "深海蔚蓝",
+        description: "冷静湖蓝点阵与清冽海洋气息台面",
+        cost_coins: 340,
+        preview_token: "ocean",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "sakura",
+        category: "desk_theme",
+        name: "绯樱雾粉",
+        description: "柔和樱霞暖粉点阵台面，搭配落樱特效绝配",
+        cost_coins: 380,
+        preview_token: "sakura",
+        repeatable: false,
+    },
+    // sound_pack (8)
     RewardCatalogEntry {
         id: "thock",
         category: "sound_pack",
@@ -460,7 +541,34 @@ const REWARD_CATALOG: [RewardCatalogEntry; 24] = [
         preview_token: "tactile",
         repeatable: false,
     },
-    // rank_frame (4)
+    RewardCatalogEntry {
+        id: "typewriter",
+        category: "sound_pack",
+        name: "复古打字机",
+        description: "清亮金属敲击与清脆纸辊回响感",
+        cost_coins: 280,
+        preview_token: "typewriter",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "creamy",
+        category: "sound_pack",
+        name: "糯米麻薯轴",
+        description: "温润绵密线性闷音，顺滑饱满无杂音",
+        cost_coins: 360,
+        preview_token: "creamy",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "crystal",
+        category: "sound_pack",
+        name: "冰晶微光轴",
+        description: "晶莹剔透高频泛音与清冽短促触底声",
+        cost_coins: 400,
+        preview_token: "crystal",
+        repeatable: false,
+    },
+    // rank_frame (6)
     RewardCatalogEntry {
         id: "default",
         category: "rank_frame",
@@ -497,7 +605,25 @@ const REWARD_CATALOG: [RewardCatalogEntry; 24] = [
         preview_token: "obsidian_crown",
         repeatable: false,
     },
-    // consumable (1)
+    RewardCatalogEntry {
+        id: "frost_halo",
+        category: "rank_frame",
+        name: "冰霜圣环",
+        description: "双层晶蓝雪光圆环，冷静优雅",
+        cost_coins: 320,
+        preview_token: "frost_halo",
+        repeatable: false,
+    },
+    RewardCatalogEntry {
+        id: "phoenix_wings",
+        category: "rank_frame",
+        name: "赤凰羽翼",
+        description: "绯金双翼环绕段位纹章，王者风范",
+        cost_coins: 780,
+        preview_token: "phoenix_wings",
+        repeatable: false,
+    },
+    // consumable (2)
     RewardCatalogEntry {
         id: "streak_shield",
         category: "consumable",
@@ -505,6 +631,15 @@ const REWARD_CATALOG: [RewardCatalogEntry; 24] = [
         description: "漏打 1 天时在次日打卡自动抵扣，守住连续打卡记录（可重复兑换）",
         cost_coins: 180,
         preview_token: "streak_shield",
+        repeatable: true,
+    },
+    RewardCatalogEntry {
+        id: "streak_shield_bundle",
+        category: "consumable",
+        name: "连胜保护卡 ×3 礼盒",
+        description: "一次补充 3 张连胜保护卡，立省 60 积分（可重复兑换）",
+        cost_coins: 480,
+        preview_token: "streak_shield_bundle",
         repeatable: true,
     },
 ];
@@ -728,6 +863,7 @@ pub struct ProgressionOverview {
     pub streak_days: i64,
     pub best_streak_days: i64,
     pub streak_shields: i64,
+    pub growth_started_at: i64,
     pub checked_in_today: bool,
     pub checkin_cycle_day: i64,
     pub checkin_week: Vec<CheckinDayStatus>,
@@ -1031,19 +1167,31 @@ fn evaluate_progression_in_conn(
     let mut today_line_ks = 0i64;
     let mut today_precision_lines = 0i64;
     let mut today_weak_lines = 0i64;
+    let mut today_fast_180_lines = 0i64;
+    let mut today_banks: HashSet<String> = HashSet::new();
     let mut week_line_ks = 0i64;
+    let mut week_lines = 0i64;
+    let mut week_acc_98_lines = 0i64;
     let mut week_banks: HashSet<String> = HashSet::new();
     let mut week_dates: HashSet<String> = HashSet::new();
 
     let mut builtin_banks_completed: HashSet<String> = HashSet::new();
+    let mut all_banks_completed: HashSet<String> = HashSet::new();
     let mut zh_lines = 0i64;
     let mut en_lines = 0i64;
     let mut pinky_good_lines = 0i64;
+    let mut sym_pure_good_lines = 0i64;
     let mut lshift_good_lines = 0i64;
     let mut rshift_good_lines = 0i64;
     let mut num_good_lines = 0i64;
+    let mut poetry_lines = 0i64;
+    let mut dev_lines = 0i64;
+    let mut benchmark_lines = 0i64;
+    let mut weekend_lines = 0i64;
     let mut night_owl_lines = 0i64;
     let mut early_bird_lines = 0i64;
+    let mut lifetime_cpm_sum = 0.0f64;
+    let mut lifetime_cpm_count = 0i64;
 
     let mut day_line_ks: HashMap<String, i64> = HashMap::new();
     let mut effective_dates: HashSet<String> = HashSet::new();
@@ -1081,8 +1229,12 @@ fn evaluate_progression_in_conn(
             lines_total_ks += ks;
             lifetime_chars += chars;
             lifetime_corrected += corr;
-            if cpm.is_finite() && cpm > max_line_cpm {
-                max_line_cpm = cpm;
+            if cpm.is_finite() && cpm > 0.0 {
+                lifetime_cpm_sum += cpm;
+                lifetime_cpm_count += 1;
+                if cpm > max_line_cpm {
+                    max_line_cpm = cpm;
+                }
             }
             if acc >= 0.96 {
                 high_acc_lines_96 += 1;
@@ -1101,6 +1253,9 @@ fn evaluate_progression_in_conn(
                 cur_perfect_run = 0;
             }
 
+            if !bank_id.is_empty() {
+                all_banks_completed.insert(bank_id.clone());
+            }
             if is_builtin_bank(&bank_id) {
                 builtin_banks_completed.insert(bank_id.clone());
             }
@@ -1113,6 +1268,9 @@ fn evaluate_progression_in_conn(
             if bank_id == "pinky-symbols" && acc >= 0.92 {
                 pinky_good_lines += 1;
             }
+            if bank_id == "sym-pure" && acc >= 0.92 {
+                sym_pure_good_lines += 1;
+            }
             if bank_id == "left-shift" && acc >= 0.92 {
                 lshift_good_lines += 1;
             }
@@ -1121,6 +1279,25 @@ fn evaluate_progression_in_conn(
             }
             if bank_id == "num-pure" && acc >= 0.94 {
                 num_good_lines += 1;
+            }
+            if matches!(
+                bank_id.as_str(),
+                "zh-literature" | "zh-idioms" | "zh-tang-poetry" | "zh-song-ci" | "zh-poetry"
+            ) || bank_id.starts_with("zh-idiom") || bank_id.starts_with("zh-poet") {
+                poetry_lines += 1;
+            }
+            if matches!(bank_id.as_str(), "en-tech" | "zh-tech") || bank_id.starts_with("en-dev") {
+                dev_lines += 1;
+            }
+            if bank_id == "full-benchmark" {
+                benchmark_lines += 1;
+            }
+
+            if let Some(dt) = chrono::DateTime::from_timestamp_millis(ts) {
+                let local_dt = dt.with_timezone(&Local);
+                if matches!(local_dt.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun) {
+                    weekend_lines += 1;
+                }
             }
 
             if let Some(hour) = local_hour_from_ts(ts) {
@@ -1145,12 +1322,22 @@ fn evaluate_progression_in_conn(
                 if acc >= 0.96 {
                     today_precision_lines += 1;
                 }
+                if cpm.is_finite() && cpm >= 180.0 {
+                    today_fast_180_lines += 1;
+                }
+                if !bank_id.is_empty() {
+                    today_banks.insert(bank_id.clone());
+                }
                 if SPECIAL_DRILL_BANKS.contains(&bank_id.as_str()) {
                     today_weak_lines += 1;
                 }
             }
             if ts >= week_start {
                 week_line_ks += ks;
+                week_lines += 1;
+                if acc >= 0.98 {
+                    week_acc_98_lines += 1;
+                }
                 if !bank_id.is_empty() {
                     week_banks.insert(bank_id);
                 }
@@ -1209,6 +1396,7 @@ fn evaluate_progression_in_conn(
     }
 
     let mut active_main_fingers = 0i64;
+    let mut active_main_fingers_500 = 0i64;
     {
         let mut stmt = conn
             .prepare("SELECT finger, COUNT(*) FROM keystrokes WHERE ts >= ?1 GROUP BY finger")
@@ -1217,8 +1405,13 @@ fn evaluate_progression_in_conn(
             .query_map([start], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
             .map_err(|e| e.to_string())?;
         for (finger, cnt) in rows.flatten() {
-            if cnt >= 50 && MAIN_9_FINGERS.contains(&finger.as_str()) {
-                active_main_fingers += 1;
+            if MAIN_9_FINGERS.contains(&finger.as_str()) {
+                if cnt >= 50 {
+                    active_main_fingers += 1;
+                }
+                if cnt >= 500 {
+                    active_main_fingers_500 += 1;
+                }
             }
         }
     }
@@ -1551,9 +1744,35 @@ fn evaluate_progression_in_conn(
             30,
             Some("weak-drill"),
         ),
+        make_quest(
+            "daily_speed",
+            "daily",
+            &today_str,
+            "疾风冲刺",
+            "今日至少完成 1 行速度 ≥ 180 CPM 的练习",
+            today_fast_180_lines,
+            1,
+            "行",
+            75,
+            30,
+            None,
+        ),
+        make_quest(
+            "daily_variety",
+            "daily",
+            &today_str,
+            "多元词库热身",
+            "今日体验至少 2 套不同词库（词池/诗词/名言/代码等）",
+            today_banks.len() as i64,
+            2,
+            "套",
+            80,
+            35,
+            Some("full-benchmark"),
+        ),
     ];
 
-    // 8. Weekly Quests (3)
+    // 8. Weekly Quests (5)
     let weekly_quests = vec![
         make_quest(
             "weekly_days",
@@ -1594,6 +1813,32 @@ fn evaluate_progression_in_conn(
             80,
             None,
         ),
+        make_quest(
+            "weekly_perfect",
+            "weekly",
+            &week_str,
+            "本周精准连击",
+            "本自然周累计完成 5 行一次准确率 ≥ 98% 的练习",
+            week_acc_98_lines,
+            5,
+            "行",
+            240,
+            95,
+            None,
+        ),
+        make_quest(
+            "weekly_lines",
+            "weekly",
+            &week_str,
+            "本周五十行",
+            "本自然周累计完成 50 行练习",
+            week_lines,
+            50,
+            "行",
+            280,
+            115,
+            None,
+        ),
     ];
 
     // 9. Career Milestones (10)
@@ -1629,17 +1874,26 @@ fn evaluate_progression_in_conn(
     };
 
     let builtin_count = builtin_banks_completed.len() as i64;
+    let all_banks_count = all_banks_completed.len() as i64;
     let milestones = vec![
         make_milestone("ms_keys_1k", "初露锋芒 · 1,000 键", "生涯累计敲击 1,000 次有效按键", "keystrokes", total_keystrokes, 1_000, "键", 100, 40),
         make_milestone("ms_keys_10k", "指尖渐熟 · 1 万键", "生涯累计敲击 10,000 次有效按键", "keystrokes", total_keystrokes, 10_000, "键", 260, 100),
+        make_milestone("ms_keys_25k", "两万五千键进阶", "生涯累计敲击 25,000 次有效按键", "keystrokes", total_keystrokes, 25_000, "键", 360, 150),
         make_milestone("ms_keys_50k", "键盘常客 · 5 万键", "生涯累计敲击 50,000 次有效按键", "keystrokes", total_keystrokes, 50_000, "键", 520, 200),
         make_milestone("ms_keys_100k", "十万键里程碑", "生涯累计敲击 100,000 次有效按键", "keystrokes", total_keystrokes, 100_000, "键", 900, 360),
         make_milestone("ms_keys_250k", "二十五万键精进", "生涯累计敲击 250,000 次有效按键", "keystrokes", total_keystrokes, 250_000, "键", 1_500, 600),
         make_milestone("ms_keys_500k", "半百万键宗师路", "生涯累计敲击 500,000 次有效按键", "keystrokes", total_keystrokes, 500_000, "键", 2_400, 960),
         make_milestone("ms_keys_1m", "百万键传奇", "生涯累计敲击 1,000,000 次有效按键", "keystrokes", total_keystrokes, 1_000_000, "键", 5_000, 2_000),
+        make_milestone("ms_lines_100", "百行积淀", "生涯累计完成 100 行练习", "lines", total_lines, 100, "行", 180, 75),
+        make_milestone("ms_lines_500", "五百整行", "生涯累计完成 500 行练习", "lines", total_lines, 500, "行", 420, 180),
+        make_milestone("ms_lines_1000", "千行大成", "生涯累计完成 1,000 行练习", "lines", total_lines, 1_000, "行", 860, 360),
+        make_milestone("ms_perfect_25", "二十五行零误", "生涯累计完成 25 行 100% 零失误练习", "accuracy", perfect_lines, 25, "行", 460, 190),
         make_milestone("ms_streak_7", "七日连击习惯", "达成连续 7 天每日练习或打卡", "streak", best_streak_days, 7, "天", 220, 90),
+        make_milestone("ms_streak_14", "十四日持之以恒", "达成连续 14 天每日练习或打卡", "streak", best_streak_days, 14, "天", 420, 175),
         make_milestone("ms_streak_30", "三十日钢铁自律", "达成连续 30 天每日练习或打卡", "streak", best_streak_days, 30, "天", 880, 360),
+        make_milestone("ms_streak_60", "六十日键坛常青", "达成连续 60 天每日练习或打卡", "streak", best_streak_days, 60, "天", 1_600, 680),
         make_milestone("ms_banks_16", "全词库首通成就", "完成全部 16 套内置词库各至少 1 行", "wordbanks", builtin_count, 16, "套", 680, 280),
+        make_milestone("ms_banks_24", "二十四库博学者", "完成 24 套不同内置或扩展词库", "wordbanks", all_banks_count, 24, "套", 720, 300),
     ];
 
     // 10. Multi-Category Achievements (30 across 6 categories × 4 rarities)
@@ -1675,6 +1929,12 @@ fn evaluate_progression_in_conn(
     };
 
     let peak_cpm_i = max_line_cpm.floor() as i64;
+    let career_avg_cpm_i = if total_lines >= 20 && lifetime_cpm_count > 0 {
+        (lifetime_cpm_sum / (lifetime_cpm_count as f64)).floor() as i64
+    } else {
+        0
+    };
+    let unlocked_non_free_count = unlocked_ids.len() as i64;
     let career_acc_pct = if total_lines >= 20 && lifetime_chars > 0 {
         ((((lifetime_chars - lifetime_corrected).max(0) as f64) / (lifetime_chars as f64)) * 100.0)
             .floor() as i64
@@ -1687,45 +1947,61 @@ fn evaluate_progression_in_conn(
     let double_goal_target = (daily_goal_chars * 2).max(200);
 
     let achievements = vec![
-        // speed (5)
+        // speed (7)
         make_ach("ach_speed_100", "speed", "common", "速度起步", "单行速度达到 100 CPM", "gauge", peak_cpm_i, 100, 60, 25),
         make_ach("ach_speed_180", "speed", "common", "行云初现", "单行速度达到 180 CPM", "zap", peak_cpm_i, 180, 110, 45),
         make_ach("ach_speed_260", "speed", "rare", "疾风指影", "单行速度达到 260 CPM", "wind", peak_cpm_i, 260, 200, 80),
         make_ach("ach_speed_350", "speed", "epic", "音速键盘", "单行速度达到 350 CPM", "flame", peak_cpm_i, 350, 360, 150),
         make_ach("ach_speed_450", "speed", "legendary", "无影神手", "单行速度达到 450 CPM", "crown", peak_cpm_i, 450, 640, 280),
-        // accuracy (5)
+        make_ach("ach_speed_550", "speed", "legendary", "破界闪电", "单行速度达到 550 CPM", "zap", peak_cpm_i, 550, 880, 380),
+        make_ach("ach_speed_avg_240", "speed", "epic", "巡航高速", "累计 ≥ 20 行且生涯均速 ≥ 240 CPM", "plane", career_avg_cpm_i, 240, 420, 180),
+        // accuracy (8)
         make_ach("ach_acc_perfect_1", "accuracy", "common", "零失误起手", "完成 1 行 100% 一次准确率练习", "target", perfect_lines, 1, 70, 30),
         make_ach("ach_acc_98_5", "accuracy", "common", "精准控键", "累计完成 5 行准确率 ≥ 98% 的练习", "check-circle", lines_ge_98, 5, 120, 50),
         make_ach("ach_acc_98_20", "accuracy", "rare", "稳定输出", "累计完成 20 行准确率 ≥ 98% 的练习", "crosshair", lines_ge_98, 20, 240, 95),
         make_ach("ach_acc_career_95", "accuracy", "epic", "精密仪轨", "累计完成 ≥ 20 行且生涯一次准确率 ≥ 95%", "shield-check", career_acc_pct, 95, 340, 140),
         make_ach("ach_acc_streak_5", "accuracy", "legendary", "连贯零误", "连续 5 行达成 100% 零失误冲刺", "sparkles", max_perfect_run, 5, 520, 220),
-        // streak (6)
+        make_ach("ach_acc_perfect_10", "accuracy", "rare", "十次完美", "累计完成 10 行 100% 零失误练习", "star", perfect_lines, 10, 220, 90),
+        make_ach("ach_acc_perfect_50", "accuracy", "epic", "五十行无瑕", "累计完成 50 行 100% 零失误练习", "medal", perfect_lines, 50, 480, 210),
+        make_ach("ach_acc_streak_10", "accuracy", "legendary", "十连零误神迹", "连续 10 行达成 100% 零失误冲刺", "sparkles", max_perfect_run, 10, 850, 360),
+        // streak (9)
         make_ach("ach_streak_first", "streak", "common", "初次打卡", "完成你的第一次每日签到打卡", "calendar-check", total_checkins, 1, 50, 20),
         make_ach("ach_streak_3", "streak", "common", "三日成习", "历史最长连续练习达到 3 天", "flame", best_streak_days, 3, 90, 35),
         make_ach("ach_streak_7", "streak", "rare", "七日自律", "历史最长连续练习达到 7 天", "award", best_streak_days, 7, 180, 75),
         make_ach("ach_streak_14", "streak", "epic", "双周恒心", "历史最长连续练习达到 14 天", "medal", best_streak_days, 14, 340, 140),
         make_ach("ach_streak_30", "streak", "legendary", "月度常青", "历史最长连续练习达到 30 天", "trophy", best_streak_days, 30, 680, 300),
+        make_ach("ach_streak_60", "streak", "legendary", "两月如一日", "历史最长连续练习达到 60 天", "trophy", best_streak_days, 60, 1_100, 480),
         make_ach("ach_daily_3000", "streak", "rare", "单日三千键", "单日累计击键达到 3,000 次", "keyboard", best_single_day_keys, 3_000, 220, 90),
-        // finger (5)
+        make_ach("ach_daily_5000", "streak", "epic", "单日五千键", "单日累计击键达到 5,000 次", "battery", best_single_day_keys, 5_000, 360, 150),
+        make_ach("ach_daily_10000", "streak", "legendary", "单日万键狂潮", "单日累计击键达到 10,000 次", "flame", best_single_day_keys, 10_000, 720, 320),
+        // finger (7)
         make_ach("ach_finger_pinky", "finger", "rare", "右小指征服者", "在「右小指符号」完成 5 行且准确率 ≥ 92%", "hand", pinky_good_lines, 5, 180, 75),
         make_ach("ach_finger_lshift", "finger", "rare", "左 Shift 掌控", "在「左 Shift」完成 5 行且准确率 ≥ 92%", "arrow-up-circle", lshift_good_lines, 5, 180, 75),
         make_ach("ach_finger_rshift", "finger", "rare", "右 Shift 掌控", "在「右 Shift」完成 5 行且准确率 ≥ 92%", "arrow-up-circle", rshift_good_lines, 5, 180, 75),
         make_ach("ach_finger_num", "finger", "rare", "顶排盲打大师", "在「纯数字」完成 5 行且准确率 ≥ 94%", "hash", num_good_lines, 5, 190, 80),
         make_ach("ach_finger_all9", "finger", "epic", "全指觉醒", "全部 9 根主击键手指均累计 ≥ 50 次敲击", "fingerprint", active_main_fingers, 9, 280, 120),
-        // wordbank (5)
+        make_ach("ach_finger_sym_pure", "finger", "rare", "符号盲打达人", "在「纯符号」完成 5 行且准确率 ≥ 92%", "puzzle", sym_pure_good_lines, 5, 190, 80),
+        make_ach("ach_finger_all9_500", "finger", "legendary", "十指均臻化境", "全部 9 根主击键手指均累计 ≥ 500 次敲击", "keyboard", active_main_fingers_500, 9, 580, 240),
+        // wordbank (9)
         make_ach("ach_bank_4", "wordbank", "common", "词库初探", "完成 4 套不同内置词库", "book-open", builtin_count, 4, 80, 30),
         make_ach("ach_bank_8", "wordbank", "rare", "博闻强识", "完成 8 套不同内置词库", "layers", builtin_count, 8, 180, 75),
         make_ach("ach_bank_12", "wordbank", "epic", "全能键客", "完成 12 套不同内置词库", "compass", builtin_count, 12, 320, 130),
         make_ach("ach_bank_16", "wordbank", "legendary", "词库大满贯", "16 套内置词库全部通关", "gem", builtin_count, 16, 600, 260),
         make_ach("ach_bank_bilingual", "wordbank", "rare", "中英双修", "中文类与英文类词库各完成至少 10 行", "languages", bilingual_progress, 20, 200, 85),
-        // hidden (4)
+        make_ach("ach_bank_poetry", "wordbank", "rare", "诗韵指尖", "在诗词成语类词库累计完成 10 行", "scroll", poetry_lines, 10, 200, 85),
+        make_ach("ach_bank_dev", "wordbank", "rare", "码上生花", "在代码/技术类词库累计完成 15 行", "wrench", dev_lines, 15, 220, 90),
+        make_ach("ach_bank_benchmark", "wordbank", "epic", "全能体检官", "在「全面测试」中完成至少 20 题", "bar-chart", benchmark_lines, 20, 260, 110),
+        make_ach("ach_bank_24", "wordbank", "legendary", "词海漫游者", "体验 24 套不同词库（含 12 万词扩展词池）", "map", all_banks_count, 24, 660, 280),
+        // hidden (6)
         make_ach("ach_spec_night_owl", "hidden", "rare", "深夜敲击者", "在 23:00–04:59 深夜时段完成至少 1 行练习", "moon", night_owl_lines, 1, 150, 65),
         make_ach("ach_spec_early_bird", "hidden", "rare", "晨间唤醒者", "在 05:00–07:59 清晨时段完成至少 1 行练习", "sunrise", early_bird_lines, 1, 150, 65),
         make_ach("ach_spec_double_goal", "hidden", "epic", "双倍超额", "单日击键达到每日目标的 200%", "rocket", best_single_day_keys, double_goal_target, 280, 120),
         make_ach("ach_spec_dual_end", "hidden", "epic", "双端联动", "同时在 VS Code 插件与桌面端 Studio 完成练习", "link", dual_end_progress, 2, 300, 130),
+        make_ach("ach_spec_weekend_warrior", "hidden", "rare", "周末不停键", "在周六或周日累计完成至少 20 行练习", "gamepad", weekend_lines, 20, 240, 100),
+        make_ach("ach_spec_collector", "hidden", "epic", "典藏鉴赏家", "在键力商店累计解锁 6 件外观或特效", "gift", unlocked_non_free_count, 6, 380, 160),
     ];
 
-    // 11. Rewards vault (24 items across 6 categories)
+    // 11. Rewards vault (39 items across 6 categories)
     let rewards: Vec<RewardItem> = REWARD_CATALOG
         .iter()
         .map(|entry| {
@@ -1781,6 +2057,7 @@ fn evaluate_progression_in_conn(
             streak_days,
             best_streak_days,
             streak_shields,
+            growth_started_at: start,
             checked_in_today,
             checkin_cycle_day,
             checkin_week,
@@ -2323,7 +2600,12 @@ pub fn purchase_reward_item(db: &AppDb, item_id: &str) -> Result<ProgressionOver
                 ));
             }
             let next_spent = read_meta_i64(&conn, "coins_spent", 0).max(0) + entry.cost_coins;
-            let next_shields = ctx.streak_shields + 1;
+            let shield_delta = if entry.id == "streak_shield_bundle" {
+                3
+            } else {
+                1
+            };
+            let next_shields = ctx.streak_shields + shield_delta;
             let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
             tx.execute(
                 "INSERT INTO meta (key, value) VALUES ('coins_spent', ?1)
@@ -3024,13 +3306,13 @@ mod tests {
         ingest_events_batch(&db, &events).unwrap();
 
         let p0 = get_progression(&db).unwrap();
-        assert_eq!(p0.daily_quests.len(), 4);
-        assert_eq!(p0.weekly_quests.len(), 3);
-        assert_eq!(p0.milestones.len(), 10);
-        assert_eq!(p0.achievements.len(), 30);
-        assert_eq!(p0.rewards.len(), 24);
+        assert_eq!(p0.daily_quests.len(), 6);
+        assert_eq!(p0.weekly_quests.len(), 5);
+        assert_eq!(p0.milestones.len(), 18);
+        assert_eq!(p0.achievements.len(), 46);
+        assert_eq!(p0.rewards.len(), 39);
         assert_eq!(p0.equipped.key_effect, "none");
-        assert_eq!(p0.unclaimed_quest_count, 4);
+        assert_eq!(p0.unclaimed_quest_count, 6);
         assert_eq!(p0.unclaimed_milestone_count, 1);
         assert!(p0.unclaimed_achievement_count >= 5);
         assert_eq!(

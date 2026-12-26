@@ -88,10 +88,7 @@ export function Navigation({
           onClick={() => onSelect('overview')}
           aria-label="StealthType 总览"
         >
-          <svg viewBox="0 0 36 34" width="32" height="30" aria-hidden="true">
-            <path fill="currentColor" d="M13 3h21l-4 8H14l-2 3h14l-4 7H1L11 5q1-2 2-2ZM1 24h20l-4 7H0Z" />
-            <path fill="var(--orange)" d="M29 14h7L26 31h-7Z" />
-          </svg>
+          <img src="/logo.svg" width="30" height="30" alt="" aria-hidden="true" style={{ display: 'block', borderRadius: 0 }} />
           <span>StealthType</span>
         </button>
 

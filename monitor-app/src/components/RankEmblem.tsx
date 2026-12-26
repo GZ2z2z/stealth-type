@@ -147,6 +147,20 @@ export const RankEmblem = memo(function RankEmblem({
             strokeLinejoin="round"
           />
         )}
+        {frameId === 'frost_halo' && (
+          <g fill="none" opacity="0.88">
+            <circle cx="36" cy="36" r="33.5" stroke="#38bdf8" strokeWidth="1.7" />
+            <circle cx="36" cy="36" r="30.2" stroke="#bae6fd" strokeWidth="1" strokeDasharray="3 4" />
+          </g>
+        )}
+        {frameId === 'phoenix_wings' && (
+          <g fill="none" strokeLinecap="round" strokeLinejoin="round" opacity="0.92">
+            <path d="M12 22C4 18 2 28 7 35C4 39 7 46 13 47" stroke="#ff632a" strokeWidth="2.2" />
+            <path d="M11 28C6 27 6 33 10 38" stroke="#ffb340" strokeWidth="1.6" />
+            <path d="M60 22C68 18 70 28 65 35C68 39 65 46 59 47" stroke="#ff632a" strokeWidth="2.2" />
+            <path d="M61 28C66 27 66 33 62 38" stroke="#ffb340" strokeWidth="1.6" />
+          </g>
+        )}
         {tierId === 'challenger' && (
           <g opacity="0.92">
             <path
