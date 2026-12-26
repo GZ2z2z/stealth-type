@@ -128,15 +128,12 @@ Set-Location $repo\monitor-app\src-tauri
 cargo test
 cargo clippy --all-targets -- -D warnings
 
-# 打包 Windows 桌面端（NSIS 安装包 + 自动更新签名产物；需本机或 CI 注入 TAURI_SIGNING_PRIVATE_KEY）
-Set-Location $repo\monitor-app
-$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw "$env:USERPROFILE\.tauri\stealth-type.key"
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
-npx tauri build
-# 产物：monitor-app\src-tauri\target\release\bundle\nsis\StealthType_<ver>_x64-setup.exe（及 .sig）
-# 远程自动发版：同步更新 monitor-app 的 3 处版本号（package.json / tauri.conf.json / Cargo.toml）后推送 tag：
-#   git tag v0.6.3 && git push origin v0.6.3
-# GitHub Actions (.github/workflows/release.yml) 会自动签名并发布 setup.exe、.sig、latest.json 与单文件 exe。
+# 推荐：本地极速一键签名发版（复用本机热缓存，约 30–90 秒；先同步更新 monitor-app 的 3 处版本号并提交）
+.\monitor-app\scripts\release.ps1 -Version 1.0.1 -DryRun
+.\monitor-app\scripts\release.ps1 -Version 1.0.1 -Notes "更新说明"
+
+# 或推送 tag 走 GitHub Actions 自动构建（已排除 Defender 扫描并复用 --release 编译）
+#   git tag v1.0.1 && git push origin main && git push origin v1.0.1
 # 注意：私钥仅存本机 %USERPROFILE%\.tauri\stealth-type.key 与 GitHub Secret TAURI_SIGNING_PRIVATE_KEY，绝不入库。
 ```
 

@@ -16,6 +16,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Exclude build directories from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction Stop
+            Add-MpPreference -ExclusionPath (Join-Path $env:USERPROFILE '.cargo') -ErrorAction Stop
+            Add-MpPreference -ExclusionPath (Join-Path $env:USERPROFILE '.rustup') -ErrorAction Stop
+            Write-Host "Defender exclusions added."
+          } catch {
+            Write-Host "Skipping Defender exclusion: $_"
+          }
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -30,10 +42,15 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: monitor-app/src-tauri
+          shared-key: windows-release
+          cache-on-failure: true
 
       - name: Verify tag matches desktop versions
         if: startsWith(github.ref, 'refs/tags/v')
+        id: check_release
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tagVersion = "${{ github.ref_name }}".TrimStart('v')
           $pkgVersion = (Get-Content -Raw monitor-app/package.json | ConvertFrom-Json).version
@@ -47,21 +64,33 @@ jobs:
           if ($pkgVersion -ne $tagVersion -or $tauriVersion -ne $tagVersion -or $cargoVersion -ne $tagVersion) {
             throw "Version mismatch detected between Git tag ($tagVersion) and desktop manifests."
           }
+          gh release view "${{ github.ref_name }}" -R "${{ github.repository }}" --json assets --jq '.assets[].name' 2>$null | Out-File -FilePath "$env:RUNNER_TEMP\existing-assets.txt" -Encoding utf8
+          if ((Test-Path "$env:RUNNER_TEMP\existing-assets.txt") -and (Select-String -Path "$env:RUNNER_TEMP\existing-assets.txt" -Pattern '^latest\.json$' -Quiet)) {
+            Write-Host "Release already published (likely via local release.ps1); skipping duplicate CI build."
+            "exists=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "exists=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
 
       - name: Install frontend dependencies
+        if: steps.check_release.outputs.exists != 'true'
         working-directory: monitor-app
         run: npm ci
 
       - name: Verify frontend
+        if: steps.check_release.outputs.exists != 'true'
         working-directory: monitor-app
         run: |
           npm run typecheck
           npm run lint
           npm test
 
-      - name: Verify Rust backend
+      # Use --release so compiled dependency crates are reused by tauri build below
+      # instead of compiling both debug and release graphs from scratch.
+      - name: Verify Rust backend (release cache reuse)
+        if: steps.check_release.outputs.exists != 'true'
         working-directory: monitor-app/src-tauri
-        run: cargo test
+        run: cargo test --release
 
       - name: Verify signed NSIS build (manual dispatch)
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
@@ -72,7 +101,7 @@ jobs:
         run: npx tauri build
 
       - name: Build, sign, and publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && steps.check_release.outputs.exists != 'true'
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -96,7 +125,7 @@ jobs:
           uploadPlainBinary: true
 
       - name: Rewrite latest.json to direct download URLs
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && steps.check_release.outputs.exists != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
