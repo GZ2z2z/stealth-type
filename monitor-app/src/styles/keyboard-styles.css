@@ -1,0 +1,108 @@
+/* Keyboard Style Workshop & 5 structural families (2D / 3D / Mechanical / Membrane / Aluminum) */
+
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-depressed .st-key-plunger {
+  transform: translateY(var(--kbd-travel, 3.8px));
+}
+
+.st-kbd-stage[data-kbd-family="2d"] .st-kbd-svg {
+  filter: none;
+}
+
+.st-kbd-stage[data-kbd-family="2d"] .st-key-face {
+  stroke-width: 1.4;
+}
+
+.st-kbd-stage[data-kbd-family="2d"][data-kbd-fx="ink"] .st-key-face {
+  stroke-width: 2.1;
+}
+
+.st-kbd-stage[data-kbd-family="2d"][data-kbd-fx="grid"] .st-kbd-svg-shell {
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px;
+  border-radius: 12px;
+}
+
+.st-kbd-stage[data-kbd-family="2d"][data-kbd-fx="neon"] .st-kbd-svg {
+  filter: drop-shadow(0 0 12px rgba(34, 211, 238, 0.28)) drop-shadow(0 0 22px rgba(236, 72, 153, 0.18));
+}
+
+.st-kbd-stage[data-kbd-family="membrane"] .st-kbd-svg {
+  filter: drop-shadow(0 8px 18px rgba(15, 23, 42, 0.08));
+}
+
+.st-kbd-stage[data-kbd-family="aluminum"] .st-kbd-svg {
+  filter: drop-shadow(0 16px 26px rgba(15, 23, 42, 0.16));
+}
+
+.st-kbd-stage[data-kbd-family="aluminum"][data-kbd-fx="cnc-gold"] .st-kbd-svg,
+.st-kbd-stage[data-kbd-family="mechanical"][data-kbd-fx="brass"] .st-kbd-svg {
+  filter: drop-shadow(0 16px 28px rgba(234, 179, 8, 0.24));
+}
+
+.st-kbd-stage[data-kbd-fx="rgb"] .st-kbd-svg,
+.st-kbd-stage[data-kbd-fx="holo"] .st-kbd-svg {
+  animation: kbd-rgb-breathe 5.5s ease-in-out infinite;
+}
+
+.st-kbd-stage[data-kbd-fx="side-led"] .st-kbd-svg-shell {
+  position: relative;
+}
+
+.st-kbd-stage[data-kbd-fx="side-led"] .st-kbd-svg-shell::before,
+.st-kbd-stage[data-kbd-fx="side-led"] .st-kbd-svg-shell::after {
+  content: '';
+  position: absolute;
+  top: 18%;
+  bottom: 30%;
+  width: 4px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, transparent, var(--kbd-trim, #38bdf8), transparent);
+  box-shadow: 0 0 12px var(--kbd-glow, rgba(56, 189, 248, 0.55));
+  pointer-events: none;
+  z-index: 3;
+}
+
+.st-kbd-stage[data-kbd-fx="side-led"] .st-kbd-svg-shell::before { left: 2px; }
+.st-kbd-stage[data-kbd-fx="side-led"] .st-kbd-svg-shell::after { right: 2px; }
+
+@keyframes kbd-rgb-breathe {
+  0%, 100% { filter: drop-shadow(0 12px 24px rgba(56, 189, 248, 0.24)); }
+  33% { filter: drop-shadow(0 12px 26px rgba(168, 85, 247, 0.28)); }
+  66% { filter: drop-shadow(0 12px 24px rgba(236, 72, 153, 0.24)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-kbd-stage[data-kbd-fx="rgb"] .st-kbd-svg,
+  .st-kbd-stage[data-kbd-fx="holo"] .st-kbd-svg {
+    animation: none;
+  }
+}
+
+/* Override legend colors cleanly for custom styled keyboards while preserving active/shift/error contrast */
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-legend-alpha {
+  fill: var(--kbd-legend);
+}
+
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-legend-mod,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-legend-sub {
+  fill: var(--kbd-mod-legend);
+}
+
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-accent-fill .st-kbd-legend-mod,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-accent-fill .st-kbd-legend-alpha {
+  fill: #18181b;
+  font-weight: 700;
+}
+
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-active .st-kbd-legend-alpha,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-active .st-kbd-legend-mod,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-shift-active .st-kbd-legend-mod,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-error-a .st-kbd-legend-alpha,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-error-b .st-kbd-legend-alpha,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-key.is-backspace-target .st-kbd-legend-mod,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-legend-main.focused,
+.st-kbd-stage[data-kbd-custom="1"] .st-kbd-legend-sub.focused {
+  fill: #ffffff;
+}

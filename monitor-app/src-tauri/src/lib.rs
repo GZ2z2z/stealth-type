@@ -1,3 +1,5 @@
+pub mod achievements;
+pub mod catalog;
 pub mod coach;
 pub mod db;
 pub mod ingest;
@@ -334,10 +336,43 @@ async fn claim_reward(
     claim_key: String,
 ) -> Result<progression::ClaimResult, String> {
     let db = state.db.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || progression::claim_reward(&db, &claim_key))
-            .await
-            .map_err(|e| e.to_string())??;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        progression::claim_reward(&db, &claim_key)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("stats-updated", 1);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn claim_achievement_stages(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    family_id: String,
+) -> Result<progression::ClaimResult, String> {
+    let db = state.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        progression::claim_achievement_stages(&db, &family_id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("stats-updated", 1);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn claim_all_rewards(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    scope: String,
+) -> Result<progression::ClaimResult, String> {
+    let db = state.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        progression::claim_all_rewards(&db, &scope)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("stats-updated", 1);
     Ok(result)
 }
@@ -599,6 +634,8 @@ pub fn run() {
             get_progression,
             claim_daily_checkin,
             claim_reward,
+            claim_achievement_stages,
+            claim_all_rewards,
             purchase_reward_item,
             equip_reward_item,
             get_rank_exam,

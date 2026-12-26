@@ -221,14 +221,82 @@ export type SoundProfile =
 
 export type KeyEffectId =
   | 'none'
+  | 'soft_glow'
+  | 'paper_puff'
+  | 'chalk_tap'
+  | 'mint_dot'
+  | 'amber_pulse'
   | 'aqua_ripple'
+  | 'leaf_drift'
+  | 'snow_flurry'
+  | 'rain_splash'
+  | 'bamboo_wind'
+  | 'pixel_pop'
+  | 'confetti_mini'
   | 'spark_firework'
   | 'plasma_ring'
   | 'sakura_petals'
+  | 'maple_autumn'
+  | 'bubble_gum'
+  | 'sonic_boom'
+  | 'prism_shards'
+  | 'heart_bloom'
   | 'cyber_matrix'
   | 'starlight_burst'
   | 'ink_splash'
-  | 'lightning_arc';
+  | 'lightning_arc'
+  | 'aurora_ribbon'
+  | 'meteor_shower'
+  | 'phoenix_ember'
+  | 'frost_nova'
+  | 'void_vortex';
+
+export type KeyboardStyleFamily = '2d' | '3d' | 'mechanical' | 'membrane' | 'aluminum';
+
+export type KeyboardStyleId =
+  // 2D (6)
+  | 'kbd_2d_paper'
+  | 'kbd_2d_blueprint'
+  | 'kbd_2d_mono_ink'
+  | 'kbd_2d_retro_ui'
+  | 'kbd_2d_neon_wire'
+  | 'kbd_2d_bauhaus'
+  // 3D (6)
+  | 'kbd_3d_studio'
+  | 'kbd_3d_ceramic'
+  | 'kbd_3d_pudding'
+  | 'kbd_3d_clay'
+  | 'kbd_3d_obsidian'
+  | 'kbd_3d_holo_prism'
+  // Mechanical (6)
+  | 'kbd_mech_classic'
+  | 'kbd_mech_gasket_tea'
+  | 'kbd_mech_retro_9009'
+  | 'kbd_mech_clear_pc'
+  | 'kbd_mech_cyber_rgb'
+  | 'kbd_mech_brass_relic'
+  // Membrane (6)
+  | 'kbd_mem_slim'
+  | 'kbd_mem_office'
+  | 'kbd_mem_milk_tea'
+  | 'kbd_mem_slate_pro'
+  | 'kbd_mem_waterproof'
+  | 'kbd_mem_prism_ultra'
+  // Aluminum (6)
+  | 'kbd_alu_silver'
+  | 'kbd_alu_titanium'
+  | 'kbd_alu_forest'
+  | 'kbd_alu_copper_wave'
+  | 'kbd_alu_e_white'
+  | 'kbd_alu_obsidian_gold';
+
+export interface JumpIntent {
+  tab: NavTab;
+  section?: 'checkin' | 'daily-quests' | 'weekly-quests' | 'milestones' | 'rank-exam';
+  filter?: 'claimable';
+  targetId?: string;
+  nonce: number;
+}
 
 export type HandMaterialId =
   | 'frost'
@@ -342,6 +410,16 @@ export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary';
 
 export type AchievementRarity = ItemRarity;
 
+export interface AchievementStageInfo {
+  stage: number;
+  target: number;
+  xpReward: number;
+  coinReward: number;
+  rarity: ItemRarity | string;
+  status: 'claimed' | 'claimable' | 'locked' | string;
+  isRepeat: boolean;
+}
+
 export interface AchievementItem {
   id: string;
   claimKey: string;
@@ -356,10 +434,23 @@ export interface AchievementItem {
   claimed: boolean;
   xpReward: number;
   coinReward: number;
+  stage?: number;
+  maxStage?: number | null;
+  isRepeatable?: boolean;
+  stageLabel?: string;
+  unit?: string;
+  lowerIsBetter?: boolean;
+  legacyIconId?: string | null;
+  pendingStageCount?: number;
+  claimedStageCount?: number;
+  totalXpEarned?: number;
+  totalCoinsEarned?: number;
+  stageProgress?: AchievementStageInfo[];
 }
 
 export type RewardCategory =
   | 'key_effect'
+  | 'keyboard_style'
   | 'hand_material'
   | 'desk_theme'
   | 'sound_pack'
@@ -392,6 +483,7 @@ export interface EquippedCosmetics {
   soundPack: SoundProfile | string;
   rankFrame: RankFrameId | string;
   keyEffect: KeyEffectId;
+  keyboardStyle: KeyboardStyleId | string;
 }
 
 export interface RankExamSummary {
@@ -489,6 +581,7 @@ export interface ProgressionOverview {
   unclaimedQuestCount: number;
   unclaimedMilestoneCount: number;
   unclaimedAchievementCount: number;
+  unclaimedAchievementStageCount?: number;
 }
 
 export interface ClaimResult {

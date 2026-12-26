@@ -9,6 +9,8 @@ import './styles/studio.css';
 import './styles/collection.css';
 import './styles/frames.css';
 import './styles/prompts.css';
+import './styles/keyboard-styles.css';
+import './styles/v12.css';
 
 // Synchronously apply cached or OS theme before initial React mount to prevent FOUC (CSP-safe)
 const initialTheme =

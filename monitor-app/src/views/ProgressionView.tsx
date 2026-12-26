@@ -19,9 +19,16 @@ import {
   Trophy,
   Zap
 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { RankEmblem } from '../components/RankEmblem';
-import type { NavTab, ProgressionOverview, QuestItem, RankTierId } from '../types';
-import { formatPercent, formatRankLabel, formatTodayGrowthResetHint } from '../utils/dashboard';
+import type { JumpIntent, NavTab, ProgressionOverview, QuestItem, RankTierId } from '../types';
+import {
+  countUnclaimedAchievements,
+  countUnclaimedAchievementStages,
+  formatPercent,
+  formatRankLabel,
+  formatTodayGrowthResetHint
+} from '../utils/dashboard';
 
 interface ProgressionViewProps {
   data: ProgressionOverview | null;
@@ -30,9 +37,13 @@ interface ProgressionViewProps {
   theme: 'light' | 'dark';
   busyKey: string | null;
   toast: { kind: 'ok' | 'err'; text: string } | null;
+  jumpIntent?: JumpIntent | null;
+  onConsumeJump?: () => void;
+  onJump?: (intent: Omit<JumpIntent, 'nonce'>) => void;
   onRetry: () => void;
   onClaimCheckin: () => void;
   onClaimReward: (claimKey: string) => void;
+  onClaimAllGrowth?: () => void;
   onStartPractice: (bankId?: string) => void;
   onStartExam: (tierId: RankTierId) => void;
   onNavigate: (tab: NavTab) => void;
@@ -45,13 +56,38 @@ export function ProgressionView({
   theme,
   busyKey,
   toast,
+  jumpIntent,
+  onConsumeJump,
+  onJump,
   onRetry,
   onClaimCheckin,
   onClaimReward,
+  onClaimAllGrowth,
   onStartPractice,
   onStartExam,
   onNavigate
 }: ProgressionViewProps) {
+  const [flashSection, setFlashSection] = useState<string | null>(null);
+
+  const jumpToSection = useCallback((sectionId: string) => {
+    setFlashSection(sectionId);
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(sectionId);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    window.setTimeout(() => {
+      setFlashSection((cur) => (cur === sectionId ? null : cur));
+    }, 2600);
+  }, []);
+
+  useEffect(() => {
+    if (!jumpIntent || jumpIntent.tab !== 'progression') return;
+    if (jumpIntent.section) {
+      window.setTimeout(() => jumpToSection(jumpIntent.section!), 80);
+    }
+    onConsumeJump?.();
+  }, [jumpIntent, onConsumeJump, jumpToSection]);
+
   if (loading && !data) {
     return (
       <div className="view-loading" role="status">
@@ -87,7 +123,15 @@ export function ProgressionView({
     nextExam && nextExam.requiredRp > 0
       ? Math.min(100, Math.round((nextExam.currentRp / nextExam.requiredRp) * 100))
       : 100;
-  const unlockedAchCount = data.achievements.filter((a) => a.unlocked).length;
+  const unlockedAchCount = data.achievements.filter((a) => a.unlocked || (a.claimedStageCount ?? 0) > 0).length;
+  const readyDaily = data.dailyQuests.filter((q) => q.completed && !q.claimed).length;
+  const readyWeekly = data.weeklyQuests.filter((q) => q.completed && !q.claimed).length;
+  const readyMs = data.milestones.filter((m) => m.unlocked && !m.claimed).length;
+  const readyCheckin = data.checkedInToday ? 0 : 1;
+  const readyGrowthTotal = readyCheckin + readyDaily + readyWeekly + readyMs;
+  const readyAch = countUnclaimedAchievements(data);
+  const readyAchStages = countUnclaimedAchievementStages(data);
+  const examReady = Boolean(nextExam && nextExam.eligible && !nextExam.passed);
 
   const renderQuestCard = (q: QuestItem) => {
     const pct = q.target > 0 ? Math.min(100, Math.round((q.current / q.target) * 100)) : 0;
@@ -178,7 +222,7 @@ export function ProgressionView({
 
       {/* 1. Pure Light / Pure Carbon Dark 8-Tier Rank Hero */}
       <section className="rank-hero stagger-1" data-rank={data.rank.tierId}>
-        <RankTrim/>
+        <RankTrim />
         <div className="rank-hero-main">
           <RankEmblem
             tierId={data.rank.tierId}
@@ -217,7 +261,7 @@ export function ProgressionView({
               </span>
               <span>·</span>
               <span>{nextExam && nextExam.requiredRp > data.rank.rp
-                ? '距' + nextExam.targetTierName + '还差 ' + (nextExam.requiredRp-data.rank.rp).toLocaleString() + ' RP'
+                ? '距' + nextExam.targetTierName + '还差 ' + (nextExam.requiredRp - data.rank.rp).toLocaleString() + ' RP'
                 : '累计 ' + data.totalXp.toLocaleString() + ' XP'}</span>
               <span>·</span>
               <span>
@@ -243,16 +287,16 @@ export function ProgressionView({
             const passed = tier.tierId === 'bronze' || passedExamSet.has(tier.tierId);
             const isChallenger = tier.tierId === 'challenger';
             return (
-              <div key={tier.tierId} className="rank-ladder-item" data-rank={tier.tierId} aria-current={tier.current ? "step" : undefined}>
+              <div key={tier.tierId} className="rank-ladder-item" data-rank={tier.tierId} aria-current={tier.current ? 'step' : undefined}>
                 <span
                   className={`rank-ladder-pill ${tier.current ? 'is-current' : tier.unlocked ? 'is-unlocked' : ''} ${isChallenger ? 'is-challenger' : ''}`}
                   title={`${tier.name} · ${tier.title}（${tier.minRp.toLocaleString()} RP 起）`}
                 >
-                  <RankTrim/>
-                  <RankEmblem tierId={tier.tierId} size={46} theme={theme}/>
+                  <RankTrim />
+                  <RankEmblem tierId={tier.tierId} size={46} theme={theme} />
                   <strong>{tier.name}{tier.current && data.rank.division ? ' ' + data.rank.division : ''}</strong>
                   <small className="tabular">{tier.minRp.toLocaleString()} RP</small>
-                  {passed && <Check size={12} aria-label="已达成"/>}
+                  {passed && <Check size={12} aria-label="已达成" />}
                 </span>
               </div>
             );
@@ -261,8 +305,12 @@ export function ProgressionView({
 
         {/* Prominent Comprehensive Rank Promotion Exam Card */}
         {nextExam ? (
-          <div data-rank={nextExam.targetTierId} className={`exam-card ${nextExam.eligible ? 'is-eligible' : 'is-locked'}`}>
-            <RankTrim/>
+          <div
+            id="rank-exam"
+            data-rank={nextExam.targetTierId}
+            className={`exam-card ${nextExam.eligible ? 'is-eligible' : 'is-locked'} ${flashSection === 'rank-exam' ? 'v12-anchor-flash' : ''}`}
+          >
+            <RankTrim />
             <div className="exam-card-left">
               <div className="exam-card-eyebrow">
                 <span className={`exam-status-tag ${nextExam.eligible ? 'is-ready' : ''}`}>
@@ -348,7 +396,7 @@ export function ProgressionView({
           </div>
         ) : (
           <div className="exam-card is-pinnacle" data-rank="challenger">
-            <RankTrim/>
+            <RankTrim />
             <div className="exam-card-left">
               <div className="exam-card-eyebrow">
                 <span className="exam-status-tag is-ready">
@@ -365,12 +413,69 @@ export function ProgressionView({
         )}
       </section>
 
-      {/* 2. Balanced 2-Column Workspace (ZERO empty void!)
-          Left: 7-Day Check-in + 10 Career Milestones
-          Right: Daily Quests (4) + Weekly Quests (3) */}
+      {/* Quick Claim Guide Strip */}
+      {(readyGrowthTotal > 0 || readyAch > 0 || examReady) && (
+        <div className="v12-guide-strip tabular" role="region" aria-label="待办奖励快速指引">
+          <div className="v12-guide-chips">
+            <span className="v12-guide-title">
+              <Gift size={14} aria-hidden="true" />
+              待领快速指引
+            </span>
+            {readyCheckin > 0 && (
+              <button type="button" className="v12-guide-chip is-ready" onClick={() => jumpToSection('checkin')}>
+                今日签到 (1)
+              </button>
+            )}
+            {readyDaily > 0 && (
+              <button type="button" className="v12-guide-chip is-ready" onClick={() => jumpToSection('daily-quests')}>
+                每日任务 ({readyDaily})
+              </button>
+            )}
+            {readyWeekly > 0 && (
+              <button type="button" className="v12-guide-chip is-ready" onClick={() => jumpToSection('weekly-quests')}>
+                每周挑战 ({readyWeekly})
+              </button>
+            )}
+            {readyMs > 0 && (
+              <button type="button" className="v12-guide-chip is-ready" onClick={() => jumpToSection('milestones')}>
+                里程碑 ({readyMs})
+              </button>
+            )}
+            {readyAch > 0 && (
+              <button
+                type="button"
+                className="v12-guide-chip is-ready"
+                onClick={() =>
+                  onJump ? onJump({ tab: 'achievements', filter: 'claimable' }) : onNavigate('achievements')
+                }
+              >
+                成就 ({readyAch} 项 / {readyAchStages} 阶) →
+              </button>
+            )}
+            {examReady && nextExam && (
+              <button type="button" className="v12-guide-chip" onClick={() => jumpToSection('rank-exam')}>
+                {nextExam.targetTierName}晋级考就绪
+              </button>
+            )}
+          </div>
+          {readyGrowthTotal > 0 && onClaimAllGrowth && (
+            <button
+              type="button"
+              className="v12-btn-claim-all"
+              disabled={busyKey !== null}
+              onClick={onClaimAllGrowth}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              一键领完本页 ({readyGrowthTotal})
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 2. Balanced 2-Column Workspace */}
       <section className="prog-balanced-grid stagger-2">
         <div className="prog-col-left">
-          <div className="card checkin-card">
+          <div id="checkin" className={`card checkin-card ${flashSection === 'checkin' ? 'v12-anchor-flash' : ''}`}>
             <div className="section-head">
               <div className="head-with-pills">
                 <h2>每日 7 天打卡</h2>
@@ -407,7 +512,7 @@ export function ProgressionView({
             </div>
           </div>
 
-          <div className="card milestones-card">
+          <div id="milestones" className={`card milestones-card ${flashSection === 'milestones' ? 'v12-anchor-flash' : ''}`}>
             <div className="section-head">
               <h2>生涯里程碑</h2>
               <span className="tabular">
@@ -416,7 +521,6 @@ export function ProgressionView({
             </div>
             <div className="milestones-grid is-two-col">
               {data.milestones.map((m) => {
-                // Milestones have no server rarity. Use the immutable XP value as the visual tier.
                 const finish = m.xpReward >= 1000 ? 'legendary' : m.xpReward >= 500 ? 'epic' :
                   m.xpReward >= 250 ? 'rare' : 'common';
                 const SymbolIcon = m.id.includes('streak') ? Flame : m.id.includes('lines') ? AlignLeft :
@@ -425,18 +529,19 @@ export function ProgressionView({
                 const isClaiming = busyKey === m.claimKey;
                 return (
                   <div
-                    key={m.id} data-kind={m.id.split('_')[1]}
+                    key={m.id}
+                    data-kind={m.id.split('_')[1]}
                     className={`milestone-tile rarity-${finish} ${m.claimed ? 'is-claimed' : m.unlocked ? 'is-claimable' : ''}`}
                   >
-                    <RelicFrame tier={finish}/>
+                    <RelicFrame tier={finish} />
                     <div className="milestone-head">
-                      <div className="milestone-gauge" aria-label={pct+'%'}>
+                      <div className="milestone-gauge" aria-label={pct + '%'}>
                         <svg viewBox="0 0 48 48" aria-hidden="true">
-                          <circle cx="24" cy="24" r="20" opacity=".16"/>
+                          <circle cx="24" cy="24" r="20" opacity=".16" />
                           <circle cx="24" cy="24" r="20" pathLength="100"
-                            strokeDasharray={pct+' 100'} strokeLinecap="round"/>
+                            strokeDasharray={pct + ' 100'} strokeLinecap="round" />
                         </svg>
-                        {m.claimed ? <Check size={18}/> : <SymbolIcon size={18}/>}
+                        {m.claimed ? <Check size={18} /> : <SymbolIcon size={18} />}
                       </div>
                       <div>
                         <div className="milestone-title">{m.title}</div>
@@ -444,7 +549,7 @@ export function ProgressionView({
                       </div>
                     </div>
                     <div className="milestone-stats tabular">
-                      <span>{Math.min(m.current,m.target).toLocaleString()} / {m.target.toLocaleString()} {m.unit}</span>
+                      <span>{Math.min(m.current, m.target).toLocaleString()} / {m.target.toLocaleString()} {m.unit}</span>
                       <b>{pct}%</b>
                     </div>
                     <div className="prog-track is-thin">
@@ -476,7 +581,7 @@ export function ProgressionView({
         </div>
 
         <div className="prog-col-right">
-          <div className="card quests-card">
+          <div id="daily-quests" className={`card quests-card ${flashSection === 'daily-quests' ? 'v12-anchor-flash' : ''}`}>
             <div className="section-head">
               <h2>每日任务</h2>
               <span className="tabular">
@@ -486,7 +591,7 @@ export function ProgressionView({
             <div className="quests-stack">{data.dailyQuests.map(renderQuestCard)}</div>
           </div>
 
-          <div className="card quests-card">
+          <div id="weekly-quests" className={`card quests-card ${flashSection === 'weekly-quests' ? 'v12-anchor-flash' : ''}`}>
             <div className="section-head">
               <h2>每周挑战</h2>
               <span className="tabular">

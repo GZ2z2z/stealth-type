@@ -21,9 +21,13 @@ import type {
   WordbankMeta,
   WordbankOverview
 } from './types';
+import { KEY_EFFECT_OPTIONS } from './effects/catalog';
+import { KEYBOARD_STYLES } from './keyboard/styles';
 import {
   countUnclaimedAchievements,
+  countUnclaimedAchievementStages,
   countUnclaimedProgression,
+  normalizeKeyboardStyle,
   normalizeKeyEffect,
   sanitizeSyncConfig
 } from './utils/dashboard';
@@ -477,7 +481,7 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'platinum',
     name: '铂金',
     title: '全域行者',
-    minRp: 65000,
+    minRp: 70000,
     colorToken: 'teal',
     hasDivisions: true,
     exam: {
@@ -493,7 +497,7 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'diamond',
     name: '钻石',
     title: '稳健熟手',
-    minRp: 120000,
+    minRp: 150000,
     colorToken: 'blue',
     hasDivisions: true,
     exam: {
@@ -509,7 +513,7 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'master',
     name: '大师',
     title: '疾风高手',
-    minRp: 210000,
+    minRp: 310000,
     colorToken: 'orange',
     hasDivisions: true,
     exam: {
@@ -525,7 +529,7 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'grandmaster',
     name: '宗师',
     title: '无影宗师',
-    minRp: 340000,
+    minRp: 630000,
     colorToken: 'orange',
     hasDivisions: true,
     exam: {
@@ -541,7 +545,7 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'challenger',
     name: '王者',
     title: '键道王者',
-    minRp: 520000,
+    minRp: 1270000,
     colorToken: 'gold',
     hasDivisions: false,
     exam: {
@@ -645,7 +649,7 @@ function recomputePreviewDerived(prog: ProgressionOverview): void {
 function createInitialPreviewProgression(): ProgressionOverview {
   const now = Date.now();
   const prog: ProgressionOverview = {
-    totalXp: 121200,
+    totalXp: 155000,
     level: 28,
     levelXp: 420,
     levelNextXp: 650,
@@ -969,12 +973,82 @@ function createInitialPreviewProgression(): ProgressionOverview {
       deskTheme: 'porcelain',
       soundPack: 'thock',
       rankFrame: 'default',
-      keyEffect: 'none'
+      keyEffect: 'none',
+      keyboardStyle: 'kbd_3d_studio'
     },
     unclaimedQuestCount: 0,
     unclaimedMilestoneCount: 0,
-    unclaimedAchievementCount: 0
+    unclaimedAchievementCount: 0,
+    unclaimedAchievementStageCount: 0
   };
+  // Ensure preview mode includes all 30 key effects and all 30 keyboard styles cleanly
+  const existingIds = new Set(prog.rewards.map((r) => r.id));
+  const fxPrices: Record<string, number> = {
+    soft_glow: 160, paper_puff: 200, chalk_tap: 240, mint_dot: 280, amber_pulse: 300,
+    leaf_drift: 420, snow_flurry: 460, rain_splash: 500, bamboo_wind: 540, pixel_pop: 580, confetti_mini: 620,
+    maple_autumn: 840, bubble_gum: 920, sonic_boom: 1020, prism_shards: 1120, heart_bloom: 1220,
+    aurora_ribbon: 1500, meteor_shower: 1750, phoenix_ember: 2000, frost_nova: 2300, void_vortex: 2800
+  };
+  KEY_EFFECT_OPTIONS.forEach((opt, idx) => {
+    if (existingIds.has(opt.id)) return;
+    prog.rewards.push({
+      id: opt.id,
+      category: 'key_effect',
+      rarity: opt.rarity,
+      name: opt.name,
+      description: opt.tagline,
+      costCoins: fxPrices[opt.id] ?? 300,
+      unlocked: false,
+      equipped: false,
+      repeatable: false,
+      previewToken: opt.id,
+      seriesTag: opt.series,
+      badgeText: opt.rarity === 'legendary' ? '新·典藏' : '新',
+      sortOrder: 50 + idx,
+      isLimited: opt.id === 'void_vortex',
+      isActive: true
+    });
+  });
+  KEYBOARD_STYLES.forEach((kb, idx) => {
+    if (existingIds.has(kb.id)) return;
+    prog.rewards.push({
+      id: kb.id,
+      category: 'keyboard_style',
+      rarity: kb.rarity,
+      name: kb.name,
+      description: kb.tagline,
+      costCoins: kb.costCoins,
+      unlocked: kb.costCoins === 0,
+      equipped: kb.id === 'kbd_3d_studio',
+      repeatable: false,
+      previewToken: kb.id,
+      seriesTag: kb.family,
+      badgeText: kb.family === '2d' ? '2D' : kb.family === '3d' ? '3D' : kb.family === 'mechanical' ? '机械' : kb.family === 'membrane' ? '薄膜' : '铝合金',
+      sortOrder: 100 + idx,
+      isLimited: kb.id === 'kbd_alu_obsidian_gold',
+      isActive: true
+    });
+  });
+  // Populate staged metadata on preview achievements for visual preview testing
+  prog.achievements = prog.achievements.map((a, idx) => {
+    const claimable = a.unlocked && !a.claimed;
+    return {
+      ...a,
+      stage: idx % 3 === 0 ? 2 : 1,
+      maxStage: idx % 2 === 0 ? null : 6,
+      isRepeatable: idx % 2 === 0,
+      stageLabel: idx % 2 === 0 ? `阶段 ${idx % 3 === 0 ? 'II' : 'I'} / ∞` : `阶段 ${idx % 3 === 0 ? 'II' : 'I'} / 6`,
+      legacyIconId: a.id,
+      pendingStageCount: claimable ? (idx % 4 === 0 ? 3 : 1) : 0,
+      claimedStageCount: a.claimed ? 2 : 0,
+      stageProgress: [
+        { stage: 1, target: Math.max(1, Math.round(a.target * 0.3)), xpReward: Math.round(a.xpReward * 0.5), coinReward: Math.round(a.coinReward * 0.5), rarity: 'common', status: a.claimed || claimable ? 'claimed' : 'locked', isRepeat: false },
+        { stage: 2, target: a.target, xpReward: a.xpReward, coinReward: a.coinReward, rarity: a.rarity, status: a.claimed ? 'claimed' : claimable ? 'claimable' : 'locked', isRepeat: false },
+        { stage: 3, target: Math.round(a.target * 2), xpReward: Math.round(a.xpReward * 1.6), coinReward: Math.round(a.coinReward * 1.6), rarity: 'epic', status: 'locked', isRepeat: false }
+      ]
+    };
+  });
+  prog.unclaimedAchievementStageCount = countUnclaimedAchievementStages(prog);
   recomputePreviewDerived(prog);
   return prog;
 }
@@ -1054,6 +1128,81 @@ export function claimPreviewReward(claimKey: string): ClaimResult {
   };
 }
 
+export function claimPreviewAchievementStages(familyId: string): ClaimResult {
+  const prog = getOrCreatePreviewProgression();
+  const ach = prog.achievements.find((a) => a.id === familyId);
+  if (!ach || ach.claimed || !ach.unlocked) {
+    return { progression: cloneProgression(prog), xpAwarded: 0, coinsAwarded: 0, message: '暂无可领取阶段' };
+  }
+  const n = Math.max(1, ach.pendingStageCount ?? 1);
+  const xp = ach.xpReward * n;
+  const coins = ach.coinReward * n;
+  ach.claimed = true;
+  ach.pendingStageCount = 0;
+  ach.claimedStageCount = (ach.claimedStageCount ?? 0) + n;
+  prog.totalXp += xp;
+  prog.rank.rp += xp;
+  prog.coins += coins;
+  return {
+    progression: cloneProgression(prog),
+    xpAwarded: xp,
+    coinsAwarded: coins,
+    message: `已连续领取 ${n} 个阶段（+${xp} XP / +${coins} 积分）`
+  };
+}
+
+export function claimPreviewAllRewards(scope: 'achievements' | 'growth' | 'all'): ClaimResult {
+  const prog = getOrCreatePreviewProgression();
+  let xp = 0;
+  let coins = 0;
+  let count = 0;
+  if (scope === 'growth' || scope === 'all') {
+    if (!prog.checkedInToday) {
+      const r = claimPreviewDailyCheckin();
+      xp += r.xpAwarded;
+      coins += r.coinsAwarded;
+      count += 1;
+    }
+    for (const q of [...prog.dailyQuests, ...prog.weeklyQuests]) {
+      if (q.completed && !q.claimed) {
+        q.claimed = true;
+        xp += q.xpReward;
+        coins += q.coinReward;
+        count += 1;
+      }
+    }
+    for (const m of prog.milestones) {
+      if (m.unlocked && !m.claimed) {
+        m.claimed = true;
+        xp += m.xpReward;
+        coins += m.coinReward;
+        count += 1;
+      }
+    }
+  }
+  if (scope === 'achievements' || scope === 'all') {
+    for (const a of prog.achievements) {
+      if (a.unlocked && !a.claimed) {
+        const n = Math.max(1, a.pendingStageCount ?? 1);
+        a.claimed = true;
+        a.pendingStageCount = 0;
+        xp += a.xpReward * n;
+        coins += a.coinReward * n;
+        count += n;
+      }
+    }
+  }
+  prog.totalXp += xp;
+  prog.rank.rp += xp;
+  prog.coins += coins;
+  return {
+    progression: cloneProgression(prog),
+    xpAwarded: xp,
+    coinsAwarded: coins,
+    message: count > 0 ? `已一键领取 ${count} 项奖励（+${xp} XP / +${coins} 积分）` : '当前没有可领取的奖励'
+  };
+}
+
 export function purchasePreviewRewardItem(itemId: string): ProgressionOverview {
   const prog = getOrCreatePreviewProgression();
   const item = prog.rewards.find((r) => r.id === itemId);
@@ -1091,6 +1240,7 @@ export function equipPreviewRewardItem(itemId: string): ProgressionOverview {
   if (item.category === 'sound_pack') prog.equipped.soundPack = item.id;
   if (item.category === 'rank_frame') prog.equipped.rankFrame = item.id;
   if (item.category === 'key_effect') prog.equipped.keyEffect = normalizeKeyEffect(item.id) as KeyEffectId;
+  if (item.category === 'keyboard_style') prog.equipped.keyboardStyle = normalizeKeyboardStyle(item.id);
   return cloneProgression(prog);
 }
 

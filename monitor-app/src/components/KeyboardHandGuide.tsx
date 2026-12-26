@@ -1,4 +1,6 @@
 import { playSwitch } from '../typing/mixer';
+import { resolveKeyboardStyle } from '../keyboard/styles';
+import { normalizeKeyEffect as normalizeAllKeyEffect } from '../utils/dashboard';
 import {
   Component,
   memo,
@@ -73,6 +75,7 @@ export interface KeyboardHandGuideProps {
   handMaterial?: HandMaterialId | string;
   deskTheme?: DeskThemeId | string;
   keyEffect?: KeyEffectId | string;
+  keyboardStyle?: string;
   active?: boolean;
   theme?: 'light' | 'dark';
 }
@@ -197,19 +200,7 @@ const DARK_PALETTE: PaletteStops = {
 const EMPTY_HELD_SET: ReadonlySet<string> = new Set();
 
 function normalizeKeyEffect(id: string | undefined): KeyEffectId {
-  if (
-    id === 'aqua_ripple' ||
-    id === 'spark_firework' ||
-    id === 'plasma_ring' ||
-    id === 'sakura_petals' ||
-    id === 'cyber_matrix' ||
-    id === 'starlight_burst' ||
-    id === 'ink_splash' ||
-    id === 'lightning_arc'
-  ) {
-    return id;
-  }
-  return 'none';
+  return normalizeAllKeyEffect(id);
 }
 
 export const KeyboardHandGuide = memo(function KeyboardHandGuide({
@@ -228,6 +219,7 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   handMaterial = 'frost',
   deskTheme = 'porcelain',
   keyEffect = 'none',
+  keyboardStyle = 'kbd_3d_studio',
   active = true,
   theme = 'light'
 }: KeyboardHandGuideProps) {
@@ -425,11 +417,26 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
       : null;
 
   const displayUppercaseAlpha = Boolean(activeShiftKeyId || heldShiftKeyId || capsLockOn);
-  const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const styleSpec = useMemo(() => resolveKeyboardStyle(keyboardStyle), [keyboardStyle]);
+  const stylePalette = theme === 'dark' ? styleSpec.dark : styleSpec.light;
+  const baseFeedback = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const palette: PaletteStops = useMemo(
+    () => ({
+      ...baseFeedback,
+      caseWall: stylePalette.caseWall,
+      caseDeck: stylePalette.caseDeck,
+      plate: stylePalette.plate,
+      alphaSkirt: stylePalette.skirt,
+      alphaFace: stylePalette.face,
+      modSkirt: stylePalette.modSkirt,
+      modFace: stylePalette.modFace
+    }),
+    [baseFeedback, stylePalette]
+  );
 
   const gId = (name: string) => `${uid}-${name}`;
 
-  // Build synchronized 3D keycap + top-layer legend nodes (preserving legend clarity above 3D hands).
+  // Build synchronized keycap + top-layer legend nodes (preserving legend clarity above 3D hands).
   const keys = KEYBOARD_KEYS.map((def) => {
     const tap = recentTaps[def.id];
     const isTarget = activeTargetKeyId === def.id;
@@ -447,11 +454,19 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
       !showBackspacePrompt && isTarget && fingerInfo?.shifted && def.shiftLabel
     );
 
+    const isAccentEsc = def.id === 'esc' && Boolean(stylePalette.accentEsc);
+    const isAccentEnter = def.id === 'enter' && Boolean(stylePalette.accentEnter);
+
     return {
       def, uid, tap, isTarget, isShiftTarget, isBackspaceTarget, isCapsActive,
       isErrorFlash, isDepressed, isHovered, shiftLegendFocused, displayUppercaseAlpha,
       mainFocused: !showBackspacePrompt && isTarget && !fingerInfo?.shifted,
-      setHoveredKeyId, setPointerKeyId, triggerKeyEffect
+      setHoveredKeyId, setPointerKeyId, triggerKeyEffect,
+      keyRadius: styleSpec.keyRadius,
+      skirtDepth: styleSpec.skirtDepthPx,
+      keyBorder: stylePalette.keyBorder,
+      is2dFlat: styleSpec.family === '2d',
+      accentFill: isAccentEsc ? stylePalette.accentEsc : isAccentEnter ? stylePalette.accentEnter : undefined
     };
   });
 
@@ -480,7 +495,20 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
       ref={stageRef}
       className="st-kbd-stage"
       data-desk={deskTheme}
-      aria-label="3D 机械键盘与十指指法引导"
+      data-kbd-style={styleSpec.id}
+      data-kbd-family={styleSpec.family}
+      data-kbd-fx={styleSpec.surfaceFx}
+      data-kbd-custom={styleSpec.id === 'kbd_3d_studio' ? '0' : '1'}
+      style={{
+        ['--kbd-legend' as string]: stylePalette.legend,
+        ['--kbd-mod-legend' as string]: stylePalette.modLegend,
+        ['--kbd-trim' as string]: stylePalette.trim,
+        ['--kbd-glow' as string]: stylePalette.glow,
+        ['--kbd-travel' as string]: `${styleSpec.pressTravelPx}px`,
+        ['--kbd-key-border' as string]: stylePalette.keyBorder,
+        ['--kbd-case-stroke' as string]: `${styleSpec.caseStrokeWidth}px`
+      }}
+      aria-label={`${styleSpec.name} 键盘与十指指法引导`}
     >
       <div
         ref={shellRef}
@@ -532,41 +560,74 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
             </filter>
           </defs>
 
-          {/* Ambient desk studio shadow beneath CNC case */}
-          <rect
-            x={-2}
-            y={8}
-            width={SVG_W + 4}
-            height={254}
-            rx={19}
-            filter={`url(#${gId('case-shadow')})`}
-            className="st-kbd-case-shadow"
-          />
+          {/* Ambient desk studio shadow beneath case */}
+          {styleSpec.family !== '2d' && (
+            <rect
+              x={-2}
+              y={8}
+              width={SVG_W + 4}
+              height={254}
+              rx={styleSpec.caseRadius + 1}
+              filter={`url(#${gId('case-shadow')})`}
+              className="st-kbd-case-shadow"
+            />
+          )}
 
-          {/* 3D CNC Chamfered Aluminum Case — lower extruded side wall */}
+          {/* Outer case — lower extruded side wall */}
           <rect
             x={-7}
-            y={0}
+            y={styleSpec.family === '2d' ? -4 : styleSpec.family === 'membrane' ? -2 : 0}
             width={SVG_W + 14}
-            height={259}
-            rx={18}
+            height={styleSpec.family === '2d' ? 253 : styleSpec.family === 'membrane' ? 255 : 259}
+            rx={styleSpec.caseRadius}
             fill={`url(#${gId('caseWall')})`}
+            stroke={styleSpec.family === '2d' || styleSpec.family === 'aluminum' ? stylePalette.trim : undefined}
+            strokeWidth={styleSpec.family === '2d' ? styleSpec.caseStrokeWidth : undefined}
             className="st-kbd-case-wall"
           />
 
-          {/* 3D CNC Chamfered Aluminum Case — machined top bezel deck */}
+          {/* Outer case — machined top bezel deck */}
           <rect
             x={-7}
             y={-6}
             width={SVG_W + 14}
             height={255}
-            rx={17}
+            rx={Math.max(1, styleSpec.caseRadius - 1)}
             fill={`url(#${gId('caseDeck')})`}
+            stroke={stylePalette.trim}
+            strokeWidth={styleSpec.caseStrokeWidth}
+            strokeOpacity={styleSpec.family === '2d' ? 0.92 : styleSpec.family === 'aluminum' ? 0.55 : 0.25}
             className="st-kbd-case-deck"
           />
 
           {/* Crisp top chamfer specular highlight */}
-          <path d={`M 12 -5 H ${SVG_W - 12}`} className="st-kbd-case-specular" />
+          {styleSpec.family !== '2d' && (
+            <path d={`M 12 -5 H ${SVG_W - 12}`} className="st-kbd-case-specular" />
+          )}
+
+          {/* Brushed / CNC / Gasket / Brass trim details */}
+          {styleSpec.surfaceFx === 'cnc-gold' && (
+            <path
+              d={`M 4 247 H ${SVG_W - 4}`}
+              stroke={stylePalette.trim}
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              opacity={0.85}
+            />
+          )}
+          {styleSpec.surfaceFx === 'brushed' && (
+            <g opacity={0.14} stroke={stylePalette.trim} strokeWidth={0.8}>
+              <path d={`M 0 -2 H ${SVG_W}`} />
+              <path d={`M 0 245 H ${SVG_W}`} />
+            </g>
+          )}
+          {styleSpec.surfaceFx === 'bauhaus' && (
+            <g>
+              <rect x={-5} y={-4} width={78} height={5} fill="#dc2626" rx={1} />
+              <rect x={78} y={-4} width={52} height={5} fill="#eab308" rx={1} />
+              <rect x={135} y={-4} width={88} height={5} fill="#2563eb" rx={1} />
+            </g>
+          )}
 
           {/* Recessed inner switch plate */}
           <rect
@@ -574,11 +635,15 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
             y={3}
             width={SVG_W - 4}
             height={244}
-            rx={11.5}
+            rx={Math.max(1, styleSpec.caseRadius - 6)}
             fill={`url(#${gId('plate')})`}
+            stroke={styleSpec.surfaceFx === 'brass' ? '#eab308' : undefined}
+            strokeWidth={styleSpec.surfaceFx === 'brass' ? 1.8 : undefined}
             className="st-kbd-plate"
           />
-          <path d={`M 14 247.2 H ${SVG_W - 14}`} className="st-kbd-plate-lip" />
+          {styleSpec.family !== '2d' && (
+            <path d={`M 14 247.2 H ${SVG_W - 14}`} className="st-kbd-plate-lip" />
+          )}
 
           {/* Sculpted 3D Mechanical Keycaps */}
           <g className="st-kbd-keys-layer">{keys.map((key) => <KeyPart key={key.def.id} layer="cap" {...key}/>)}</g>
@@ -654,7 +719,8 @@ type SelectKey = React.Dispatch<React.SetStateAction<string | null>>;
 const KeyPart = memo(function KeyPart({
   layer, def, uid, tap, isTarget, isShiftTarget, isBackspaceTarget, isCapsActive,
   isErrorFlash, isDepressed, isHovered, shiftLegendFocused, displayUppercaseAlpha,
-  mainFocused, setHoveredKeyId, setPointerKeyId, triggerKeyEffect
+  mainFocused, setHoveredKeyId, setPointerKeyId, triggerKeyEffect,
+  keyRadius, skirtDepth, keyBorder, is2dFlat, accentFill
 }: {
   layer: 'cap' | 'legend';
   def: KeyDef;
@@ -673,6 +739,11 @@ const KeyPart = memo(function KeyPart({
   setHoveredKeyId: SelectKey;
   setPointerKeyId: SelectKey;
   triggerKeyEffect: (id: string, tone: KeyEffectTone) => void;
+  keyRadius: number;
+  skirtDepth: number;
+  keyBorder: string;
+  is2dFlat: boolean;
+  accentFill?: string;
 }) {
     const gId = (name: string) => `${uid}-${name}`;
     const rect = KEY_RECT_MAP.get(def.id)!;
@@ -694,6 +765,18 @@ const KeyPart = memo(function KeyPart({
       classes.push('is-depressed');
     } else if (isHovered) {
       classes.push('is-hovered');
+    }
+    const useAccentFill = Boolean(accentFill && !isBackspaceTarget && !isErrorFlash && !isTarget && !isShiftTarget && !isCapsActive);
+    if (useAccentFill) {
+      const hex = accentFill!.replace('#', '');
+      if (hex.length === 6) {
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        if (0.299 * r + 0.587 * g + 0.114 * b > 145) {
+          classes.push('is-accent-fill');
+        }
+      }
     }
 
     // Choose 3D PBR-inspired gradient pair for skirt + dished crown face
@@ -721,11 +804,14 @@ const KeyPart = memo(function KeyPart({
       glowTone = def.id === 'shift-left' || def.id === 'shift-right' ? 'teal' : 'ember';
     }
 
-    // Sculpted 3D crown geometry: inset 2.6px L/R, 1.5px top, revealing ~5.6px physical bottom skirt wall
-    const fx = rect.x + 2.6;
-    const fy = rect.y + 1.5;
-    const fw = rect.w - 5.2;
-    const fh = rect.h - 7.4;
+    // Dynamic crown geometry driven by keyboard style (2D flat / chiclet membrane / mechanical / sculpted 3D)
+    const insetX = is2dFlat ? 0.8 : Math.min(2.8, Math.max(1.0, skirtDepth * 0.36));
+    const insetTop = is2dFlat ? 0.8 : 1.4;
+    const bottomSkirt = is2dFlat ? 1.6 : Math.max(2.0, skirtDepth + 0.4);
+    const fx = rect.x + insetX;
+    const fy = rect.y + insetTop;
+    const fw = rect.w - insetX * 2;
+    const fh = rect.h - bottomSkirt;
     const faceCy = fy + fh / 2;
 
     const textX =
@@ -766,14 +852,16 @@ const KeyPart = memo(function KeyPart({
           onPointerUp={() => setPointerKeyId((curr) => (curr === def.id ? null : curr))}
         >
           {/* Static recessed switch socket well (revealed behind top lip when depressed) */}
-          <rect
-            x={rect.x - 0.6}
-            y={rect.y - 0.8}
-            width={rect.w + 1.2}
-            height={rect.h + 5.8}
-            rx={7.5}
-            className="st-key-well"
-          />
+          {!is2dFlat && (
+            <rect
+              x={rect.x - 0.6}
+              y={rect.y - 0.8}
+              width={rect.w + 1.2}
+              height={rect.h + Math.max(2.4, skirtDepth - 1.2)}
+              rx={keyRadius + 0.5}
+              className="st-key-well"
+            />
+          )}
 
           {/* Conditional under-key switch LED aura (glows brighter when depressed) */}
           {glowTone && (
@@ -782,51 +870,57 @@ const KeyPart = memo(function KeyPart({
               y={rect.y + 0.5}
               width={rect.w + 4}
               height={rect.h + 3.5}
-              rx={9.5}
+              rx={keyRadius + 2.5}
               filter={`url(#${gId('key-glow')})`}
               className={`st-key-glow tone-${glowTone}${isDepressed ? ' is-lit' : ''}`}
             />
           )}
 
           {/* Static lower skirt footprint seated on switch plate (plunger collapses into this!) */}
-          <rect
-            x={rect.x}
-            y={rect.y + 4.4}
-            width={rect.w}
-            height={rect.h - 1.4}
-            rx={7}
-            className="st-key-base"
-          />
-
-          {/* Moving sculpted 3D PBT keycap plunger (translates down 3.8px on press) */}
-          <g className="st-key-plunger">
-            {/* Tapered 3D keycap skirt wall */}
+          {!is2dFlat && (
             <rect
               x={rect.x}
-              y={rect.y}
+              y={rect.y + Math.max(1.8, skirtDepth * 0.62)}
               width={rect.w}
-              height={rect.h - 0.6}
-              rx={7}
-              fill={`url(#${gId(skirtGrad)})`}
-              className="st-key-skirt"
+              height={rect.h - 1.4}
+              rx={keyRadius}
+              className="st-key-base"
             />
+          )}
 
-            {/* Sculpted concave dished top face */}
+          {/* Moving keycap plunger (translates down by --kbd-travel on press) */}
+          <g className="st-key-plunger">
+            {/* Tapered keycap skirt wall */}
+            {!is2dFlat && (
+              <rect
+                x={rect.x}
+                y={rect.y}
+                width={rect.w}
+                height={rect.h - 0.6}
+                rx={keyRadius}
+                fill={`url(#${gId(skirtGrad)})`}
+                className="st-key-skirt"
+              />
+            )}
+
+            {/* Top face */}
             <rect
               x={fx}
               y={fy}
               width={fw}
               height={fh}
-              rx={5.2}
-              fill={`url(#${gId(faceGrad)})`}
+              rx={Math.max(1, keyRadius - 1.2)}
+              fill={useAccentFill ? accentFill : `url(#${gId(faceGrad)})`}
+              stroke={is2dFlat ? keyBorder : useAccentFill ? undefined : keyBorder}
+              strokeOpacity={is2dFlat ? 0.9 : 0.4}
               className="st-key-face"
             />
 
-            {/* Top-edge machined specular catchlight curve (KeySculpture craft) */}
-            <path d={specPath} className="st-key-specular" />
+            {/* Top-edge specular catchlight curve for sculpted styles */}
+            {!is2dFlat && <path d={specPath} className="st-key-specular" />}
 
             {/* Subtle lower dish lip reflection */}
-            <path d={bottomRimPath} className="st-key-dish-rim" />
+            {!is2dFlat && skirtDepth >= 4 && <path d={bottomRimPath} className="st-key-dish-rim" />}
           </g>
         </g>
       ) : (

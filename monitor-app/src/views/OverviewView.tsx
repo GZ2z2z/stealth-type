@@ -23,8 +23,10 @@ import { Heatmap365 } from '../components/Heatmap365';
 import { KeySculpture } from '../components/KeySculpture';
 import { RankEmblem } from '../components/RankEmblem';
 import { TrendChart } from '../components/TrendChart';
-import type { OverviewStats, ProgressionOverview, RankTierId, SpeedUnit } from '../types';
+import type { JumpIntent, OverviewStats, ProgressionOverview, RankTierId, SpeedUnit } from '../types';
 import {
+  countUnclaimedAchievements,
+  countUnclaimedGrowth,
   formatFixed,
   formatPercent,
   formatRankLabel,
@@ -52,6 +54,7 @@ interface OverviewViewProps {
   onStartPractice: (bankId?: string) => void;
   onStartExam: (tierId: RankTierId) => void;
   onOpenProgression: () => void;
+  onJump?: (intent: Omit<JumpIntent, 'nonce'>) => void;
   onClaimCheckin: () => void;
   onClaimReward: (claimKey: string) => void;
   onSettings: () => void;
@@ -74,6 +77,7 @@ export function OverviewView({
   onStartPractice,
   onStartExam,
   onOpenProgression,
+  onJump,
   onClaimCheckin,
   onClaimReward,
   onSettings
@@ -214,7 +218,43 @@ export function OverviewView({
         </div>
       </section>
 
-      {/* Row 2: 7-Day Daily Check-in Strip + Daily Quests */}
+      {/* Row 2: Compact Unclaimed Banner + 7-Day Daily Check-in Strip + Daily Quests */}
+      {progression && (() => {
+        const gCount = countUnclaimedGrowth(progression);
+        const aCount = countUnclaimedAchievements(progression);
+        const total = gCount + aCount;
+        if (total === 0) return null;
+        return (
+          <div className="v12-overview-banner tabular" role="status">
+            <span className="v12-guide-title">
+              <Gift size={15} aria-hidden="true" />
+              你有 {total} 项奖励待领取
+              {gCount > 0 && `（成长 ${gCount} 项）`}
+              {aCount > 0 && `（成就 ${aCount} 项）`}
+            </span>
+            <div className="v12-guide-chips">
+              {gCount > 0 && (
+                <button
+                  type="button"
+                  className="v12-guide-chip is-ready"
+                  onClick={() => (onJump ? onJump({ tab: 'progression', section: progression.checkedInToday ? 'daily-quests' : 'checkin' }) : onOpenProgression())}
+                >
+                  前往成长页领奖 →
+                </button>
+              )}
+              {aCount > 0 && (
+                <button
+                  type="button"
+                  className="v12-guide-chip is-ready"
+                  onClick={() => (onJump ? onJump({ tab: 'achievements', filter: 'claimable' }) : onOpenProgression())}
+                >
+                  前往成就页领奖 →
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
       {progression && (
         <div className="overview-gamify stagger-2">
           <section className="card checkin-card">

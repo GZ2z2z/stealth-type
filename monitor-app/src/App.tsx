@@ -10,6 +10,7 @@ import type {
   AchievementItem,
   AppSettings,
   FingerKeyStats,
+  JumpIntent,
   NavTab,
   OverviewStats,
   ProgressionOverview,
@@ -171,6 +172,7 @@ export function App() {
   const [fingerRange, setFingerRange] = useState<number | null>(30);
   const [statsVersion, setStatsVersion] = useState(0);
   const [practiceEpoch, setPracticeEpoch] = useState(0);
+  const [jumpIntent, setJumpIntent] = useState<JumpIntent | null>(null);
   const [speedUnit, setSpeedUnit] = useState<SpeedUnit>(() => readStoredSpeedUnit());
 
   const [practiceLaunch, setPracticeLaunch] = useState<{ bankId: string | null; key: number }>({
@@ -825,6 +827,61 @@ export function App() {
     [flashProgressionToast, handleSyncNow]
   );
 
+  const handleClaimAchievementStages = useCallback(
+    async (familyId: string) => {
+      setProgressionBusyKey(familyId);
+      try {
+        const res = await api.claimAchievementStages(familyId);
+        fx.cue('claim');
+        setProgression(res.progression);
+        if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
+          void handleSyncNow(true);
+        }
+        flashProgressionToast(
+          'ok',
+          res.message || `已连续领取！+${res.xpAwarded} XP / +${res.coinsAwarded} 积分`
+        );
+      } catch (err) {
+        flashProgressionToast('err', err instanceof Error ? err.message : String(err));
+      } finally {
+        setProgressionBusyKey(null);
+      }
+    },
+    [flashProgressionToast, handleSyncNow]
+  );
+
+  const handleClaimAllRewards = useCallback(
+    async (scope: 'achievements' | 'growth' | 'all') => {
+      setProgressionBusyKey(`all:${scope}`);
+      try {
+        const res = await api.claimAllRewards(scope);
+        fx.cue('milestone');
+        setProgression(res.progression);
+        if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
+          void handleSyncNow(true);
+        }
+        flashProgressionToast(
+          'ok',
+          res.message || `已一键领取！+${res.xpAwarded} XP / +${res.coinsAwarded} 积分`
+        );
+      } catch (err) {
+        flashProgressionToast('err', err instanceof Error ? err.message : String(err));
+      } finally {
+        setProgressionBusyKey(null);
+      }
+    },
+    [flashProgressionToast, handleSyncNow]
+  );
+
+  const handleJump = useCallback((intent: Omit<JumpIntent, 'nonce'>) => {
+    setJumpIntent({ ...intent, nonce: Date.now() });
+    setTab(intent.tab);
+  }, []);
+
+  const handleConsumeJump = useCallback(() => {
+    setJumpIntent(null);
+  }, []);
+
   const updateItem = useCallback(
     async (operation: 'buy' | 'equip', itemId: string) => {
       // ShopView owns pending state and feedback, including failed purchases.
@@ -898,6 +955,8 @@ export function App() {
       <Navigation
         active={tab}
         onSelect={setTab}
+        onJump={handleJump}
+        onClaimAll={(scope) => void handleClaimAllRewards(scope)}
         theme={resolvedTheme}
         progression={progression}
         syncStatus={syncStatus}
@@ -993,6 +1052,7 @@ export function App() {
                     onStartPractice={launchPractice}
                     onStartExam={launchRankExam}
                     onOpenProgression={() => setTab('progression')}
+                    onJump={handleJump}
                     onClaimCheckin={() => void handleClaimCheckin()}
                     onClaimReward={(key) => void handleClaimReward(key)}
                     onSettings={() => setTab('settings')}
@@ -1006,9 +1066,13 @@ export function App() {
                     theme={resolvedTheme}
                     busyKey={progressionBusyKey}
                     toast={progressionToast}
+                    jumpIntent={jumpIntent}
+                    onConsumeJump={handleConsumeJump}
+                    onJump={handleJump}
                     onRetry={() => void loadProgression()}
                     onClaimCheckin={() => void handleClaimCheckin()}
                     onClaimReward={(key) => void handleClaimReward(key)}
+                    onClaimAllGrowth={() => void handleClaimAllRewards('growth')}
                     onStartPractice={launchPractice}
                     onStartExam={launchRankExam}
                     onNavigate={setTab}
@@ -1019,8 +1083,12 @@ export function App() {
                     progression={progression}
                     loading={progressionLoading}
                     error={progressionError}
+                    jumpIntent={jumpIntent}
+                    onConsumeJump={handleConsumeJump}
                     onRetry={() => void loadProgression()}
                     onClaimReward={handleClaimReward}
+                    onClaimStages={handleClaimAchievementStages}
+                    onClaimAllAchievements={() => handleClaimAllRewards('achievements')}
                   />
                 )}
                 {tab === 'shop' && (
@@ -1077,7 +1145,10 @@ export function App() {
         )}
       </main>
 
-      <AchievementUnlockToast items={achToasts} onInspect={() => setTab('achievements')} />
+      <AchievementUnlockToast
+        items={achToasts}
+        onInspect={(ach) => handleJump({ tab: 'achievements', targetId: ach.id })}
+      />
     </div>
   );
 }

@@ -1,4 +1,11 @@
 import { Audition, Engraving, Insignia, followLight } from '../components/CollectionArt';
+import { KeyboardHandGuide } from '../components/KeyboardHandGuide';
+import {
+  KEYBOARD_FAMILY_META,
+  KEYBOARD_FAMILY_ORDER,
+  KEYBOARD_STYLES,
+  resolveKeyboardStyle
+} from '../keyboard/styles';
 import { playSwitch } from '../typing/mixer';
 import { sharedSoundEngine as fx } from '../typing/soundEngine';
 import {
@@ -7,11 +14,14 @@ import {
   CornerDownLeft,
   Frame,
   Hand,
+  Keyboard,
+  Moon,
   Palette,
   Play,
   Shield,
   Sparkles,
   Store,
+  Sun,
   Volume2
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,7 +31,14 @@ import {
   type KeyEffectCanvasHandle,
   type KeyEffectTone
 } from '../components/KeyEffectCanvas';
-import type { KeyEffectId, ProgressionOverview, RewardCategory, RewardItem } from '../types';
+import type {
+  KeyboardStyleFamily,
+  KeyboardStyleId,
+  KeyEffectId,
+  ProgressionOverview,
+  RewardCategory,
+  RewardItem
+} from '../types';
 import { RARITY_META, RARITY_ORDER, normalizeRarity, type RarityTierKey } from '../utils/dashboard';
 
 export interface ShopViewProps {
@@ -36,7 +53,8 @@ export interface ShopViewProps {
 
 const SHOP_CATEGORIES: Array<{ id: 'all' | RewardCategory; label: string }> = [
   { id: 'all', label: '全部' },
-  { id: 'key_effect', label: '按键特效' },
+  { id: 'keyboard_style', label: '键盘样式 (30)' },
+  { id: 'key_effect', label: '按键特效 (30)' },
   { id: 'hand_material', label: '3D 手部材质' },
   { id: 'sound_pack', label: '键盘音色' },
   { id: 'desk_theme', label: '桌面主题' },
@@ -45,6 +63,7 @@ const SHOP_CATEGORIES: Array<{ id: 'all' | RewardCategory; label: string }> = [
 ];
 
 const CATEGORY_LABEL: Record<RewardCategory, string> = {
+  keyboard_style: '键盘样式工坊',
   key_effect: '按键特效',
   hand_material: '3D 手部材质',
   sound_pack: '键盘音色',
@@ -60,17 +79,7 @@ const PREVIEW_KEYS = [
   { code: 'Enter', label: '↵', tone: 'teal' as KeyEffectTone }
 ] as const;
 
-const SWATCH_STYLES: Record<string, { bg: string; ring: string }> = {
-  // key_effect
-  none: { bg: 'linear-gradient(135deg, #cbd5e1, #94a3b8)', ring: 'rgba(148,163,184,0.4)' },
-  aqua_ripple: { bg: 'linear-gradient(135deg, #0d9488, #38bdf8)', ring: 'rgba(13,148,136,0.45)' },
-  spark_firework: { bg: 'linear-gradient(135deg, #ff632a, #ffb340)', ring: 'rgba(255,99,42,0.5)' },
-  plasma_ring: { bg: 'linear-gradient(135deg, #6366f1, #ec4899)', ring: 'rgba(99,102,241,0.48)' },
-  sakura_petals: { bg: 'linear-gradient(135deg, #f472b6, #fda4af)', ring: 'rgba(244,114,182,0.48)' },
-  cyber_matrix: { bg: 'linear-gradient(135deg, #0f766e, #34d399)', ring: 'rgba(20,184,166,0.5)' },
-  starlight_burst: { bg: 'linear-gradient(135deg, #2563eb, #fbbf24)', ring: 'rgba(59,130,246,0.5)' },
-  ink_splash: { bg: 'linear-gradient(135deg, #1e293b, #64748b)', ring: 'rgba(30,41,59,0.48)' },
-  lightning_arc: { bg: 'linear-gradient(135deg, #7c3aed, #22d3ee)', ring: 'rgba(139,92,246,0.52)' },
+const BASE_SWATCH_STYLES: Record<string, { bg: string; ring: string }> = {
   // hand_material
   frost: { bg: 'linear-gradient(135deg, #e2e8f0, #f8fafc)', ring: 'rgba(148,163,184,0.45)' },
   aurora: { bg: 'linear-gradient(135deg, #2dd4bf, #0ea5e9)', ring: 'rgba(45,212,191,0.5)' },
@@ -112,9 +121,26 @@ const SWATCH_STYLES: Record<string, { bg: string; ring: string }> = {
   streak_shield_bundle: { bg: 'linear-gradient(135deg, #2563eb, #f59e0b)', ring: 'rgba(37,99,235,0.52)' }
 };
 
+function getSwatch(id: string): { bg: string; ring: string } {
+  if (BASE_SWATCH_STYLES[id]) return BASE_SWATCH_STYLES[id]!;
+  const fxOpt = KEY_EFFECT_OPTIONS.find((o) => o.id === id);
+  if (fxOpt) {
+    return {
+      bg: `linear-gradient(135deg, ${fxOpt.previewAccent}, ${fxOpt.previewSecondary})`,
+      ring: `${fxOpt.previewAccent}77`
+    };
+  }
+  const kb = KEYBOARD_STYLES.find((s) => s.id === id);
+  if (kb) {
+    return { bg: kb.swatch, ring: kb.light.trim };
+  }
+  return BASE_SWATCH_STYLES.default!;
+}
 
 function categoryIcon(category: RewardCategory | string) {
   switch (category) {
+    case 'keyboard_style':
+      return <Keyboard size={16} aria-hidden="true" />;
     case 'key_effect':
       return <Sparkles size={16} aria-hidden="true" />;
     case 'hand_material':
@@ -143,23 +169,35 @@ export function ShopView({
 }: ShopViewProps) {
   const [activeCategory, setActiveCategory] = useState<'all' | RewardCategory>('all');
   const [activeRarity, setActiveRarity] = useState<'all' | RarityTierKey>('all');
+  const [kbdFamily, setKbdFamily] = useState<'all' | KeyboardStyleFamily>('all');
+  const [previewKeyboard, setPreviewKeyboard] = useState<KeyboardStyleId>('kbd_3d_studio');
+  const [workshopTheme, setWorkshopTheme] = useState<'light' | 'dark'>(theme);
+  const [workshopHands, setWorkshopHands] = useState(false);
   const [previewEffect, setPreviewEffect] = useState<KeyEffectId>('spark_firework');
+  const [fxQuery, setFxQuery] = useState('');
   const [pressedCodes, setPressedCodes] = useState<Set<string>>(() => new Set());
+  const [workshopPressed, setWorkshopPressed] = useState<{ key: string; code?: string; correct: boolean; seq: number } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
+  const workshopRef = useRef<HTMLElement | null>(null);
   const arenaRef = useRef<HTMLDivElement | null>(null);
   const keyRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const effectCanvasRef = useRef<KeyEffectCanvasHandle | null>(null);
   const holdTimersRef = useRef(new Set<number>());
-  const syncedInitialEffectRef = useRef(false);
+  const syncedInitialRef = useRef(false);
+  const pressSeqRef = useRef(1);
 
-  // Sync default preview effect once progression arrives.
   useEffect(() => {
-    if (!progression || syncedInitialEffectRef.current) return;
-    syncedInitialEffectRef.current = true;
+    setWorkshopTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!progression || syncedInitialRef.current) return;
+    syncedInitialRef.current = true;
     const eq = progression.equipped.keyEffect;
     setPreviewEffect(eq && eq !== 'none' ? eq : 'spark_firework');
+    setPreviewKeyboard((progression.equipped.keyboardStyle as KeyboardStyleId) || 'kbd_3d_studio');
   }, [progression]);
 
   useEffect(() => {
@@ -210,10 +248,11 @@ export function ShopView({
     });
   }, [triggerKeyBurst]);
 
-  // Listen to physical W / E / R / Enter while viewing the live preview stage.
   const showPreviewStage = activeCategory === 'all' || activeCategory === 'key_effect';
+  const showKeyboardWorkshop = activeCategory === 'keyboard_style';
+
   useEffect(() => {
-    if (!showPreviewStage) return;
+    if (!showPreviewStage && !showKeyboardWorkshop) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -226,6 +265,12 @@ export function ShopView({
       ) {
         return;
       }
+      if (showKeyboardWorkshop) {
+        pressSeqRef.current += 1;
+        playSwitch(e.code, true);
+        setWorkshopPressed({ key: e.key, code: e.code, correct: true, seq: pressSeqRef.current });
+        return;
+      }
       const mapped = e.code === 'NumpadEnter' ? 'Enter' : e.code;
       const hit = PREVIEW_KEYS.find((k) => k.code === mapped);
       if (!hit) return;
@@ -233,7 +278,7 @@ export function ShopView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showPreviewStage, triggerKeyBurst]);
+  }, [showPreviewStage, showKeyboardWorkshop, triggerKeyBurst]);
 
   const rewards = useMemo(
     () => (progression?.rewards ?? []).filter((r) => r.isActive !== false),
@@ -246,10 +291,20 @@ export function ShopView({
     return map;
   }, [rewards]);
 
+  const filteredFxOptions = useMemo(() => {
+    const q = fxQuery.trim().toLowerCase();
+    return KEY_EFFECT_OPTIONS.filter((o) => {
+      if (activeRarity !== 'all' && o.rarity !== activeRarity) return false;
+      if (q && !o.name.toLowerCase().includes(q) && !o.tagline.toLowerCase().includes(q) && !o.series.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [activeRarity, fxQuery]);
+
   const handleSelectPreview = useCallback(
     (id: KeyEffectId) => {
       setPreviewEffect(id);
-      // Let React flush the updated effect prop before firing demo burst.
       const t = window.setTimeout(() => {
         holdTimersRef.current.delete(t);
         triggerKeyBurst('KeyE', 'accent');
@@ -268,6 +323,9 @@ export function ShopView({
       if (item.category === 'key_effect') {
         handleSelectPreview(item.id as KeyEffectId);
       }
+      if (item.category === 'keyboard_style') {
+        setPreviewKeyboard(item.id as KeyboardStyleId);
+      }
     } catch (err) {
       fx.cue('error');
       setToast({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
@@ -285,6 +343,9 @@ export function ShopView({
       if (item.category === 'key_effect') {
         handleSelectPreview(item.id as KeyEffectId);
       }
+      if (item.category === 'keyboard_style') {
+        setPreviewKeyboard(item.id as KeyboardStyleId);
+      }
     } catch (err) {
       fx.cue('error');
       setToast({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
@@ -296,7 +357,7 @@ export function ShopView({
   const groupedSections = useMemo(() => {
     const cats: RewardCategory[] =
       activeCategory === 'all'
-        ? ['key_effect', 'hand_material', 'sound_pack', 'desk_theme', 'rank_frame', 'consumable']
+        ? ['keyboard_style', 'key_effect', 'hand_material', 'sound_pack', 'desk_theme', 'rank_frame', 'consumable']
         : [activeCategory];
     return cats
       .map((cat) => ({
@@ -306,12 +367,13 @@ export function ShopView({
           .filter((r) => {
             if (r.category !== cat) return false;
             if (activeRarity !== 'all' && normalizeRarity(r.rarity) !== activeRarity) return false;
+            if (cat === 'keyboard_style' && kbdFamily !== 'all' && r.seriesTag !== kbdFamily) return false;
             return true;
           })
           .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999))
       }))
       .filter((sec) => sec.items.length > 0);
-  }, [activeCategory, activeRarity, rewards]);
+  }, [activeCategory, activeRarity, kbdFamily, rewards]);
 
   if (loading && !progression) {
     return (
@@ -337,9 +399,10 @@ export function ShopView({
 
   const eq = progression.equipped;
   const equippedName = (id: string, fallback: string) => itemById.get(id)?.name ?? fallback;
-  const previewMeta =
-    KEY_EFFECT_OPTIONS.find((o) => o.id === previewEffect) ?? KEY_EFFECT_OPTIONS[2];
+  const previewMeta = KEY_EFFECT_OPTIONS.find((o) => o.id === previewEffect) ?? KEY_EFFECT_OPTIONS[2]!;
   const previewItem = itemById.get(previewEffect);
+  const previewKbdSpec = resolveKeyboardStyle(previewKeyboard);
+  const previewKbdItem = itemById.get(previewKeyboard);
 
   const renderActionControl = (item: RewardItem) => {
     const isBusy = busyId === item.id;
@@ -405,7 +468,6 @@ export function ShopView({
 
   return (
     <div className="shopv-page">
-
       {error && (
         <div className="inline-alert is-error" role="alert">
           <span>{error}</span>
@@ -435,7 +497,7 @@ export function ShopView({
             <div>
               <h1 className="shopv-title">键力兑换商店</h1>
               <p className="shopv-subtitle">
-                用练键积攒的积分定制按键粒子特效、3D 手部琉璃、客制化轴音与工作室氛围
+                30 把 2D/3D/机械/薄膜/铝合金键盘样式、30 种按键粒子特效、12 套轴音与 3D 琉璃手部
               </p>
             </div>
           </div>
@@ -448,6 +510,10 @@ export function ShopView({
         </div>
 
         <div className="shopv-equipped-bar" aria-label="当前已装备外观">
+          <span className="shopv-eq-pill">
+            <Keyboard size={13} aria-hidden="true" />
+            键盘样式：<strong>{equippedName(eq.keyboardStyle, '经典立体 · 工作室')}</strong>
+          </span>
           <span className="shopv-eq-pill">
             <Sparkles size={13} aria-hidden="true" />
             按键特效：<strong>{equippedName(eq.keyEffect, '极简纯净')}</strong>
@@ -507,6 +573,84 @@ export function ShopView({
         ))}
       </nav>
 
+      {/* Live Keyboard Style Workshop Preview Bench */}
+      {showKeyboardWorkshop && (
+        <section ref={workshopRef} className="kbd-workshop" aria-label="实时键盘工坊预览台">
+          <div className="kbd-workshop-head">
+            <div className="kbd-workshop-meta">
+              <div className="shopv-stage-eyebrow">
+                <Keyboard size={13} aria-hidden="true" />
+                实时键盘工坊 · 直接敲击任意按键试打
+              </div>
+              <h2 className="kbd-workshop-title">
+                {previewKbdSpec.name}
+                <span className="shopv-kbd-badge">{KEYBOARD_FAMILY_META[previewKbdSpec.family].label}</span>
+                <span className={`achv-rarity rarity-${previewKbdSpec.rarity}`}>{RARITY_META[previewKbdSpec.rarity].label}</span>
+              </h2>
+              <p className="kbd-workshop-desc">
+                {previewKbdSpec.tagline} · 按压行程 {previewKbdSpec.pressTravelPx}px · 键帽圆角 {previewKbdSpec.keyRadius}px
+              </p>
+            </div>
+            <div className="kbd-workshop-controls">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setWorkshopTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              >
+                {workshopTheme === 'dark' ? <Sun size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
+                {workshopTheme === 'dark' ? '浅色预览' : '深色预览'}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setWorkshopHands((h) => !h)}
+              >
+                <Hand size={13} aria-hidden="true" />
+                {workshopHands ? '隐藏 3D 手部' : '叠加 3D 手部'}
+              </button>
+              {previewKbdItem && renderActionControl(previewKbdItem)}
+            </div>
+          </div>
+
+          <div className="kbd-family-pills" role="tablist" aria-label="键盘样式类别筛选">
+            <button
+              type="button"
+              className={`achv-pill ${kbdFamily === 'all' ? 'active' : ''}`}
+              onClick={() => setKbdFamily('all')}
+            >
+              全部样式 (30)
+            </button>
+            {KEYBOARD_FAMILY_ORDER.map((fam) => (
+              <button
+                key={fam}
+                type="button"
+                className={`achv-pill ${kbdFamily === fam ? 'active' : ''}`}
+                onClick={() => setKbdFamily(fam)}
+              >
+                {KEYBOARD_FAMILY_META[fam].label} (6)
+              </button>
+            ))}
+          </div>
+
+          <div className={`kbd-workshop-stage ${workshopTheme === 'dark' ? 'is-dark' : 'is-light'}`}>
+            <KeyboardHandGuide
+              expectedChar={null}
+              lastPressed={workshopPressed}
+              showHands={workshopHands}
+              activeHandOnly={false}
+              showFingerHint={false}
+              hintMode="off"
+              handMaterial={eq.handMaterial}
+              deskTheme={eq.deskTheme}
+              keyEffect={eq.keyEffect}
+              keyboardStyle={previewKeyboard}
+              active={showKeyboardWorkshop}
+              theme={workshopTheme}
+            />
+          </div>
+        </section>
+      )}
+
       {/* Live Interactive Keystroke Effect Preview Stage */}
       {showPreviewStage && (
         <section className="shopv-stage-card" aria-label="按键特效实时试玩台">
@@ -514,14 +658,28 @@ export function ShopView({
             <div>
               <div className="shopv-stage-eyebrow">
                 <Sparkles size={13} aria-hidden="true" />
-                实时 60fps 按键特效试玩台
+                实时 60fps 按键特效试玩台（30 款）
               </div>
               <h2 className="shopv-stage-title">{previewMeta.name}</h2>
-              <p className="shopv-stage-desc">{previewMeta.tagline}</p>
+              <p className="shopv-stage-desc">
+                {previewMeta.tagline} · 系列：{previewMeta.series}
+              </p>
             </div>
 
-            <div className="shopv-effect-pills" role="group" aria-label="选择预览特效">
-              {KEY_EFFECT_OPTIONS.map((opt) => (
+            <div className="shopv-fx-tools">
+              <input
+                type="search"
+                className="shopv-fx-search"
+                value={fxQuery}
+                onChange={(e) => setFxQuery(e.target.value)}
+                placeholder="搜索特效名称或系列…"
+                aria-label="搜索特效"
+              />
+              <span className="shopv-section-count tabular">{filteredFxOptions.length} 款</span>
+            </div>
+
+            <div className="shopv-effect-pills is-scrollable" role="group" aria-label="选择预览特效">
+              {filteredFxOptions.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -589,9 +747,12 @@ export function ShopView({
           <div className="shopv-grid">
             {sec.items.map((item) => {
               const isKeyEffect = item.category === 'key_effect';
-              const isPreviewing = isKeyEffect && previewEffect === item.id;
-              const swatch =
-                SWATCH_STYLES[item.previewToken ?? item.id] ?? SWATCH_STYLES.default;
+              const isKbdStyle = item.category === 'keyboard_style';
+              const isPreviewable = isKeyEffect || isKbdStyle;
+              const isPreviewing =
+                (isKeyEffect && previewEffect === item.id) ||
+                (isKbdStyle && previewKeyboard === item.id);
+              const swatch = getSwatch(item.previewToken ?? item.id);
               const isShield = item.id === 'streak_shield' || item.id === 'streak_shield_bundle';
               const rarity = normalizeRarity(item.rarity);
               const rarityLabel = RARITY_META[rarity].label;
@@ -600,12 +761,24 @@ export function ShopView({
                 <article
                   onPointerMove={followLight}
                   key={item.id}
-                  className={`shopv-item rarity-${rarity} ${item.equipped ? 'is-equipped' : ''} ${isKeyEffect ? 'is-previewable' : ''} ${isPreviewing ? 'is-previewing' : ''}`}
+                  className={`shopv-item rarity-${rarity} ${item.equipped ? 'is-equipped' : ''} ${isPreviewable ? 'is-previewable' : ''} ${isPreviewing ? 'is-previewing' : ''}`}
                   onClick={
-                    isKeyEffect ? () => handleSelectPreview(item.id as KeyEffectId) : undefined
+                    isKeyEffect
+                      ? () => handleSelectPreview(item.id as KeyEffectId)
+                      : isKbdStyle
+                        ? () => {
+                            setPreviewKeyboard(item.id as KeyboardStyleId);
+                            if (activeCategory !== 'keyboard_style') {
+                              setActiveCategory('keyboard_style');
+                            }
+                            window.requestAnimationFrame(() => {
+                              workshopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            });
+                          }
+                        : undefined
                   }
                 >
-                  <Engraving tier={rarity}/>
+                  <Engraving tier={rarity} />
                   <div className="shopv-item-top">
                     <div
                       className="shopv-swatch"
@@ -616,7 +789,7 @@ export function ShopView({
                       aria-hidden="true"
                     >
                       {categoryIcon(item.category)}
-                      <Insignia tier={rarity}/>
+                      <Insignia tier={rarity} />
                     </div>
 
                     <div className="shopv-item-copy">
@@ -635,7 +808,7 @@ export function ShopView({
                             </span>
                           )}
                           {isPreviewing && !item.equipped && (
-                            <span className="shopv-preview-tag">试玩中</span>
+                            <span className="shopv-preview-tag">预览中</span>
                           )}
                         </span>
                       </div>
@@ -643,7 +816,7 @@ export function ShopView({
                     </div>
                   </div>
 
-                  {item.category === 'sound_pack' && <Audition id={item.id} name={item.name}/>}
+                  {item.category === 'sound_pack' && <Audition id={item.id} name={item.name} />}
                   <div className="shopv-item-foot tabular">
                     {item.costCoins === 0 ? (
                       <span className="shopv-price-meta is-free">默认免费解锁</span>

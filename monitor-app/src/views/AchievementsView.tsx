@@ -1,15 +1,33 @@
 import { Engraving, Insignia, followLight } from '../components/CollectionArt';
-import { Check, Coins, Crown, Lock, Sparkles, Trophy } from 'lucide-react';
-import { memo, useCallback, useMemo, useState } from 'react';
-import type { AchievementItem, ProgressionOverview } from '../types';
+import {
+  Award,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Coins,
+  Crown,
+  Gift,
+  Lock,
+  Navigation as LocateIcon,
+  Pin,
+  Repeat,
+  Sparkles,
+  Trophy
+} from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AchievementItem, JumpIntent, ProgressionOverview } from '../types';
 import { RARITY_META, RARITY_ORDER, normalizeRarity, type RarityTierKey } from '../utils/dashboard';
 
 export interface AchievementsViewProps {
   progression: ProgressionOverview | null;
   loading: boolean;
   error: string | null;
+  jumpIntent?: JumpIntent | null;
+  onConsumeJump?: () => void;
   onRetry: () => void;
   onClaimReward: (claimKey: string) => Promise<void>;
+  onClaimStages: (familyId: string) => Promise<void>;
+  onClaimAllAchievements: () => Promise<void>;
 }
 
 const CATEGORY_OPTIONS = [
@@ -20,7 +38,7 @@ const CATEGORY_OPTIONS = [
   { id: 'streak', label: '坚持打卡' },
   { id: 'finger', label: '十指专项' },
   { id: 'wordbank', label: '词库探索' },
-  { id: 'hidden', label: '隐藏彩蛋' }
+  { id: 'hidden', label: '隐藏收藏' }
 ] as const;
 
 const RARITY_OPTIONS: Array<{ id: 'all' | RarityTierKey; label: string }> = [
@@ -36,7 +54,9 @@ interface AchievementCardProps {
   eager: boolean;
   isClaiming: boolean;
   bulkClaiming: boolean;
+  focused: boolean;
   onClaim: (item: AchievementItem) => void;
+  onClaimMulti: (item: AchievementItem) => void;
 }
 
 const AchievementCard = memo(function AchievementCard({
@@ -44,33 +64,58 @@ const AchievementCard = memo(function AchievementCard({
   eager,
   isClaiming,
   bulkClaiming,
-  onClaim
+  focused,
+  onClaim,
+  onClaimMulti
 }: AchievementCardProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
   const rarity = normalizeRarity(a.rarity);
   const rarityLabel = RARITY_META[rarity].label;
-  const pct = a.target > 0 ? Math.min(100, Math.floor((a.current / a.target) * 100)) : 0;
-  const claimable = a.unlocked && !a.claimed;
-  const isFinale = a.id === 'ach_rank_challenger';
+  const pendingCount = a.pendingStageCount ?? (a.unlocked && !a.claimed ? 1 : 0);
+  const claimable = pendingCount > 0;
+  const isFinale = a.id === 'ach_rank_climb' && (a.stage ?? 1) >= 7;
+  const isLowerBetter = Boolean(a.lowerIsBetter);
+  const pct = isLowerBetter
+    ? a.current > 0 && a.current <= a.target
+      ? 100
+      : a.current > 0
+        ? Math.max(8, Math.min(95, Math.round((a.target / a.current) * 100)))
+        : 0
+    : a.target > 0
+      ? Math.min(100, Math.floor((a.current / a.target) * 100))
+      : 0;
+  const iconId = a.legacyIconId || null;
+  const showImg = Boolean(iconId && !imgFailed);
+  const stages = a.stageProgress ?? [];
 
   return (
     <article
+      id={`ach-card-${a.id}`}
       onPointerMove={followLight}
-      className={`achv-card rarity-${rarity} ${a.unlocked ? 'is-unlocked' : 'is-locked'} ${claimable ? 'is-claimable' : ''} ${isFinale ? 'is-finale' : ''}`}
+      className={`achv-card rarity-${rarity} ${a.unlocked ? 'is-unlocked' : 'is-locked'} ${claimable ? 'is-claimable' : ''} ${isFinale ? 'is-finale' : ''} ${focused ? 'v12-card-focus' : ''}`}
     >
-      <Engraving tier={rarity}/>
+      <Engraving tier={rarity} />
       <div className={`achv-medal rarity-${rarity}`}>
-        <img
-          src={`/icons/achievements/${a.id}.png`}
-          alt=""
-          width={42}
-          height={42}
-          loading={eager ? 'eager' : 'lazy'}
-          decoding="async"
-          className="achv-medal-img"
-          draggable={false}
-        />
-        <Insignia tier={rarity}/>
-        {!a.unlocked && (
+        {showImg ? (
+          <img
+            src={`/icons/achievements/${iconId}.png`}
+            alt=""
+            width={42}
+            height={42}
+            loading={eager ? 'eager' : 'lazy'}
+            decoding="async"
+            className="achv-medal-img"
+            draggable={false}
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <span className="achv-vector-medal" aria-hidden="true">
+            <Award size={22} />
+          </span>
+        )}
+        <Insignia tier={rarity} />
+        {!a.unlocked && !claimable && (
           <span className="achv-lock-badge" aria-hidden="true">
             <Lock size={11} />
           </span>
@@ -89,6 +134,37 @@ const AchievementCard = memo(function AchievementCard({
           </span>
         </div>
 
+        <div className="achv-stage-meta tabular">
+          {a.stageLabel && <span className="achv-stage-pill">{a.stageLabel}</span>}
+          {a.isRepeatable && (
+            <span className="achv-stage-pill is-repeat">
+              <Repeat size={10} aria-hidden="true" />
+              可轮回
+            </span>
+          )}
+          {pendingCount > 0 && (
+            <span className="achv-stage-pill is-pending">
+              待领 {pendingCount} 阶
+            </span>
+          )}
+          {(a.claimedStageCount ?? 0) > 0 && (
+            <span className="achv-stage-pill">已领 {a.claimedStageCount} 阶</span>
+          )}
+          {stages.length > 0 && (
+            <button
+              type="button"
+              className="achv-expand-btn"
+              onClick={() => setExpanded((e) => !e)}
+            >
+              {expanded ? (
+                <>收起阶梯 <ChevronUp size={11} style={{ verticalAlign: 'middle' }} /></>
+              ) : (
+                <>阶段阶梯 <ChevronDown size={11} style={{ verticalAlign: 'middle' }} /></>
+              )}
+            </button>
+          )}
+        </div>
+
         <div className="achv-desc">{a.description}</div>
 
         <div className="achv-rewards tabular">
@@ -99,32 +175,62 @@ const AchievementCard = memo(function AchievementCard({
         </div>
 
         <div className="achv-foot tabular">
-          {a.claimed ? (
+          {claimable ? (
+            pendingCount > 1 ? (
+              <button
+                type="button"
+                className="achv-claim-btn is-multi"
+                disabled={isClaiming || bulkClaiming}
+                onClick={() => onClaimMulti(a)}
+              >
+                {isClaiming ? '领取中…' : `一键领 ${pendingCount} 阶`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="achv-claim-btn"
+                disabled={isClaiming || bulkClaiming}
+                onClick={() => onClaim(a)}
+              >
+                {isClaiming ? '领取中…' : '领取奖励'}
+              </button>
+            )
+          ) : a.claimed && !a.isRepeatable && a.maxStage && (a.claimedStageCount ?? 0) >= a.maxStage ? (
             <span className="achv-claimed-tag">
               <Check size={14} aria-hidden="true" />
-              已解锁并领取
+              全阶段已领取
             </span>
-          ) : claimable ? (
-            <button
-              type="button"
-              className="achv-claim-btn"
-              disabled={isClaiming || bulkClaiming}
-              onClick={() => onClaim(a)}
-            >
-              {isClaiming ? '领取中…' : '领取奖励'}
-            </button>
           ) : (
             <div className="achv-prog-wrap">
               <div className="achv-prog-track">
                 <div className={`achv-prog-fill rarity-${rarity}`} style={{ width: `${pct}%` }} />
               </div>
               <span className="achv-prog-num">
-                {Math.min(a.current, a.target).toLocaleString()} / {a.target.toLocaleString()}
+                {isLowerBetter
+                  ? a.current > 0
+                    ? `当前 ${a.current} / 目标 ≤ ${a.target} ${a.unit ?? 'ms'}`
+                    : `待采集 / 目标 ≤ ${a.target} ${a.unit ?? 'ms'}`
+                  : `${Math.min(a.current, a.target).toLocaleString()} / ${a.target.toLocaleString()}`}
               </span>
             </div>
           )}
         </div>
       </div>
+
+      {expanded && stages.length > 0 && (
+        <div className="achv-stages-drawer tabular">
+          {stages.map((st) => (
+            <div key={st.stage} className={`achv-stage-node is-${st.status}`}>
+              <strong>
+                {st.isRepeat ? `轮回` : `阶段 ${st.stage}`}
+                {st.status === 'claimed' ? ' · 已领' : st.status === 'claimable' ? ' · 可领' : ''}
+              </strong>
+              <span>目标 {isLowerBetter ? `≤${st.target}` : st.target.toLocaleString()}{a.unit ?? ''}</span>
+              <span>+{st.xpReward} XP / +{st.coinReward} 积分</span>
+            </div>
+          ))}
+        </div>
+      )}
     </article>
   );
 });
@@ -133,29 +239,50 @@ export function AchievementsView({
   progression,
   loading,
   error,
+  jumpIntent,
+  onConsumeJump,
   onRetry,
-  onClaimReward
+  onClaimReward,
+  onClaimStages,
+  onClaimAllAchievements
 }: AchievementsViewProps) {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [rarityFilter, setRarityFilter] = useState<'all' | RarityTierKey>('all');
+  const [onlyClaimable, setOnlyClaimable] = useState(false);
+  const [pinClaimable, setPinClaimable] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [bulkClaiming, setBulkClaiming] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const locateIdxRef = useRef(0);
 
   const achievements = useMemo(() => progression?.achievements ?? [], [progression?.achievements]);
 
-  const unlockedCount = useMemo(
-    () => achievements.filter((a) => a.unlocked).length,
+  const claimableList = useMemo(
+    () => achievements.filter((a) => (a.pendingStageCount ?? (a.unlocked && !a.claimed ? 1 : 0)) > 0),
     [achievements]
   );
 
-  const claimableList = useMemo(
-    () => achievements.filter((a) => a.unlocked && !a.claimed),
+  const totalPendingStages = useMemo(
+    () => claimableList.reduce((sum, a) => sum + (a.pendingStageCount ?? 1), 0),
+    [claimableList]
+  );
+
+  const unlockedCount = useMemo(
+    () => achievements.filter((a) => a.unlocked || (a.claimedStageCount ?? 0) > 0).length,
+    [achievements]
+  );
+
+  const totalClaimedStages = useMemo(
+    () => achievements.reduce((sum, a) => sum + (a.claimedStageCount ?? (a.claimed ? 1 : 0)), 0),
     [achievements]
   );
 
   const hiddenUnlockedCount = useMemo(
-    () => achievements.filter((a) => a.category === 'hidden' && a.unlocked).length,
+    () =>
+      achievements.filter(
+        (a) => a.category === 'hidden' && (a.unlocked || (a.claimedStageCount ?? 0) > 0)
+      ).length,
     [achievements]
   );
 
@@ -165,16 +292,56 @@ export function AchievementsView({
   );
 
   const earnedAchievementCoins = useMemo(
-    () => achievements.filter((a) => a.claimed).reduce((sum, a) => sum + a.coinReward, 0),
+    () =>
+      achievements.reduce(
+        (sum, a) => sum + (a.totalCoinsEarned ?? (a.claimed ? a.coinReward : 0)),
+        0
+      ),
     [achievements]
   );
+
+  const scrollFocusCard = useCallback((id: string) => {
+    setFocusedId(id);
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(`ach-card-${id}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    window.setTimeout(() => {
+      setFocusedId((cur) => (cur === id ? null : cur));
+    }, 1800);
+  }, []);
+
+  useEffect(() => {
+    if (!jumpIntent || jumpIntent.tab !== 'achievements') return;
+    if (jumpIntent.filter === 'claimable') {
+      setCategoryFilter('all');
+      setRarityFilter('all');
+      setOnlyClaimable(true);
+    }
+    if (jumpIntent.targetId) {
+      setCategoryFilter('all');
+      setRarityFilter('all');
+      setOnlyClaimable(false);
+      window.setTimeout(() => scrollFocusCard(jumpIntent.targetId!), 80);
+    }
+    onConsumeJump?.();
+  }, [jumpIntent, onConsumeJump, scrollFocusCard]);
+
+  const handleLocateNext = () => {
+    if (claimableList.length === 0) return;
+    setCategoryFilter('all');
+    setRarityFilter('all');
+    const target = claimableList[locateIdxRef.current % claimableList.length]!;
+    locateIdxRef.current = (locateIdxRef.current + 1) % claimableList.length;
+    window.setTimeout(() => scrollFocusCard(target.id), 40);
+  };
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, { unlocked: number; total: number }> = {};
     for (const a of achievements) {
       const bucket = counts[a.category] ?? { unlocked: 0, total: 0 };
       bucket.total += 1;
-      if (a.unlocked) bucket.unlocked += 1;
+      if (a.unlocked || (a.claimedStageCount ?? 0) > 0) bucket.unlocked += 1;
       counts[a.category] = bucket;
     }
     return counts;
@@ -190,22 +357,34 @@ export function AchievementsView({
     for (const a of achievements) {
       const rar = normalizeRarity(a.rarity);
       counts[rar].total += 1;
-      if (a.unlocked) counts[rar].unlocked += 1;
+      if (a.unlocked || (a.claimedStageCount ?? 0) > 0) counts[rar].unlocked += 1;
     }
     return counts;
   }, [achievements]);
 
   const filtered = useMemo(() => {
-    return achievements.filter((a) => {
+    const list = achievements.filter((a) => {
+      const pending = a.pendingStageCount ?? (a.unlocked && !a.claimed ? 1 : 0);
+      if (onlyClaimable && pending === 0) return false;
       if (categoryFilter !== 'all' && a.category !== categoryFilter) return false;
       if (rarityFilter !== 'all' && normalizeRarity(a.rarity) !== rarityFilter) return false;
       return true;
     });
-  }, [achievements, categoryFilter, rarityFilter]);
+    if (!pinClaimable) return list;
+    return [...list].sort((x, y) => {
+      const xp = (x.pendingStageCount ?? (x.unlocked && !x.claimed ? 1 : 0)) > 0 ? 0 : 1;
+      const yp = (y.pendingStageCount ?? (y.unlocked && !y.claimed ? 1 : 0)) > 0 ? 0 : 1;
+      return xp - yp;
+    });
+  }, [achievements, categoryFilter, rarityFilter, onlyClaimable, pinClaimable]);
 
   const tierGroups = useMemo(() => {
-    const order: readonly RarityTierKey[] =
-      rarityFilter === 'all' ? RARITY_ORDER : [rarityFilter];
+    if (pinClaimable && onlyClaimable) {
+      return filtered.length > 0
+        ? [{ tier: 'legendary' as RarityTierKey, meta: { ...RARITY_META.legendary, label: '待领取奖励', colorName: `${totalPendingStages} 阶` }, items: filtered }]
+        : [];
+    }
+    const order: readonly RarityTierKey[] = rarityFilter === 'all' ? RARITY_ORDER : [rarityFilter];
     return order
       .map((tier) => ({
         tier,
@@ -213,7 +392,7 @@ export function AchievementsView({
         items: filtered.filter((a) => normalizeRarity(a.rarity) === tier)
       }))
       .filter((g) => g.items.length > 0);
-  }, [filtered, rarityFilter]);
+  }, [filtered, rarityFilter, pinClaimable, onlyClaimable, totalPendingStages]);
 
   const handleClaimOne = useCallback(async (a: AchievementItem) => {
     setLocalError(null);
@@ -227,19 +406,27 @@ export function AchievementsView({
     }
   }, [onClaimReward]);
 
+  const handleClaimMulti = useCallback(async (a: AchievementItem) => {
+    setLocalError(null);
+    setBusyKey(a.id);
+    try {
+      await onClaimStages(a.id);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }, [onClaimStages]);
+
   const handleClaimAll = async () => {
     if (claimableList.length === 0 || bulkClaiming) return;
     setLocalError(null);
     setBulkClaiming(true);
     try {
-      for (const a of claimableList) {
-        setBusyKey(a.claimKey);
-        await onClaimReward(a.claimKey);
-      }
+      await onClaimAllAchievements();
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyKey(null);
       setBulkClaiming(false);
     }
   };
@@ -290,12 +477,12 @@ export function AchievementsView({
             <div>
               <h1 className="achv-title">成就勋章馆</h1>
               <p className="achv-subtitle">
-                按难度分为普通（白）、稀有（蓝）、史诗（紫）、传说（橙），共 {totalCount} 枚，终极目标：达到王者段位
+                共 {totalCount} 个独立多阶段成就家族（累积类支持无限轮回 ∞），阶段越高稀有度边框与奖励越丰厚
               </p>
             </div>
           </div>
 
-          {claimableList.length > 1 && (
+          {claimableList.length > 0 && (
             <button
               type="button"
               className="achv-claim-all-btn"
@@ -303,7 +490,7 @@ export function AchievementsView({
               onClick={() => void handleClaimAll()}
             >
               <Sparkles size={15} aria-hidden="true" />
-              {bulkClaiming ? '正在领取…' : `一键全部领取 (${claimableList.length})`}
+              {bulkClaiming ? '正在领取…' : `一键全部领取 (${totalPendingStages} 阶)`}
             </button>
           )}
         </div>
@@ -312,9 +499,9 @@ export function AchievementsView({
           <div className="achv-kpi-main">
             <div className="achv-kpi-main-row tabular">
               <div>
-                <span className="achv-kpi-label">总成就进度 · </span>
+                <span className="achv-kpi-label">家族激活进度 · </span>
                 <span className="achv-kpi-big">
-                  已解锁 {unlockedCount} <small>/ {totalCount}</small>
+                  已开启 {unlockedCount} <small>/ {totalCount}</small>
                 </span>
               </div>
               <span className="achv-kpi-pct">{overallPct}%</span>
@@ -326,16 +513,20 @@ export function AchievementsView({
 
           <div className={`achv-kpi-cell tabular ${claimableList.length > 0 ? 'is-highlight' : ''}`}>
             <span className="achv-kpi-label">待领取奖励</span>
-            <span className="achv-kpi-val">{claimableList.length} 项</span>
+            <span className="achv-kpi-val">
+              {claimableList.length} 项 / {totalPendingStages} 阶
+            </span>
           </div>
 
           <div className="achv-kpi-cell tabular">
-            <span className="achv-kpi-label">累计勋章积分</span>
-            <span className="achv-kpi-val">{earnedAchievementCoins.toLocaleString()}</span>
+            <span className="achv-kpi-label">累计已领阶段</span>
+            <span className="achv-kpi-val">
+              {totalClaimedStages} 阶 · {earnedAchievementCoins.toLocaleString()} 积分
+            </span>
           </div>
 
           <div className="achv-kpi-cell tabular">
-            <span className="achv-kpi-label">隐藏彩蛋</span>
+            <span className="achv-kpi-label">隐藏收藏</span>
             <span className="achv-kpi-val">
               {hiddenUnlockedCount} / {hiddenTotalCount}
             </span>
@@ -343,9 +534,48 @@ export function AchievementsView({
         </div>
       </section>
 
+      {claimableList.length > 0 && (
+        <div className="v12-guide-strip" role="region" aria-label="待领取成就快速指引">
+          <div className="v12-guide-chips">
+            <span className="v12-guide-title">
+              <Gift size={14} aria-hidden="true" />
+              你有 {claimableList.length} 个成就（共 {totalPendingStages} 阶）等待领取
+            </span>
+            {claimableList.slice(0, 4).map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                className="v12-guide-chip is-ready"
+                onClick={() => scrollFocusCard(a.id)}
+              >
+                {a.title}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="v12-btn-claim-all"
+            disabled={bulkClaiming}
+            onClick={() => void handleClaimAll()}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            一键领完 {totalPendingStages} 阶
+          </button>
+        </div>
+      )}
+
       <section className="achv-filters" aria-label="成就筛选">
         <div className="achv-filter-row">
           <div className="achv-pill-group" role="tablist" aria-label="成就分类">
+            <button
+              type="button"
+              className={`achv-pill is-claimable-filter ${onlyClaimable ? 'active' : ''}`}
+              onClick={() => setOnlyClaimable((v) => !v)}
+            >
+              <Gift size={12} aria-hidden="true" />
+              <span>待领取</span>
+              <span className="achv-pill-count tabular">{claimableList.length}</span>
+            </button>
             {CATEGORY_OPTIONS.map((cat) => {
               const stats =
                 cat.id === 'all'
@@ -356,9 +586,12 @@ export function AchievementsView({
                   key={cat.id}
                   type="button"
                   role="tab"
-                  aria-selected={categoryFilter === cat.id}
-                  className={`achv-pill ${categoryFilter === cat.id ? 'active' : ''}`}
-                  onClick={() => setCategoryFilter(cat.id)}
+                  aria-selected={categoryFilter === cat.id && !onlyClaimable}
+                  className={`achv-pill ${categoryFilter === cat.id && !onlyClaimable ? 'active' : ''}`}
+                  onClick={() => {
+                    setOnlyClaimable(false);
+                    setCategoryFilter(cat.id);
+                  }}
                 >
                   <span>{cat.label}</span>
                   <span className="achv-pill-count tabular">
@@ -368,7 +601,17 @@ export function AchievementsView({
               );
             })}
           </div>
-          <span className="achv-result-count tabular">当前展示 {filtered.length} 枚</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className={`achv-pin-toggle ${pinClaimable ? 'active' : ''}`}
+              onClick={() => setPinClaimable((p) => !p)}
+            >
+              <Pin size={12} aria-hidden="true" />
+              待领取置顶
+            </button>
+            <span className="achv-result-count tabular">当前展示 {filtered.length} 项</span>
+          </div>
         </div>
 
         <div className="achv-pill-group" role="tablist" aria-label="难度级别筛选">
@@ -402,10 +645,10 @@ export function AchievementsView({
       ) : (
         <div className="achv-tiers-stack">
           {tierGroups.map((group) => {
-            const tierUnlocked = group.items.filter((a) => a.unlocked).length;
+            const tierUnlocked = group.items.filter((a) => a.unlocked || (a.claimedStageCount ?? 0) > 0).length;
             return (
               <section
-                key={group.tier}
+                key={`${group.tier}-${group.meta.label}`}
                 className={`achv-tier-section rarity-${group.tier}`}
                 aria-label={`${group.meta.label}成就`}
               >
@@ -415,21 +658,23 @@ export function AchievementsView({
                     {group.meta.label} · {group.meta.colorName}
                   </span>
                   <span className="achv-tier-count tabular">
-                    已解锁 {tierUnlocked} / {group.items.length}
+                    已开启 {tierUnlocked} / {group.items.length}
                   </span>
                 </header>
-
                 <div className="achv-grid">
-                  {group.items.map((a) => {
-                    const idx = runningIdx++;
+                  {group.items.map((item) => {
+                    const eager = runningIdx < 12;
+                    runningIdx += 1;
                     return (
                       <AchievementCard
-                        key={a.id}
-                        item={a}
-                        eager={idx < 12}
-                        isClaiming={busyKey === a.claimKey}
+                        key={item.id}
+                        item={item}
+                        eager={eager}
+                        isClaiming={busyKey === item.claimKey || busyKey === item.id}
                         bulkClaiming={bulkClaiming}
-                        onClaim={handleClaimOne}
+                        focused={focusedId === item.id}
+                        onClaim={(a) => void handleClaimOne(a)}
+                        onClaimMulti={(a) => void handleClaimMulti(a)}
                       />
                     );
                   })}
@@ -438,6 +683,18 @@ export function AchievementsView({
             );
           })}
         </div>
+      )}
+
+      {claimableList.length > 0 && (
+        <button
+          type="button"
+          className="v12-locate-fab tabular"
+          onClick={handleLocateNext}
+          title="平滑滚动定位到下一个待领取成就"
+        >
+          <LocateIcon size={14} aria-hidden="true" />
+          定位下一项待领 ({claimableList.length})
+        </button>
       )}
     </div>
   );

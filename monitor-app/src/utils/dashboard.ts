@@ -1,7 +1,10 @@
+import { KEY_EFFECT_IDS } from '../effects/catalog';
+import { KEYBOARD_STYLE_IDS } from '../keyboard/styles';
 import type {
   AppSettings,
   DailyPoint,
   EquippedCosmetics,
+  KeyboardStyleId,
   KeyEffectId,
   KeyStat,
   OverviewStats,
@@ -36,26 +39,24 @@ export const DEFAULT_EQUIPPED_COSMETICS: EquippedCosmetics = {
   deskTheme: 'porcelain',
   soundPack: 'thock',
   rankFrame: 'default',
-  keyEffect: 'none'
+  keyEffect: 'none',
+  keyboardStyle: 'kbd_3d_studio'
 };
 
-export const KEY_EFFECT_IDS: readonly KeyEffectId[] = [
-  'none',
-  'aqua_ripple',
-  'spark_firework',
-  'plasma_ring',
-  'sakura_petals',
-  'cyber_matrix',
-  'starlight_burst',
-  'ink_splash',
-  'lightning_arc'
-];
+export { KEY_EFFECT_IDS, KEYBOARD_STYLE_IDS };
 
 export function normalizeKeyEffect(raw: unknown): KeyEffectId {
   if (typeof raw === 'string' && (KEY_EFFECT_IDS as readonly string[]).includes(raw)) {
     return raw as KeyEffectId;
   }
   return 'none';
+}
+
+export function normalizeKeyboardStyle(raw: unknown): KeyboardStyleId {
+  if (typeof raw === 'string' && (KEYBOARD_STYLE_IDS as readonly string[]).includes(raw)) {
+    return raw as KeyboardStyleId;
+  }
+  return 'kbd_3d_studio';
 }
 
 export const DEFAULT_SYNC_CONFIG: SyncConfig = {
@@ -157,7 +158,21 @@ export function countUnclaimedAchievements(prog: ProgressionOverview | null | un
   if (!prog) {
     return 0;
   }
-  return prog.achievements.filter((a) => a.unlocked && !a.claimed).length;
+  return prog.achievements.filter((a) =>
+    a.pendingStageCount !== undefined ? a.pendingStageCount > 0 : a.unlocked && !a.claimed
+  ).length;
+}
+
+export function countUnclaimedAchievementStages(prog: ProgressionOverview | null | undefined): number {
+  if (!prog) {
+    return 0;
+  }
+  const live = prog.achievements.reduce(
+    (sum, a) => sum + (a.pendingStageCount ?? (a.unlocked && !a.claimed ? 1 : 0)),
+    0
+  );
+  if (live > 0) return live;
+  return prog.unclaimedAchievementStageCount ?? 0;
 }
 
 export function countUnclaimedGrowth(prog: ProgressionOverview | null | undefined): number {

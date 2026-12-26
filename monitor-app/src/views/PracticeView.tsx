@@ -28,6 +28,10 @@ import {
   saveAutoCoachSnapshot
 } from '../typing/autoCoach';
 import {
+  normalizeKeyboardStyle,
+  normalizeKeyEffect as normalizeAllKeyEffect
+} from '../utils/dashboard';
+import {
   FINGER_NAMES,
   isOverShiftError,
   isWrongHandShift,
@@ -141,19 +145,7 @@ function normalizeHandMaterial(id: string | undefined): HandMaterialId {
 }
 
 function normalizeKeyEffect(id: string | undefined): KeyEffectId {
-  if (
-    id === 'aqua_ripple' ||
-    id === 'spark_firework' ||
-    id === 'plasma_ring' ||
-    id === 'sakura_petals' ||
-    id === 'cyber_matrix' ||
-    id === 'starlight_burst' ||
-    id === 'ink_splash' ||
-    id === 'lightning_arc'
-  ) {
-    return id;
-  }
-  return 'none';
+  return normalizeAllKeyEffect(id);
 }
 
 function estimateSessionXp(
@@ -373,6 +365,7 @@ export function PracticeView({
   const handMaterial = normalizeHandMaterial(equipped?.handMaterial);
   const deskTheme = normalizeDeskTheme(equipped?.deskTheme);
   const keyEffect = normalizeKeyEffect(equipped?.keyEffect);
+  const keyboardStyle = normalizeKeyboardStyle(equipped?.keyboardStyle);
 
   const navigateToOverview = useCallback(() => {
     if (typeof onNavigate === 'function') {
@@ -2206,6 +2199,7 @@ export function PracticeView({
           handMaterial={handMaterial}
           deskTheme={deskTheme}
           keyEffect={keyEffect}
+          keyboardStyle={keyboardStyle}
           active={active}
           theme={theme}
         />

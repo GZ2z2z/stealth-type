@@ -506,7 +506,10 @@ test('rank titles stay distinct and shortcut badges partition all unclaimed rewa
   assert.equal(p.achievements.length, 108);
   assert.equal(new Set(p.achievements.map((a) => a.id)).size, 108);
   assert.equal(p.achievements[p.achievements.length - 1]?.id, 'ach_rank_challenger');
-  assert.equal(p.rewards.length, 43);
+  assert.equal(p.rewards.length, 94);
+  assert.equal(p.rewards.filter((r) => r.category === 'key_effect').length, 30);
+  assert.equal(p.rewards.filter((r) => r.category === 'keyboard_style').length, 30);
+  assert.equal(new Set(p.rewards.filter((r) => r.category === 'keyboard_style').map((r) => r.seriesTag)).size, 5);
   for (const r of p.rewards) {
     assert.ok(['common', 'rare', 'epic', 'legendary'].includes(r.rarity ?? ''));
   }
@@ -514,12 +517,13 @@ test('rank titles stay distinct and shortcut badges partition all unclaimed rewa
 
 test('key effects require purchase and the selected one survives view reloads', () => {
   assert.equal(normalizeKeyEffect('invalid'), 'none');
-  assert.deepEqual(
+  const fxSet = new Set(
     getPreviewProgression()
       .rewards.filter((r) => r.category === 'key_effect')
-      .map((r) => r.id),
-    KEY_EFFECT_IDS
+      .map((r) => r.id)
   );
+  assert.equal(fxSet.size, KEY_EFFECT_IDS.length);
+  for (const id of KEY_EFFECT_IDS) assert.ok(fxSet.has(id));
   assert.throws(() => equipPreviewRewardItem('spark_firework'));
   const before = getPreviewProgression().coins;
   purchasePreviewRewardItem('spark_firework');
@@ -527,11 +531,15 @@ test('key effects require purchase and the selected one survives view reloads', 
   assert.equal(getPreviewProgression().equipped.keyEffect, 'spark_firework');
   assert.equal(purchasePreviewRewardItem('spark_firework').coins, before - 800);
   equipPreviewRewardItem('none');
+  // Keyboard styles: 5 families x 6, starters free, paid require purchase
+  assert.throws(() => equipPreviewRewardItem('kbd_alu_obsidian_gold'));
+  assert.equal(equipPreviewRewardItem('kbd_2d_paper').equipped.keyboardStyle, 'kbd_2d_paper');
+  assert.equal(equipPreviewRewardItem('kbd_3d_studio').equipped.keyboardStyle, 'kbd_3d_studio');
 });
 
 test('promotion requires all mixed prompts, RP, speed and accuracy, granting rewards once', () => {
   const p = getPreviewProgression();
-  assert.deepEqual(p.rankLadder.map(t => t.minRp), [0,10000,30000,65000,120000,210000,340000,520000]);
+  assert.deepEqual(p.rankLadder.map(t => t.minRp), [0, 10000, 30000, 70000, 150000, 310000, 630000, 1270000]);
   assert.equal(p.rank.division, 'I');
   assert.throws(() => getPreviewRankExam('master'));
   const exam = getPreviewRankExam('diamond');

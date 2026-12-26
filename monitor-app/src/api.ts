@@ -231,6 +231,20 @@ export const api = {
     }
     return invoke<ClaimResult>('claim_reward', { claimKey });
   },
+  claimAchievementStages: async (familyId: string): Promise<ClaimResult> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.claimPreviewAchievementStages(familyId);
+    }
+    return invoke<ClaimResult>('claim_achievement_stages', { familyId });
+  },
+  claimAllRewards: async (scope: 'achievements' | 'growth' | 'all'): Promise<ClaimResult> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.claimPreviewAllRewards(scope);
+    }
+    return invoke<ClaimResult>('claim_all_rewards', { scope });
+  },
   purchaseRewardItem: async (itemId: string): Promise<ProgressionOverview> => {
     if (!isTauriEnv()) {
       const mod = await loadPreviewModule();

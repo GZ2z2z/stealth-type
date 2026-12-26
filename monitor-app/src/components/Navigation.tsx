@@ -1,11 +1,15 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
+  ArrowUpCircle,
   Award,
   ChartNoAxesCombined,
   Cloud,
   CloudOff,
   Coins,
   Fingerprint,
+  Gift,
+  GraduationCap,
   History,
   Keyboard,
   Library,
@@ -16,10 +20,10 @@ import {
   Sun,
   Trophy
 } from 'lucide-react';
-import { ArrowUpCircle } from 'lucide-react';
-import type { ActiveSessionInfo, NavTab, ProgressionOverview, SyncStatus } from '../types';
+import type { ActiveSessionInfo, JumpIntent, NavTab, ProgressionOverview, SyncStatus } from '../types';
 import {
   countUnclaimedAchievements,
+  countUnclaimedAchievementStages,
   countUnclaimedGrowth,
   getSyncBadgeSummary
 } from '../utils/dashboard';
@@ -36,6 +40,8 @@ const pages = [
 interface Props {
   active: NavTab;
   onSelect: (tab: NavTab) => void;
+  onJump: (intent: Omit<JumpIntent, 'nonce'>) => void;
+  onClaimAll?: (scope: 'achievements' | 'growth' | 'all') => void;
   activeSession: ActiveSessionInfo | null;
   progression: ProgressionOverview | null;
   syncStatus: SyncStatus | null;
@@ -50,6 +56,8 @@ interface Props {
 export function Navigation({
   active,
   onSelect,
+  onJump,
+  onClaimAll,
   progression,
   syncStatus,
   syncing,
@@ -59,8 +67,17 @@ export function Navigation({
   toggleTheme
 }: Props) {
   const nav = useRef<HTMLElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [popOpen, setPopOpen] = useState(false);
+
   const unclaimedGrowth = countUnclaimedGrowth(progression);
   const unclaimedAch = countUnclaimedAchievements(progression);
+  const unclaimedAchStages = countUnclaimedAchievementStages(progression);
+  const unclaimedTotal = unclaimedGrowth + unclaimedAch;
+  const readyDaily = progression?.dailyQuests.filter((q) => q.completed && !q.claimed).length ?? 0;
+  const readyWeekly = progression?.weeklyQuests.filter((q) => q.completed && !q.claimed).length ?? 0;
+  const readyMs = progression?.milestones.filter((m) => m.unlocked && !m.claimed).length ?? 0;
+  const examReady = Boolean(progression?.nextExam?.eligible && !progression.nextExam.passed);
   const syncBadge = getSyncBadgeSummary(syncStatus, syncing);
   const isUtilityTab = active === 'settings' || active === 'achievements' || active === 'shop';
 
@@ -78,6 +95,22 @@ export function Navigation({
     observer.observe(el);
     return () => observer.disconnect();
   }, [active, unclaimedGrowth]);
+
+  useEffect(() => {
+    if (!popOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (popRef.current && !popRef.current.contains(e.target as Node)) {
+        setPopOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [popOpen]);
+
+  const jumpClose = (intent: Omit<JumpIntent, 'nonce'>) => {
+    setPopOpen(false);
+    onJump(intent);
+  };
 
   return (
     <header className="mast">
@@ -103,7 +136,7 @@ export function Navigation({
               <Icon size={16} strokeWidth={1.9} aria-hidden="true" />
               <span>{label}</span>
               {id === 'progression' && unclaimedGrowth > 0 && (
-                <span className="nav-dot-badge" aria-label={`${unclaimedGrowth} 项成长奖励待领取`}>
+                <span className="nav-dot-badge is-pulse" aria-label={`${unclaimedGrowth} 项成长奖励待领取`}>
                   {unclaimedGrowth > 9 ? '9+' : unclaimedGrowth}
                 </span>
               )}
@@ -112,6 +145,76 @@ export function Navigation({
         </nav>
 
         <div className="tools">
+          {(unclaimedTotal > 0 || examReady) && (
+            <div ref={popRef} className="v12-claim-wrap">
+              <button
+                type="button"
+                className="v12-claim-trigger tabular"
+                aria-expanded={popOpen}
+                onClick={() => setPopOpen((o) => !o)}
+              >
+                <Gift size={13} aria-hidden="true" />
+                <span>待领 {unclaimedTotal}</span>
+              </button>
+              {popOpen && (
+                <div className="v12-claim-popover" role="menu" aria-label="待领取奖励快捷导航">
+                  <div className="v12-claim-popover-head">
+                    <span>可领取奖励指引</span>
+                    {onClaimAll && unclaimedTotal > 0 && (
+                      <button
+                        type="button"
+                        className="v12-btn-claim-all"
+                        style={{ padding: '3px 9px', fontSize: 11 }}
+                        onClick={() => {
+                          setPopOpen(false);
+                          onClaimAll('all');
+                        }}
+                      >
+                        全部领取
+                      </button>
+                    )}
+                  </div>
+                  {progression && !progression.checkedInToday && (
+                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'checkin' })}>
+                      <span>今日签到打卡</span>
+                      <b>去打卡 <ArrowRight size={11} /></b>
+                    </button>
+                  )}
+                  {readyDaily > 0 && (
+                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'daily-quests' })}>
+                      <span>每日任务已完成</span>
+                      <b>{readyDaily} 项 <ArrowRight size={11} /></b>
+                    </button>
+                  )}
+                  {readyWeekly > 0 && (
+                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'weekly-quests' })}>
+                      <span>每周挑战已完成</span>
+                      <b>{readyWeekly} 项 <ArrowRight size={11} /></b>
+                    </button>
+                  )}
+                  {readyMs > 0 && (
+                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'milestones' })}>
+                      <span>生涯里程碑已达成</span>
+                      <b>{readyMs} 项 <ArrowRight size={11} /></b>
+                    </button>
+                  )}
+                  {unclaimedAch > 0 && (
+                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'achievements', filter: 'claimable' })}>
+                      <span>成就勋章待领取</span>
+                      <b>{unclaimedAch} 项 / {unclaimedAchStages} 阶 <ArrowRight size={11} /></b>
+                    </button>
+                  )}
+                  {examReady && progression?.nextExam && (
+                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'rank-exam' })}>
+                      <span><GraduationCap size={12} /> {progression.nextExam.targetTierName}晋级考已就绪</span>
+                      <b>去挑战 <ArrowRight size={11} /></b>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             className="mast-quick-btn is-ach"
@@ -123,7 +226,7 @@ export function Navigation({
             <Trophy size={14} strokeWidth={2} aria-hidden="true" />
             <span>成就</span>
             {unclaimedAch > 0 && (
-              <span className="nav-dot-badge is-compact" aria-label={`${unclaimedAch} 项成就待领取`}>
+              <span className="nav-dot-badge is-compact is-pulse" aria-label={`${unclaimedAch} 项成就待领取`}>
                 {unclaimedAch > 9 ? '9+' : unclaimedAch}
               </span>
             )}
@@ -132,7 +235,7 @@ export function Navigation({
           <button
             type="button"
             className="mast-quick-btn is-shop tabular"
-            title="键力兑换商店（特效、材质、音效与桌垫）"
+            title="键力兑换商店（特效、键盘样式、材质、音效与桌垫）"
             aria-label="键力兑换商店"
             aria-current={active === 'shop' ? 'page' : undefined}
             onClick={() => onSelect('shop')}
