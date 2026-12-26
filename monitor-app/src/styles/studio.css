@@ -3262,63 +3262,11 @@ button:active:not(:disabled) {
 .achv-card:hover {
   transform: translateY(-2px);
 }
-/* 4-tier distinct background colors: Common (White), Rare (Blue), Epic (Purple), Legendary (Orange) */
-.achv-card.rarity-common {
-  background: #ffffff;
-  border-color: rgba(148, 163, 184, 0.36);
-}
-.achv-card.rarity-rare {
-  background: linear-gradient(155deg, #ffffff 35%, rgba(37, 99, 235, 0.085) 100%);
-  border-color: rgba(37, 99, 235, 0.36);
-}
-.achv-card.rarity-epic {
-  background: linear-gradient(155deg, #ffffff 32%, rgba(124, 58, 237, 0.095) 100%);
-  border-color: rgba(124, 58, 237, 0.38);
-}
-.achv-card.rarity-legendary {
-  background: linear-gradient(155deg, #fffaf5 28%, rgba(234, 88, 12, 0.12) 100%);
-  border-color: rgba(234, 88, 12, 0.48);
-}
-[data-theme='dark'] .achv-card.rarity-common {
-  background: rgba(30, 34, 42, 0.92);
-  border-color: rgba(203, 213, 225, 0.24);
-}
-[data-theme='dark'] .achv-card.rarity-rare {
-  background: linear-gradient(155deg, rgba(24, 29, 40, 0.96) 28%, rgba(37, 99, 235, 0.2) 100%);
-  border-color: rgba(96, 165, 250, 0.45);
-}
-[data-theme='dark'] .achv-card.rarity-epic {
-  background: linear-gradient(155deg, rgba(26, 25, 38, 0.96) 28%, rgba(124, 58, 237, 0.22) 100%);
-  border-color: rgba(167, 139, 250, 0.48);
-}
-[data-theme='dark'] .achv-card.rarity-legendary {
-  background: linear-gradient(155deg, rgba(34, 25, 20, 0.96) 24%, rgba(234, 88, 12, 0.24) 100%);
-  border-color: rgba(251, 146, 60, 0.56);
-}
-.achv-card.is-unlocked.rarity-rare {
-  border-color: rgba(37, 99, 235, 0.6);
-}
-.achv-card.is-unlocked.rarity-epic {
-  border-color: rgba(124, 58, 237, 0.62);
-}
-.achv-card.is-unlocked.rarity-legendary {
-  border-color: rgba(234, 88, 12, 0.72);
-}
-.achv-card.is-finale {
-  border-width: 1.5px;
-  border-color: #ea580c;
-}
 .achv-finale-icon {
   display: inline;
   vertical-align: -2px;
   margin-right: 4px;
   color: #ea580c;
-}
-.achv-card.is-claimable {
-  border-color: #ea580c;
-}
-.achv-card.is-locked {
-  opacity: 0.9;
 }
 .achv-medal {
   position: relative;
@@ -3334,38 +3282,6 @@ button:active:not(:disabled) {
 }
 .achv-card:hover .achv-medal {
   transform: scale(1.05);
-}
-.achv-medal.rarity-common {
-  background: #f8fafc;
-  border-color: rgba(148, 163, 184, 0.4);
-}
-.achv-medal.rarity-rare {
-  background: rgba(37, 99, 235, 0.11);
-  border-color: rgba(37, 99, 235, 0.48);
-}
-.achv-medal.rarity-epic {
-  background: rgba(124, 58, 237, 0.12);
-  border-color: rgba(124, 58, 237, 0.48);
-}
-.achv-medal.rarity-legendary {
-  background: rgba(234, 88, 12, 0.14);
-  border-color: rgba(234, 88, 12, 0.62);
-}
-[data-theme='dark'] .achv-medal.rarity-common {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(203, 213, 225, 0.25);
-}
-[data-theme='dark'] .achv-medal.rarity-rare {
-  background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(96, 165, 250, 0.5);
-}
-[data-theme='dark'] .achv-medal.rarity-epic {
-  background: rgba(167, 139, 250, 0.18);
-  border-color: rgba(167, 139, 250, 0.5);
-}
-[data-theme='dark'] .achv-medal.rarity-legendary {
-  background: rgba(251, 146, 60, 0.2);
-  border-color: rgba(251, 146, 60, 0.58);
 }
 .achv-medal-img {
   width: 42px;
@@ -3508,38 +3424,6 @@ button:active:not(:disabled) {
   content-visibility: auto;
   contain-intrinsic-size: 0 140px;
 }
-.shopv-item.rarity-common {
-  background: #ffffff;
-  border-color: rgba(148, 163, 184, 0.34);
-}
-.shopv-item.rarity-rare {
-  background: linear-gradient(155deg, #ffffff 38%, rgba(37, 99, 235, 0.08) 100%);
-  border-color: rgba(37, 99, 235, 0.36);
-}
-.shopv-item.rarity-epic {
-  background: linear-gradient(155deg, #ffffff 34%, rgba(124, 58, 237, 0.09) 100%);
-  border-color: rgba(124, 58, 237, 0.38);
-}
-.shopv-item.rarity-legendary {
-  background: linear-gradient(155deg, #fffaf5 28%, rgba(234, 88, 12, 0.12) 100%);
-  border-color: rgba(234, 88, 12, 0.48);
-}
-[data-theme='dark'] .shopv-item.rarity-common {
-  background: rgba(30, 34, 42, 0.92);
-  border-color: rgba(203, 213, 225, 0.24);
-}
-[data-theme='dark'] .shopv-item.rarity-rare {
-  background: linear-gradient(155deg, rgba(24, 29, 40, 0.96) 28%, rgba(37, 99, 235, 0.2) 100%);
-  border-color: rgba(96, 165, 250, 0.44);
-}
-[data-theme='dark'] .shopv-item.rarity-epic {
-  background: linear-gradient(155deg, rgba(26, 25, 38, 0.96) 28%, rgba(124, 58, 237, 0.22) 100%);
-  border-color: rgba(167, 139, 250, 0.48);
-}
-[data-theme='dark'] .shopv-item.rarity-legendary {
-  background: linear-gradient(155deg, rgba(34, 25, 20, 0.96) 24%, rgba(234, 88, 12, 0.24) 100%);
-  border-color: rgba(251, 146, 60, 0.56);
-}
 .shopv-item-pills {
   display: inline-flex;
   align-items: center;
@@ -3588,34 +3472,6 @@ button:active:not(:disabled) {
   pointer-events: none;
   will-change: transform, opacity;
   animation: achToastIn 220ms var(--ease);
-}
-.ach-toast.rarity-rare {
-  background: linear-gradient(135deg, #ffffff 42%, rgba(37, 99, 235, 0.12) 100%);
-  border-color: rgba(37, 99, 235, 0.55);
-}
-.ach-toast.rarity-epic {
-  background: linear-gradient(135deg, #ffffff 42%, rgba(124, 58, 237, 0.12) 100%);
-  border-color: rgba(124, 58, 237, 0.55);
-}
-.ach-toast.rarity-legendary {
-  background: linear-gradient(135deg, #fffaf5 36%, rgba(234, 88, 12, 0.16) 100%);
-  border-color: rgba(234, 88, 12, 0.68);
-}
-[data-theme='dark'] .ach-toast {
-  background: #1f232c;
-  border-color: rgba(203, 213, 225, 0.35);
-}
-[data-theme='dark'] .ach-toast.rarity-rare {
-  background: linear-gradient(135deg, #1b2230 42%, rgba(37, 99, 235, 0.26) 100%);
-  border-color: rgba(96, 165, 250, 0.6);
-}
-[data-theme='dark'] .ach-toast.rarity-epic {
-  background: linear-gradient(135deg, #1e1c2e 42%, rgba(124, 58, 237, 0.26) 100%);
-  border-color: rgba(167, 139, 250, 0.6);
-}
-[data-theme='dark'] .ach-toast.rarity-legendary {
-  background: linear-gradient(135deg, #2a1e18 36%, rgba(234, 88, 12, 0.28) 100%);
-  border-color: rgba(251, 146, 60, 0.72);
 }
 @keyframes achToastIn {
   from {

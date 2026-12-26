@@ -1,5 +1,9 @@
 import {
   ArrowRight,
+  Keyboard,
+  BookOpen,
+  Flame,
+  AlignLeft,
   Award,
   Check,
   Coins,
@@ -172,7 +176,7 @@ export function ProgressionView({
       )}
 
       {/* 1. Pure Light / Pure Carbon Dark 8-Tier Rank Hero */}
-      <section className="rank-hero stagger-1">
+      <section className="rank-hero stagger-1" data-rank={data.rank.tierId}>
         <div className="rank-hero-main">
           <RankEmblem
             tierId={data.rank.tierId}
@@ -210,7 +214,9 @@ export function ProgressionView({
                 {data.rank.rp.toLocaleString()} / {data.rank.nextTierRp.toLocaleString()} RP
               </span>
               <span>·</span>
-              <span>累计 {data.totalXp.toLocaleString()} XP</span>
+              <span>{nextExam && nextExam.requiredRp > data.rank.rp
+                ? '距' + nextExam.targetTierName + '还差 ' + (nextExam.requiredRp-data.rank.rp).toLocaleString() + ' RP'
+                : '累计 ' + data.totalXp.toLocaleString() + ' XP'}</span>
               <span>·</span>
               <span>
                 连胜 {data.streakDays} 天（最高 {data.bestStreakDays} 天）
@@ -231,25 +237,20 @@ export function ProgressionView({
 
         {/* 8-Tier Rank Ladder (Bronze -> Challenger 王者) */}
         <div className="rank-ladder" aria-label="八大段位阶梯">
-          {data.rankLadder.map((tier, idx) => {
+          {data.rankLadder.map((tier) => {
             const passed = tier.tierId === 'bronze' || passedExamSet.has(tier.tierId);
             const isChallenger = tier.tierId === 'challenger';
             return (
-              <div key={tier.tierId} className="rank-ladder-item">
+              <div key={tier.tierId} className="rank-ladder-item" data-rank={tier.tierId} aria-current={tier.current ? "step" : undefined}>
                 <span
                   className={`rank-ladder-pill ${tier.current ? 'is-current' : tier.unlocked ? 'is-unlocked' : ''} ${isChallenger ? 'is-challenger' : ''}`}
                   title={`${tier.name} · ${tier.title}（${tier.minRp.toLocaleString()} RP 起）`}
                 >
-                  {isChallenger && <Crown size={12} aria-hidden="true" />}
-                  {tier.name}
-                  {tier.current && data.rank.division ? ` ${data.rank.division}` : ''}
-                  {tier.unlocked && !tier.current && passed ? ' ✓' : ''}
+                  <RankEmblem tierId={tier.tierId} size={46} theme={theme}/>
+                  <strong>{tier.name}{tier.current && data.rank.division ? ' ' + data.rank.division : ''}</strong>
+                  <small className="tabular">{tier.minRp.toLocaleString()} RP</small>
+                  {passed && <Check size={12} aria-label="已达成"/>}
                 </span>
-                {idx < data.rankLadder.length - 1 && (
-                  <span className="rank-ladder-arrow" aria-hidden="true">
-                    →
-                  </span>
-                )}
               </div>
             );
           })}
@@ -262,7 +263,7 @@ export function ProgressionView({
               <div className="exam-card-eyebrow">
                 <span className={`exam-status-tag ${nextExam.eligible ? 'is-ready' : ''}`}>
                   <GraduationCap size={13} aria-hidden="true" />
-                  {nextExam.blockedByExam
+                  {nextExam.passed ? '考核已通过 · 补足 RP 自动晋升' : nextExam.blockedByExam
                     ? '已达 RP 门槛 · 待晋级'
                     : nextExam.eligible
                       ? '晋级考已就绪'
@@ -275,7 +276,7 @@ export function ProgressionView({
 
               <div className="exam-card-title-row">
                 <h2 className="exam-card-title">
-                  挑战 {nextExam.targetTierName}
+                  {nextExam.passed ? '晋升' : '挑战'} {nextExam.targetTierName}
                   <span>· {nextExam.targetTitle}</span>
                 </h2>
               </div>
@@ -324,7 +325,7 @@ export function ProgressionView({
                 <div className="exam-rp-lock tabular">
                   <div className="exam-rp-lock-head">
                     <Lock size={14} aria-hidden="true" />
-                    <span>还需 {examRpGap.toLocaleString()} RP 解锁考场</span>
+                    <span>还需 {examRpGap.toLocaleString()} RP {nextExam.passed ? '晋升' : '解锁考场'}</span>
                   </div>
                   <div className="prog-track">
                     <div className="prog-fill" style={{ width: `${examRpPct}%` }} />
@@ -410,24 +411,39 @@ export function ProgressionView({
             </div>
             <div className="milestones-grid is-two-col">
               {data.milestones.map((m) => {
-                const pct = m.target > 0 ? Math.min(100, Math.round((m.current / m.target) * 100)) : 0;
+                const SymbolIcon = m.id.includes('streak') ? Flame : m.id.includes('lines') ? AlignLeft :
+                  m.id.includes('perfect') ? Target : m.id.includes('banks') ? BookOpen : Keyboard;
+                const pct = m.target > 0 ? Math.min(100, Math.floor((m.current / m.target) * 100)) : 0;
                 const isClaiming = busyKey === m.claimKey;
                 return (
                   <div
-                    key={m.id}
+                    key={m.id} data-kind={m.id.split('_')[1]}
                     className={`milestone-tile ${m.claimed ? 'is-claimed' : m.unlocked ? 'is-claimable' : ''}`}
                   >
                     <div className="milestone-head">
-                      <span className="milestone-title">{m.title}</span>
-                      <span className="milestone-pct tabular">{pct}%</span>
+                      <div className="milestone-gauge" aria-label={pct+'%'}>
+                        <svg viewBox="0 0 48 48" aria-hidden="true">
+                          <circle cx="24" cy="24" r="20" opacity=".16"/>
+                          <circle cx="24" cy="24" r="20" pathLength="100"
+                            strokeDasharray={pct+' 100'} strokeLinecap="round"/>
+                        </svg>
+                        {m.claimed ? <Check size={18}/> : <SymbolIcon size={18}/>}
+                      </div>
+                      <div>
+                        <div className="milestone-title">{m.title}</div>
+                        <div className="milestone-desc">{m.description}</div>
+                      </div>
                     </div>
-                    <div className="milestone-desc">{m.description}</div>
+                    <div className="milestone-stats tabular">
+                      <span>{Math.min(m.current,m.target).toLocaleString()} / {m.target.toLocaleString()} {m.unit}</span>
+                      <b>{pct}%</b>
+                    </div>
                     <div className="prog-track is-thin">
                       <div className="prog-fill" style={{ width: `${pct}%` }} />
                     </div>
                     <div className="milestone-foot tabular">
                       {m.claimed ? (
-                        <span className="text-good">已领 +{m.xpReward} XP</span>
+                        <span className="text-good">已领 +{m.xpReward} XP · +{m.coinReward} 积分</span>
                       ) : m.unlocked ? (
                         <button
                           type="button"
@@ -435,7 +451,7 @@ export function ProgressionView({
                           disabled={isClaiming}
                           onClick={() => onClaimReward(m.claimKey)}
                         >
-                          {isClaiming ? '…' : `领取 +${m.coinReward}积分`}
+                          {isClaiming ? '…' : `领取 +${m.xpReward} XP · +${m.coinReward} 积分`}
                         </button>
                       ) : (
                         <span className="text-muted">

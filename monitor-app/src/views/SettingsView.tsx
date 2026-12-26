@@ -1,3 +1,4 @@
+import { SoundMixer } from '../components/SoundMixer';
 import {
   ArrowUpCircle,
   Check,
@@ -414,6 +415,8 @@ export function SettingsView({
           当前处于浏览器预览模式，数据目录、导出、备份与清空仅在 StealthType 桌面端可用；同步控件运行在本地模拟模式。
         </div>
       )}
+
+      <SoundMixer />
 
       {/* Prominent Remote Cloud Sync Console */}
       <section className="sync-hero-card stagger-1">

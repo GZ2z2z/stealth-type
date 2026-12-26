@@ -68,13 +68,8 @@ const TIER_PALETTES: Record<
     accent: '#ff632a'
   },
   grandmaster: {
-    rimA: '#fff0c4',
-    rimB: '#ff7d3b',
-    rimC: '#8f2207',
-    gemA: '#fff7d6',
-    gemB: '#ffb340',
-    gemC: '#c64313',
-    accent: '#ff7845'
+    rimA: '#fce6ff', rimB: '#c388ff', rimC: '#6424b4',
+    gemA: '#ffffff', gemB: '#bc5fff', gemC: '#5621b5', accent: '#ac58ed'
   },
   challenger: {
     rimA: '#fff7d6',
@@ -96,12 +91,24 @@ export const RankEmblem = memo(function RankEmblem({
 }: RankEmblemProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const pal = TIER_PALETTES[tierId] ?? TIER_PALETTES.platinum;
+  const stages = ['bronze','silver','gold','platinum','diamond','master','grandmaster','challenger'];
+  const stage = Math.max(0, stages.indexOf(tierId));
+  const glyphs = [
+    'M24 26L36 33L48 26V35L36 44L24 35Z',
+    'M23 21L36 28L49 21V28L36 36L23 28Z M25 33L36 40L47 33V39L36 48L25 39Z',
+    'M36 17L40 28L52 29L43 37L46 49L36 42L26 49L29 37L20 29L32 28Z',
+    'M36 16L41 28L52 33L41 38L36 51L31 38L20 33L31 28Z',
+    'M21 29L28 20H44L51 29L36 50Z',
+    'M36 51Q15 43 27 27L31 34Q38 26 35 15Q46 20 43 34L48 28Q55 44 36 51Z',
+    'M22 23L30 30L36 16L42 30L50 23L46 40L36 48L26 40Z',
+    'M36 14L41 26L51 20L46 35L50 39L40 42L36 52L32 42L22 39L26 35L21 20L31 26Z'
+  ];
   const isLight = theme === 'light';
   const gid = (n: string) => `${uid}-${n}`;
 
   return (
     <div
-      className={`rank-emblem frame-${frameId}`}
+      data-rank={tierId} className={`rank-emblem frame-${frameId}`}
       style={{ width: size, height: size }}
       aria-label={label}
       role={label ? 'img' : undefined}
@@ -196,9 +203,21 @@ export const RankEmblem = memo(function RankEmblem({
           strokeWidth="1.4"
           strokeOpacity="0.62"
         />
-        <path d="M36 19.5L46 28.5L36 47.5L26 28.5L36 19.5Z" fill={`url(#${gid('gem')})`} />
-        <path d="M36 19.5L46 28.5L36 33V19.5Z" fill="#ffffff" fillOpacity="0.46" />
-        <path d="M26 28.5L36 33L36 47.5L26 28.5Z" fill="#000000" fillOpacity="0.18" />
+        <g strokeLinejoin="round">
+          {stage >= 2 && [false,true].map(flip =>
+            <g key={String(flip)} transform={flip ? 'translate(72 0) scale(-1 1)' : undefined}
+               fill={`url(#${gid('rim')})`} stroke={pal.rimC} strokeWidth=".55">
+              <path d="M19 31L2 19L7 32L19 40Z"/>
+              {stage >= 3 && <path d="M20 42L5 34L11 45L23 50Z"/>}
+              {stage >= 5 && <path d="M17 26L4 13L7 4L22 23Z M24 52L11 47L19 57L32 61Z"/>}
+              {stage >= 6 && <path d="M13 19L20 4L28 16L23 20L20 12Z"/>}
+            </g>)}
+          <path d={glyphs[stage]} fill={`url(#${gid('gem')})`} stroke={pal.rimC} strokeWidth=".8"/>
+          <path d={glyphs[stage]} fill="white" fillOpacity=".32" style={{clipPath:'inset(0 50% 0 0)'}}/>
+          {stage === 4 && <path d="M21 29H51M29 20L33 29L36 50L41 29L44 20M33 29L36 20L41 29" stroke="white" opacity=".7"/>}
+          {stage > 4 && <path d="M36 29L41 36L36 44L31 36Z" fill={pal.gemA}/>}
+          {stage > 0 && <path d="M29 51L36 55L43 51L36 60Z" fill={pal.accent}/>}
+        </g>
       </svg>
       <div className="rank-emblem-sheen" aria-hidden="true" />
     </div>

@@ -1,266 +1,41 @@
-import type { SoundProfile } from '../types';
+import type { NavTab, SoundProfile } from '../types';
 export type { SoundProfile };
 
-export const ALL_SOUND_PROFILES: readonly SoundProfile[] = [
-  'thock',
-  'click',
-  'soft',
-  'marble',
-  'tactile',
-  'typewriter',
-  'creamy',
-  'crystal'
-];
-
-interface ProfileParams {
-  noiseFreq: number;
-  noiseSpread: number;
-  spaceNoiseFreq: number;
-  noiseQ: number;
-  noiseGain: number;
-  spaceNoiseGain: number;
-  noiseDecay: number;
-  bodyFreq: number;
-  bodySpread: number;
-  bodyEndFreq: number;
-  spaceBodyFreq: number;
-  spaceBodyEndFreq: number;
-  bodyGain: number;
-  spaceBodyGain: number;
-  bodyDecay: number;
-  bodyWave: OscillatorType;
-  /** Optional HiFi harmonic pop or dual-stage tactile bump layer */
-  accent?: {
-    delayS: number;
-    freq: number;
-    spread: number;
-    endFreq: number;
-    spaceFreq: number;
-    spaceEndFreq: number;
-    gain: number;
-    spaceGain: number;
-    decay: number;
-    wave: OscillatorType;
-  };
-  /** Optional delay (s) before main bottom-out body thump (used by tactile brown switches) */
-  bodyDelayS?: number;
-}
-
-const PROFILE_PARAMS: Record<SoundProfile, ProfileParams> = {
-  thock: {
-    noiseFreq: 1950,
-    noiseSpread: 260,
-    spaceNoiseFreq: 860,
-    noiseQ: 2.0,
-    noiseGain: 0.068,
-    spaceNoiseGain: 0.088,
-    noiseDecay: 0.025,
-    bodyFreq: 275,
-    bodySpread: 32,
-    bodyEndFreq: 112,
-    spaceBodyFreq: 158,
-    spaceBodyEndFreq: 82,
-    bodyGain: 0.044,
-    spaceBodyGain: 0.065,
-    bodyDecay: 0.036,
-    bodyWave: 'triangle'
-  },
-  click: {
-    noiseFreq: 3400,
-    noiseSpread: 380,
-    spaceNoiseFreq: 1450,
-    noiseQ: 3.1,
-    noiseGain: 0.082,
-    spaceNoiseGain: 0.095,
-    noiseDecay: 0.018,
-    bodyFreq: 420,
-    bodySpread: 45,
-    bodyEndFreq: 190,
-    spaceBodyFreq: 230,
-    spaceBodyEndFreq: 115,
-    bodyGain: 0.032,
-    spaceBodyGain: 0.048,
-    bodyDecay: 0.026,
-    bodyWave: 'sine'
-  },
-  soft: {
-    noiseFreq: 1550,
-    noiseSpread: 180,
-    spaceNoiseFreq: 740,
-    noiseQ: 1.5,
-    noiseGain: 0.042,
-    spaceNoiseGain: 0.056,
-    noiseDecay: 0.02,
-    bodyFreq: 225,
-    bodySpread: 20,
-    bodyEndFreq: 105,
-    spaceBodyFreq: 140,
-    spaceBodyEndFreq: 78,
-    bodyGain: 0.028,
-    spaceBodyGain: 0.04,
-    bodyDecay: 0.028,
-    bodyWave: 'sine'
-  },
-  // 麻将音 HiFi — crisp resonant mid-high pop + creamy tight sub-thump (PE-foam + POM feel)
-  marble: {
-    noiseFreq: 2480,
-    noiseSpread: 220,
-    spaceNoiseFreq: 1120,
-    noiseQ: 3.8,
-    noiseGain: 0.062,
-    spaceNoiseGain: 0.078,
-    noiseDecay: 0.019,
-    bodyFreq: 215,
-    bodySpread: 24,
-    bodyEndFreq: 92,
-    spaceBodyFreq: 146,
-    spaceBodyEndFreq: 74,
-    bodyGain: 0.054,
-    spaceBodyGain: 0.072,
-    bodyDecay: 0.034,
-    bodyWave: 'triangle',
-    accent: {
-      delayS: 0,
-      freq: 790,
-      spread: 75,
-      endFreq: 455,
-      spaceFreq: 495,
-      spaceEndFreq: 275,
-      gain: 0.046,
-      spaceGain: 0.054,
-      decay: 0.018,
-      wave: 'sine'
-    }
-  },
-  // 提前段落茶轴 — crisp early tactile leaf snap + warm 9ms bottom-out thump
-  tactile: {
-    noiseFreq: 3050,
-    noiseSpread: 290,
-    spaceNoiseFreq: 1380,
-    noiseQ: 2.8,
-    noiseGain: 0.072,
-    spaceNoiseGain: 0.084,
-    noiseDecay: 0.014,
-    bodyDelayS: 0.009,
-    bodyFreq: 265,
-    bodySpread: 28,
-    bodyEndFreq: 108,
-    spaceBodyFreq: 162,
-    spaceBodyEndFreq: 84,
-    bodyGain: 0.048,
-    spaceBodyGain: 0.066,
-    bodyDecay: 0.032,
-    bodyWave: 'triangle',
-    accent: {
-      delayS: 0,
-      freq: 625,
-      spread: 55,
-      endFreq: 340,
-      spaceFreq: 390,
-      spaceEndFreq: 210,
-      gain: 0.034,
-      spaceGain: 0.042,
-      decay: 0.011,
-      wave: 'sine'
-    }
-  },
-  // 复古打字机 — crisp metallic strike + brief platen ping
-  typewriter: {
-    noiseFreq: 4100,
-    noiseSpread: 420,
-    spaceNoiseFreq: 1700,
-    noiseQ: 3.6,
-    noiseGain: 0.085,
-    spaceNoiseGain: 0.095,
-    noiseDecay: 0.022,
-    bodyFreq: 520,
-    bodySpread: 55,
-    bodyEndFreq: 240,
-    spaceBodyFreq: 260,
-    spaceBodyEndFreq: 130,
-    bodyGain: 0.036,
-    spaceBodyGain: 0.052,
-    bodyDecay: 0.024,
-    bodyWave: 'square',
-    accent: {
-      delayS: 0.004,
-      freq: 1480,
-      spread: 110,
-      endFreq: 1020,
-      spaceFreq: 880,
-      spaceEndFreq: 560,
-      gain: 0.022,
-      spaceGain: 0.028,
-      decay: 0.032,
-      wave: 'triangle'
-    }
-  },
-  // 糯米麻薯轴 — velvety creamy linear bottom-out, deep and mellow
-  creamy: {
-    noiseFreq: 1720,
-    noiseSpread: 190,
-    spaceNoiseFreq: 820,
-    noiseQ: 2.3,
-    noiseGain: 0.055,
-    spaceNoiseGain: 0.072,
-    noiseDecay: 0.024,
-    bodyFreq: 185,
-    bodySpread: 18,
-    bodyEndFreq: 84,
-    spaceBodyFreq: 122,
-    spaceBodyEndFreq: 66,
-    bodyGain: 0.062,
-    spaceBodyGain: 0.082,
-    bodyDecay: 0.04,
-    bodyWave: 'sine',
-    accent: {
-      delayS: 0,
-      freq: 520,
-      spread: 45,
-      endFreq: 310,
-      spaceFreq: 340,
-      spaceEndFreq: 195,
-      gain: 0.032,
-      spaceGain: 0.04,
-      decay: 0.022,
-      wave: 'triangle'
-    }
-  },
-  // 冰晶微光轴 — bright crystalline overtone + crisp quick release
-  crystal: {
-    noiseFreq: 3750,
-    noiseSpread: 320,
-    spaceNoiseFreq: 1620,
-    noiseQ: 4.2,
-    noiseGain: 0.058,
-    spaceNoiseGain: 0.07,
-    noiseDecay: 0.015,
-    bodyFreq: 330,
-    bodySpread: 32,
-    bodyEndFreq: 145,
-    spaceBodyFreq: 195,
-    spaceBodyEndFreq: 98,
-    bodyGain: 0.038,
-    spaceBodyGain: 0.054,
-    bodyDecay: 0.025,
-    bodyWave: 'sine',
-    accent: {
-      delayS: 0,
-      freq: 1920,
-      spread: 140,
-      endFreq: 1260,
-      spaceFreq: 1120,
-      spaceEndFreq: 720,
-      gain: 0.028,
-      spaceGain: 0.032,
-      decay: 0.028,
-      wave: 'sine'
-    }
-  }
+// Housing resonance, final frequency, decay (ms), switch ping, hammer level,
+// hammer filter (Hz), rebound delay (ms). No streaming or decoding on keydown.
+type Switch = readonly [number, number, number, number, number, number, number];
+const switches: Record<SoundProfile, Switch> = {
+  thock:      [300, 110, 76,  580, .48, 1500, 26],
+  click:      [670, 270, 35, 3180, .83, 4600, 17],
+  soft:       [235, 145, 45,  390, .17,  710,  0],
+  marble:     [880, 396, 52, 1460, .39, 2120, 21],
+  tactile:    [455, 180, 47, 1780, .71, 2800, 12],
+  typewriter: [420, 142, 72, 2350, .94, 3900, 38],
+  creamy:     [255, 152, 84,  510, .24, 1050, 31],
+  crystal:    [640, 480, 88, 2490, .23, 3520, 21],
+  bamboo:     [580, 421, 61, 1120, .48, 1750, 34],
+  bubble:     [310, 970, 69,  840, .08,  620, 44],
+  copper:     [375, 189, 58, 1930, .63, 3240, 25],
+  prism:      [410, 617, 96, 1560, .16, 2020, 42]
+};
+export const ALL_SOUND_PROFILES = Object.keys(switches) as readonly SoundProfile[];
+export const SOUND_NAMES: Record<SoundProfile,string> = {
+  thock: '厚轴', click: '青轴', soft: '轻柔', marble: '麻将音', tactile: '茶轴',
+  typewriter: '打字机', creamy: '麻薯', crystal: '冰晶', bamboo: '竹林',
+  bubble: '气泡', copper: '黄铜', prism: '极光'
 };
 
-const ATTACK_S = 0.0015;
-const MIN_GAIN = 0.0001;
+export type Channel = 'keys' | 'feedback' | 'ui' | 'reward';
+export type Quality = 'common' | 'rare' | 'epic' | 'legendary';
+export const qualityOrder: Quality[] = ['common', 'rare', 'epic', 'legendary'];
+// Each view has a short two-part material gesture, triggered only on navigation.
+const pages: Record<NavTab, [number,number,number]> = {
+  overview:[380,690,46], practice:[220,432,25], progression:[468,935,55],
+  achievements:[840,1460,68], shop:[1220,870,39], fingers:[510,682,28],
+  wordbanks:[330,491,53], history:[620,350,57], settings:[762,572,22]
+};
+export type Cue = 'tap' | 'checkin' | 'equip' | 'buy' | 'claim' | 'milestone' |
+  'pass' | 'fail' | 'pause' | 'resume' | 'complete' | 'sync' | 'error';
 
 function clampVolume(v: number): number {
   if (!Number.isFinite(v)) return 0.75;
@@ -277,7 +52,7 @@ export function normalizeSoundProfile(p: unknown): SoundProfile {
 /**
  * Subtle synthesized Web Audio feedback for tactile keystrokes.
  * Zero external audio assets; uses a shared master gain + soft dynamics limiter,
- * smooth 1.5ms attack ramps (no DC pops), and suspends AudioContext when muted or idle.
+ * smooth 1.5ms attack ramps and one channel gain for each mixer control.
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -366,6 +141,7 @@ export class SoundEngine {
         return null;
       }
       if (!this.ctx || this.ctx.state === 'closed') {
+        this.channelNodes.clear();
         this.masterGain = null;
         this.limiter = null;
         this.noiseBuffer = null;
@@ -435,160 +211,151 @@ export class SoundEngine {
     return ctx;
   }
 
-  /** Soft muted mechanical click on a correct keystroke. */
-  public playKeyClick(isSpace = false): void {
+  private channelNodes = new Map<Channel, GainNode>();
+  private mix = { keys: 1, feedback: 1, ui: 1, reward: 1 };
+  private lastReward = -Infinity;
+
+  public setMix(mix: Record<Channel, number>) {
+    for (const key of Object.keys(this.mix) as Channel[]) {
+      this.mix[key] = clampVolume(mix[key]);
+      if (this.ctx) this.channelNodes.get(key)?.gain.setTargetAtTime(this.mix[key], this.ctx.currentTime, .01);
+    }
+  }
+
+  private play(ch: Channel, render: (ctx: AudioContext, out: GainNode) => void) {
+    if (!this.mix[ch] || (typeof document !== 'undefined' && document.hidden)) return;
     const ctx = this.ensureRunningContext();
     if (!ctx) return;
-    const out = this.getOutputNode(ctx);
-    const p = PROFILE_PARAMS[this.profile];
-    const now = ctx.currentTime;
-
     try {
-      if (this.noiseBuffer) {
-        const src = ctx.createBufferSource();
-        src.buffer = this.noiseBuffer;
-
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'bandpass';
-        filter.frequency.setValueAtTime(
-          isSpace ? p.spaceNoiseFreq : p.noiseFreq + Math.random() * p.noiseSpread,
-          now
-        );
-        filter.Q.setValueAtTime(isSpace ? Math.max(1.2, p.noiseQ * 0.65) : p.noiseQ, now);
-
-        const gain = ctx.createGain();
-        const peak = isSpace ? p.spaceNoiseGain : p.noiseGain;
-        gain.gain.setValueAtTime(MIN_GAIN, now);
-        gain.gain.linearRampToValueAtTime(peak, now + ATTACK_S);
-        gain.gain.exponentialRampToValueAtTime(MIN_GAIN, now + ATTACK_S + p.noiseDecay);
-
-        src.connect(filter);
-        filter.connect(gain);
-        gain.connect(out);
-        src.start(now);
-        src.stop(now + ATTACK_S + p.noiseDecay + 0.005);
+      let bus = this.channelNodes.get(ch);
+      if (!bus) {
+        bus = ctx.createGain();
+        bus.gain.setValueAtTime(this.mix[ch], ctx.currentTime);
+        bus.connect(this.getOutputNode(ctx));
+        this.channelNodes.set(ch, bus);
       }
+      render(ctx, bus);
+    } catch { /* Audio device changes must never interrupt input. */ }
+  }
 
-      if (p.accent) {
-        const acc = p.accent;
-        const start = now + acc.delayS;
-        const accOsc = ctx.createOscillator();
-        const accGain = ctx.createGain();
-        accOsc.type = acc.wave;
-        const accFreq = isSpace ? acc.spaceFreq : acc.freq + Math.random() * acc.spread;
-        const accEnd = isSpace ? acc.spaceEndFreq : acc.endFreq;
-        const accPeak = isSpace ? acc.spaceGain : acc.gain;
-        accOsc.frequency.setValueAtTime(accFreq, start);
-        accOsc.frequency.exponentialRampToValueAtTime(accEnd, start + ATTACK_S + acc.decay);
-        accGain.gain.setValueAtTime(MIN_GAIN, start);
-        accGain.gain.linearRampToValueAtTime(accPeak, start + ATTACK_S);
-        accGain.gain.exponentialRampToValueAtTime(MIN_GAIN, start + ATTACK_S + acc.decay);
-        accOsc.connect(accGain);
-        accGain.connect(out);
-        accOsc.start(start);
-        accOsc.stop(start + ATTACK_S + acc.decay + 0.005);
+  private impact(ctx: AudioContext, out: GainNode, at: number, hz: number, end: number,
+                 ms: number, level: number, wave: OscillatorType = 'sine') {
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    const stop = at + ms / 1000;
+    osc.type = wave;
+    osc.frequency.setValueAtTime(hz, at);
+    osc.frequency.exponentialRampToValueAtTime(end, at + ms * .00052);
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(level, at + .0015);
+    env.gain.exponentialRampToValueAtTime(.0001, stop);
+    osc.connect(env);
+    env.connect(out);
+    osc.start(at);
+    osc.stop(stop);
+  }
+
+  private strike(ctx: AudioContext, out: GainNode, at: number, hz: number, level: number) {
+    const noise = ctx.createBufferSource();
+    const filter = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    noise.buffer = this.noiseBuffer;
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(hz, at);
+    filter.Q.setValueAtTime(1.4, at);
+    env.gain.setValueAtTime(level, at);
+    noise.connect(filter);
+    filter.connect(env);
+    env.connect(out);
+    noise.start(at);
+  }
+
+  private key(ctx: AudioContext, out: GainNode, profile: SoundProfile, space: boolean, delay: number) {
+    const [hz,end,ms,ping,noise,filter,rebound] = switches[profile];
+    const at = ctx.currentTime + delay;
+    const scale = (space ? .73 : 1) * (.97 + Math.random() * .06);
+    const level = profile === 'soft' ? .075 : .22;
+    const metal = profile === 'typewriter' || profile === 'copper';
+    this.strike(ctx,out,at,filter*scale,noise);
+    this.impact(ctx,out,at,hz*scale,end*scale,ms,level,metal ? 'triangle' : 'sine');
+    this.impact(ctx,out,at+.002,ping*scale,ping*scale*.96,metal ? 115 : ms*.83,level*.38);
+    if (rebound) {
+      const t = at + rebound * .001;
+      this.strike(ctx,out,t,filter*1.22,noise*.48);
+      if (metal || space || profile === 'prism' || profile === 'bubble') {
+        this.impact(ctx,out,t,ping*.63,ping*.81,ms*1.25,.057);
       }
-
-      const bodyStart = now + (p.bodyDelayS ?? 0);
-      const osc = ctx.createOscillator();
-      const oscGain = ctx.createGain();
-      osc.type = p.bodyWave;
-      const baseFreq = isSpace ? p.spaceBodyFreq : p.bodyFreq + Math.random() * p.bodySpread;
-      const endFreq = isSpace ? p.spaceBodyEndFreq : p.bodyEndFreq;
-      const peakBody = isSpace ? p.spaceBodyGain : p.bodyGain;
-      osc.frequency.setValueAtTime(baseFreq, bodyStart);
-      osc.frequency.exponentialRampToValueAtTime(endFreq, bodyStart + ATTACK_S + p.bodyDecay);
-      oscGain.gain.setValueAtTime(MIN_GAIN, bodyStart);
-      oscGain.gain.linearRampToValueAtTime(peakBody, bodyStart + ATTACK_S);
-      oscGain.gain.exponentialRampToValueAtTime(MIN_GAIN, bodyStart + ATTACK_S + p.bodyDecay);
-
-      osc.connect(oscGain);
-      oscGain.connect(out);
-      osc.start(bodyStart);
-      osc.stop(bodyStart + ATTACK_S + p.bodyDecay + 0.005);
-    } catch {
-      // Audio playback must never interrupt typing
     }
   }
 
-  /** Subtle hollow tap when pressing Backspace. */
-  public playBackspace(): void {
-    const ctx = this.ensureRunningContext();
-    if (!ctx) return;
-    const out = this.getOutputNode(ctx);
-    const now = ctx.currentTime;
-
-    try {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(195, now);
-      osc.frequency.exponentialRampToValueAtTime(118, now + 0.024);
-      gain.gain.setValueAtTime(MIN_GAIN, now);
-      gain.gain.linearRampToValueAtTime(0.04, now + ATTACK_S);
-      gain.gain.exponentialRampToValueAtTime(MIN_GAIN, now + 0.026);
-      osc.connect(gain);
-      gain.connect(out);
-      osc.start(now);
-      osc.stop(now + 0.03);
-    } catch {
-      // Ignore audio errors
-    }
+  public playKeyClick(space = false) {
+    this.play('keys',(ctx,out) => this.key(ctx,out,this.profile,space,0));
   }
-
-  /** Muted gentle low thud on a wrong keystroke. */
-  public playErrorThud(): void {
-    const ctx = this.ensureRunningContext();
-    if (!ctx) return;
-    const out = this.getOutputNode(ctx);
-    const now = ctx.currentTime;
-
-    try {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(168, now);
-      osc.frequency.exponentialRampToValueAtTime(88, now + 0.085);
-      gain.gain.setValueAtTime(MIN_GAIN, now);
-      gain.gain.linearRampToValueAtTime(0.085, now + ATTACK_S);
-      gain.gain.exponentialRampToValueAtTime(MIN_GAIN, now + 0.095);
-      osc.connect(gain);
-      gain.connect(out);
-      osc.start(now);
-      osc.stop(now + 0.1);
-    } catch {
-      // Ignore audio errors
-    }
+  public preview(profile: string) {
+    this.play('keys',(ctx,out) => {
+      for (const t of [0,.105,.245]) this.key(ctx,out,normalizeSoundProfile(profile),t > .2,t);
+    });
   }
-
-  /** Light two-note warm chime when completing a line. */
-  public playLineComplete(): void {
-    const ctx = this.ensureRunningContext();
-    if (!ctx) return;
-    const out = this.getOutputNode(ctx);
-    const now = ctx.currentTime;
-
-    try {
-      const notes = [523.25, 659.25]; // C5 -> E5 soft major third
-      notes.forEach((freq, idx) => {
-        const start = now + idx * 0.055;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(MIN_GAIN, start);
-        gain.gain.linearRampToValueAtTime(0.048, start + 0.012);
-        gain.gain.exponentialRampToValueAtTime(MIN_GAIN, start + 0.24);
-        osc.connect(gain);
-        gain.connect(out);
-        osc.start(start);
-        osc.stop(start + 0.26);
-      });
-    } catch {
-      // Ignore audio errors
-    }
+  public playBackspace() {
+    this.play('keys',(c,o) => {
+      this.strike(c,o,c.currentTime,1240,.4);
+      this.impact(c,o,c.currentTime,580,138,72,.18,'triangle');
+    });
   }
-
+  public playErrorThud() {
+    this.play('feedback',(c,o) => {
+      this.impact(c,o,c.currentTime,158,76,115,.26,'triangle');
+      this.impact(c,o,c.currentTime+.026,102,88,96,.13);
+    });
+  }
+  public playLineComplete() {
+    this.play('feedback',(c,o) => {
+      this.impact(c,o,c.currentTime,525,700,90,.15);
+      this.impact(c,o,c.currentTime+.046,1050,1060,164,.095);
+    });
+  }
+  public page(tab: NavTab) {
+    this.play('ui',(c,o) => {
+      const [a,b,delay] = pages[tab];
+      this.strike(c,o,c.currentTime,a*3,.19);
+      this.impact(c,o,c.currentTime,a,a*.77,67,.145,'triangle');
+      this.impact(c,o,c.currentTime+delay*.001,b,b*1.02,110,.095);
+    });
+  }
+  public award(quality: Quality) {
+    this.play('reward',(c,o) => {
+      const tier = qualityOrder.indexOf(quality);
+      const at = c.currentTime;
+      this.impact(c,o,at,295,118,215,.21);
+      this.strike(c,o,at,2680,.28);
+      for (let i=0; i<=tier+1; i++) {
+        const hz = [705,1062,1421,1810,2138][i];
+        this.impact(c,o,at+.044*i,hz*.975,hz,245+tier*68,.15/(1+i*.31));
+      }
+      if (tier>=2) this.impact(c,o,at+.09,387,540,490,.11,'triangle');
+    });
+  }
+  public cue(id: Cue) {
+    const bank: Record<Cue,[Channel,number,number,number,number]> = {
+      tap:['ui',760,491,38,0], sync:['ui',505,786,104,1050],
+      error:['ui',225,132,162,115], pause:['feedback',470,210,108,0],
+      resume:['feedback',260,615,98,0], complete:['feedback',530,796,216,1320],
+      checkin:['reward',640,840,160,1190], claim:['reward',880,1020,115,1660],
+      milestone:['reward',420,837,255,1240], pass:['reward',393,789,355,1578],
+      fail:['reward',414,253,250,185], buy:['reward',1310,1410,182,1850],
+      equip:['reward',315,545,118,790]
+    };
+    const [ch,a,b,d,echo] = bank[id];
+    this.play(ch,(c,o) => {
+      const at = c.currentTime;
+      if (id==='claim' && at-this.lastReward < .22) return;
+      if (id==='claim') this.lastReward = at;
+      this.impact(c,o,at,a,b,d,id==='tap' ? .09 : .17,'triangle');
+      this.strike(c,o,at,2*a,.18);
+      if (echo) this.impact(c,o,at+d*.00044,echo,echo*.994,d*1.25,.11);
+      if (id==='pass' || id==='milestone') this.impact(c,o,at+.085,203,315,460,.18);
+    });
+  }
   public dispose(): void {
     if (this.masterGain) {
       try {
@@ -610,9 +377,10 @@ export class SoundEngine {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
     }
+    this.channelNodes.clear();
     this.noiseBuffer = null;
     this.resuming = false;
   }
 }
 
-export const sharedSoundEngine = new SoundEngine(false, 0.75, 'thock');
+export const sharedSoundEngine = new SoundEngine();

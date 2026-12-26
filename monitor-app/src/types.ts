@@ -213,7 +213,11 @@ export type SoundProfile =
   | 'tactile'
   | 'typewriter'
   | 'creamy'
-  | 'crystal';
+  | 'crystal'
+  | 'bamboo'
+  | 'bubble'
+  | 'copper'
+  | 'prism';
 
 export type KeyEffectId =
   | 'none'
@@ -639,9 +643,6 @@ export interface PracticePrefs {
   activeHandOnly: boolean;
   showPinyin: boolean;
   showGloss?: boolean;
-  soundEnabled: boolean;
-  soundVolume?: number;
-  soundProfile?: SoundProfile;
   hintMode: HintMode;
   autoMode: boolean;
   selectedBankId: string;
@@ -658,6 +659,7 @@ export interface PracticeViewProps {
   onConsumeInitialBank?: () => void;
   active?: boolean;
   equipped?: EquippedCosmetics;
+  rewards?: RewardItem[];
   onSessionCompleted?: () => void;
   /** @deprecated Alias of onSessionCompleted */
   onSessionSynced?: () => void;

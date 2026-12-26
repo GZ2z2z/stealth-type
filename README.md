@@ -13,7 +13,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/night.png">
     <img src="docs/images/practice.png" width="100%" alt="中文练习。两行汉字和带调拼音下方，立体键盘和半透明双手指向下一个键。">
   </picture>
-  <p><sub>16 套内置词库　 /　 7,080 条练习　 /　 8 个段位　 /　 30 枚成就</sub></p>
+  <p><sub>16 套内置词库　 /　 7,080 条练习　 /　 8 个段位　 /　 108 枚成就</sub></p>
 </div>
 
 ## 第一次练习
@@ -37,11 +37,15 @@
 
 ## 成长与个性化
 
+在「商店 → 键盘音色」试听 12 种按键音。练习页的音色按钮可以轮换已解锁音色。「设置 → 声音与音量」提供总音量、键盘、练习、界面、奖励五项独立调节和静音。音量偏好保存在本机。
+
+从 v1.1.0 起，已有 XP 按新门槛计算段位。通过的晋级考试保留，补足 RP 后自动晋升。商店积分独立结算，兑换商品不会扣除 RP。
+
 <table>
 <tr><td width="50%"><a href="docs/images/growth.png"><img src="docs/images/growth.png" alt="成长页展示晋级条件、任务和里程碑"></a></td><td width="50%"><a href="docs/images/exam.png"><img src="docs/images/exam.png" alt="钻石晋级考试包含多词库综合输入"></a></td></tr>
 <tr><td><strong>成长</strong>　从青铜 III 出发，练习、签到、完成任务和达成里程碑都能积累经验。</td><td><strong>晋级考试</strong>　达到段位分门槛后解锁专属试题，完成整套并同时达到速度与一次准确率要求才能晋级。</td></tr>
 <tr><td><a href="docs/images/achievements.png"><img src="docs/images/achievements.png" alt="成就页按分类和稀有度展示独立勋章"></a></td><td><a href="docs/images/shop.png"><img src="docs/images/shop.png" alt="商店里用立体键帽试玩特效"></a></td></tr>
-<tr><td><strong>成就</strong>　用 30 枚不同的勋章记录速度、准确度与坚持。按类别或稀有度查看下一项目标。</td><td><strong>商店</strong>　先试玩水波、烟花、霓虹、落樱和代码光粒，再用积分兑换。键盘音效、手部材质和桌垫也可以更换。</td></tr>
+<tr><td><strong>成就</strong>　用 108 枚不同的勋章记录速度、准确度与坚持。按类别或稀有度查看下一项目标。</td><td><strong>商店</strong>　先试玩水波、烟花、霓虹、落樱和代码光粒，再用积分兑换。键盘音效、手部材质和桌垫也可以更换。</td></tr>
 </table>
 
 <details>
@@ -49,13 +53,13 @@
 
 | 目标 | 所需 RP | 题数 | CPM | WPM | 一次准确率 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 白银 | 2,500 | 4 | 100 | 20 | 88% |
-| 黄金 | 8,000 | 5 | 140 | 28 | 91% |
-| 铂金 | 18,000 | 6 | 190 | 38 | 93% |
-| 钻石 | 35,000 | 6 | 250 | 50 | 94.5% |
-| 大师 | 65,000 | 8 | 330 | 66 | 96% |
-| 宗师 | 115,000 | 8 | 430 | 86 | 97% |
-| 王者 | 200,000 | 10 | 560 | 112 | 98% |
+| 白银 | 10,000 | 4 | 100 | 20 | 88% |
+| 黄金 | 30,000 | 5 | 140 | 28 | 91% |
+| 铂金 | 65,000 | 6 | 190 | 38 | 93% |
+| 钻石 | 120,000 | 6 | 250 | 50 | 94.5% |
+| 大师 | 210,000 | 8 | 330 | 66 | 96% |
+| 宗师 | 340,000 | 8 | 430 | 86 | 97% |
+| 王者 | 520,000 | 10 | 560 | 112 | 98% |
 
 [CHI 2018 实体键盘研究](https://userinterfaces.aalto.fi/136Mkeystrokes/resources/chi-18-analysis.pdf#page=5)中参与者平均约 51.56 WPM，最快达到 120 WPM 以上。这里按五个输入字符折算一词。以上为本项目针对拼音、英文、数字、符号和 Shift 混合练习设计的门槛。各段位题型见 [交接手册](docs/PROJECT_HANDOVER.md)。
 

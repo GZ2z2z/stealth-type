@@ -506,7 +506,7 @@ test('rank titles stay distinct and shortcut badges partition all unclaimed rewa
   assert.equal(p.achievements.length, 108);
   assert.equal(new Set(p.achievements.map((a) => a.id)).size, 108);
   assert.equal(p.achievements[p.achievements.length - 1]?.id, 'ach_rank_challenger');
-  assert.equal(p.rewards.length, 39);
+  assert.equal(p.rewards.length, 43);
   for (const r of p.rewards) {
     assert.ok(['common', 'rare', 'epic', 'legendary'].includes(r.rarity ?? ''));
   }
@@ -531,7 +531,7 @@ test('key effects require purchase and the selected one survives view reloads', 
 
 test('promotion requires all mixed prompts, RP, speed and accuracy, granting rewards once', () => {
   const p = getPreviewProgression();
-  assert.equal(p.rankLadder.length, 8);
+  assert.deepEqual(p.rankLadder.map(t => t.minRp), [0,10000,30000,65000,120000,210000,340000,520000]);
   assert.equal(p.rank.division, 'I');
   assert.throws(() => getPreviewRankExam('master'));
   const exam = getPreviewRankExam('diamond');

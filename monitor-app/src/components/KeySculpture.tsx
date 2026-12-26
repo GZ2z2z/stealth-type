@@ -1,3 +1,4 @@
+import { playSwitch } from '../typing/mixer';
 import { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { KeyEffectCanvas, type KeyEffectCanvasHandle } from './KeyEffectCanvas';
 import type { KeyEffectId } from '../types';
@@ -82,6 +83,7 @@ export const KeySculpture = memo(function KeySculpture({
   }, []);
 
   const triggerTapHold = useCallback((label: CapLabel) => {
+    playSwitch(label === '↵');
     setTapLabels((prev) => {
       if (prev.has(label)) return prev;
       const next = new Set(prev);

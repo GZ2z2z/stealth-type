@@ -1,3 +1,4 @@
+import { Engraving, Insignia, followLight } from '../components/CollectionArt';
 import { Check, Coins, Crown, Lock, Sparkles, Trophy } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import type { AchievementItem, ProgressionOverview } from '../types';
@@ -47,14 +48,16 @@ const AchievementCard = memo(function AchievementCard({
 }: AchievementCardProps) {
   const rarity = normalizeRarity(a.rarity);
   const rarityLabel = RARITY_META[rarity].label;
-  const pct = a.target > 0 ? Math.min(100, Math.round((a.current / a.target) * 100)) : 0;
+  const pct = a.target > 0 ? Math.min(100, Math.floor((a.current / a.target) * 100)) : 0;
   const claimable = a.unlocked && !a.claimed;
   const isFinale = a.id === 'ach_rank_challenger';
 
   return (
     <article
+      onPointerMove={followLight}
       className={`achv-card rarity-${rarity} ${a.unlocked ? 'is-unlocked' : 'is-locked'} ${claimable ? 'is-claimable' : ''} ${isFinale ? 'is-finale' : ''}`}
     >
+      <Engraving tier={rarity}/>
       <div className={`achv-medal rarity-${rarity}`}>
         <img
           src={`/icons/achievements/${a.id}.png`}
@@ -66,6 +69,7 @@ const AchievementCard = memo(function AchievementCard({
           className="achv-medal-img"
           draggable={false}
         />
+        <Insignia tier={rarity}/>
         {!a.unlocked && (
           <span className="achv-lock-badge" aria-hidden="true">
             <Lock size={11} />

@@ -1,3 +1,4 @@
+import { Sparks } from '../components/CollectionArt';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
@@ -32,7 +33,8 @@ import {
   resolveReleaseKeyIds
 } from '../typing/fingerMap';
 import { SessionEngine, type SessionSnapshot, type SessionSummary } from '../typing/sessionEngine';
-import { ALL_SOUND_PROFILES, normalizeSoundProfile, sharedSoundEngine } from '../typing/soundEngine';
+import { useMix, updateMix, playSwitch, playErase } from '../typing/mixer';
+import { ALL_SOUND_PROFILES, SOUND_NAMES, sharedSoundEngine } from '../typing/soundEngine';
 import type {
   AdaptiveCoachPlan,
   DeskThemeId,
@@ -45,7 +47,6 @@ import type {
   RankExamSession,
   RankExamSubmission,
   RankTierId,
-  SoundProfile,
   TypingEventPayload,
   WordbankData,
   WordbankMeta
@@ -69,17 +70,6 @@ const PINNED_BANK_IDS = new Set([
   'weak-drill'
 ]);
 
-const SOUND_PROFILE_LABELS: Record<SoundProfile, string> = {
-  thock: '沉闷',
-  click: '清脆',
-  soft: '轻柔',
-  marble: '麻将音',
-  tactile: '茶轴',
-  typewriter: '打字机',
-  creamy: '麻薯',
-  crystal: '冰晶'
-};
-
 const STAGE_SHORT_LABELS: readonly string[] = [
   '1. 纯数字',
   '2. 纯符号',
@@ -95,9 +85,6 @@ const DEFAULT_PREFS: PracticePrefs = {
   activeHandOnly: false,
   showPinyin: true,
   showGloss: true,
-  soundEnabled: false,
-  soundVolume: 0.75,
-  soundProfile: 'thock',
   hintMode: 'always',
   autoMode: true,
   selectedBankId: 'zh-common',
@@ -189,21 +176,11 @@ function loadPrefs(): PracticePrefs {
       parsed.hintMode === 'smart' || parsed.hintMode === 'off' || parsed.hintMode === 'always'
         ? parsed.hintMode
         : DEFAULT_PREFS.hintMode;
-    const soundProfile = normalizeSoundProfile(parsed.soundProfile);
-    const rawVol =
-      typeof parsed.soundVolume === 'number' && Number.isFinite(parsed.soundVolume)
-        ? Math.max(0, Math.min(1, parsed.soundVolume))
-        : (DEFAULT_PREFS.soundVolume ?? 0.75);
-
     return {
       activeHandOnly: parsed.activeHandOnly === true,
       showHands: typeof parsed.showHands === 'boolean' ? parsed.showHands : DEFAULT_PREFS.showHands,
       showPinyin: typeof parsed.showPinyin === 'boolean' ? parsed.showPinyin : DEFAULT_PREFS.showPinyin,
       showGloss: typeof parsed.showGloss === 'boolean' ? parsed.showGloss : DEFAULT_PREFS.showGloss,
-      soundEnabled:
-        typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : DEFAULT_PREFS.soundEnabled,
-      soundVolume: rawVol,
-      soundProfile,
       hintMode,
       autoMode: typeof parsed.autoMode === 'boolean' ? parsed.autoMode : DEFAULT_PREFS.autoMode,
       selectedBankId:
@@ -284,6 +261,7 @@ export function PracticeView({
   onConsumeInitialBank,
   active = true,
   equipped,
+  rewards,
   onSessionCompleted,
   onSessionSynced,
   examTierId = null,
@@ -353,7 +331,7 @@ export function PracticeView({
   const lastConsumedBankReqRef = useRef<number>(-1);
   const lastConsumedExamReqRef = useRef<number>(-1);
   const prevActiveRef = useRef(active);
-  const prevEquippedSoundRef = useRef<string | undefined>(equipped?.soundPack);
+
   const sessionLinesRef = useRef(0);
   const sessionHighPrecRef = useRef(0);
   const examLinesCompletedRef = useRef(0);
@@ -415,17 +393,6 @@ export function PracticeView({
     savePrefs(prefs);
   }, [prefs]);
 
-  // Adopt sound pack equipped in Rewards Vault whenever it changes
-  useEffect(() => {
-    const nextPack = equipped?.soundPack;
-    if (nextPack && nextPack !== prevEquippedSoundRef.current) {
-      prevEquippedSoundRef.current = nextPack;
-      const normalized = normalizeSoundProfile(nextPack);
-      sharedSoundEngine.setProfile(normalized);
-      setPrefs((p) => (p.soundProfile === normalized ? p : { ...p, soundProfile: normalized }));
-    }
-  }, [equipped?.soundPack]);
-
   // Keep speedUnit live-synced with OverviewView via the shared SPEED_UNIT_EVENT
   useEffect(() => {
     const onSpeedEvent = (e: Event) => {
@@ -437,12 +404,6 @@ export function PracticeView({
     window.addEventListener(SPEED_UNIT_EVENT, onSpeedEvent);
     return () => window.removeEventListener(SPEED_UNIT_EVENT, onSpeedEvent);
   }, []);
-
-  useEffect(() => {
-    sharedSoundEngine.setVolume(prefs.soundVolume ?? 0.75);
-    sharedSoundEngine.setProfile(prefs.soundProfile ?? 'thock');
-    sharedSoundEngine.setEnabled(prefs.soundEnabled);
-  }, [prefs.soundEnabled, prefs.soundVolume, prefs.soundProfile]);
 
   const flushEvents = useCallback(
     () =>
@@ -929,7 +890,6 @@ export function PracticeView({
     if (!active) {
       clearSmartTimer();
       engineRef.current?.pause();
-      sharedSoundEngine.suspend();
       imeComposingRef.current = false;
       clearHeldKeys();
       void flushEvents();
@@ -952,9 +912,6 @@ export function PracticeView({
             stageIndex: st.stageIndex
           });
         }
-      }
-      if (prefsRef.current.soundEnabled) {
-        sharedSoundEngine.unlock();
       }
       rootRef.current?.focus({ preventScroll: true });
       resetSmartTimer();
@@ -994,7 +951,6 @@ export function PracticeView({
       if (bannerTimerRef.current !== null) {
         window.clearTimeout(bannerTimerRef.current);
       }
-      sharedSoundEngine.suspend();
       finalizeCurrentEngine();
     };
   }, [clearSmartTimer, finalizeCurrentEngine, flushEvents]);
@@ -1006,7 +962,6 @@ export function PracticeView({
       clearHeldKeys();
       clearSmartTimer();
       engineRef.current?.pause();
-      sharedSoundEngine.suspend();
       void flushEvents();
       if (activeRef.current && !completedRef.current && !examResultRef.current && engineRef.current) {
         const snap = engineRef.current.getSnapshot();
@@ -1322,6 +1277,7 @@ export function PracticeView({
       if (e.key === 'Escape') {
         if (e.repeat) return;
         e.preventDefault();
+        sharedSoundEngine.cue(pausedRef.current ? 'resume' : 'pause');
         setPaused((prev) => {
           const next = !prev;
           if (next) {
@@ -1403,7 +1359,7 @@ export function PracticeView({
             seq: pressSeqRef.current
           });
           setSnapshot(snap);
-          sharedSoundEngine.playBackspace();
+          playErase();
           setLastWasError(hadErrors || snap.hasUnfixedErrors);
           resetSmartTimer();
         }
@@ -1555,6 +1511,7 @@ export function PracticeView({
                 sessionHighPrecRef.current
               );
               setModalDismissed(false);
+              sharedSoundEngine.cue('complete');
               setCompletedSet({
                 summary,
                 bankName: currentBankName,
@@ -1585,7 +1542,7 @@ export function PracticeView({
             });
           }
         } else {
-          sharedSoundEngine.playKeyClick(e.key === ' ');
+          playSwitch(e.key === ' ');
           resetSmartTimer();
         }
       } else {
@@ -1692,29 +1649,27 @@ export function PracticeView({
 
   const handleStageClick = useCallback(() => {
     releaseControlFocus();
+    if (pausedRef.current) sharedSoundEngine.cue('resume');
     setPaused(false);
     resetSmartTimer();
   }, [releaseControlFocus, resetSmartTimer]);
 
-  const handleToggleSound = useCallback(() => {
-    const next = !prefsRef.current.soundEnabled;
-    sharedSoundEngine.setEnabled(next);
-    setPrefs((p) => ({ ...p, soundEnabled: next }));
-  }, []);
-
-  const handleCycleSoundProfile = useCallback(() => {
-    const curr = normalizeSoundProfile(prefsRef.current.soundProfile);
-    const idx = ALL_SOUND_PROFILES.indexOf(curr);
-    const next = ALL_SOUND_PROFILES[(idx + 1) % ALL_SOUND_PROFILES.length];
-    sharedSoundEngine.setProfile(next);
-    sharedSoundEngine.unlock();
-    sharedSoundEngine.playKeyClick(false);
-    setPrefs((p) => ({ ...p, soundProfile: next }));
-  }, []);
-
   const selectValue = prefs.autoMode ? AUTO_OPTION_VALUE : (activeBank?.id ?? prefs.selectedBankId);
   const handMode = !prefs.showHands ? '隐藏' : prefs.activeHandOnly ? '跟手' : '双手';
-  const currentSoundProfile = normalizeSoundProfile(prefs.soundProfile);
+  const mix = useMix();
+  const currentSoundProfile = mix.profile;
+  const handleToggleSound = () => {
+    updateMix({keysOn: !mix.keysOn});
+    if (!mix.keysOn) playSwitch();
+  };
+  const handleCycleSoundProfile = () => {
+    const owned = ALL_SOUND_PROFILES.filter(id =>
+      rewards?.some(item => item.category === 'sound_pack' && item.id === id && item.unlocked));
+    if (!owned.length) return;
+    const i = owned.indexOf(mix.profile);
+    updateMix({ profile: owned[(i+1) % owned.length] });
+    playSwitch();
+  };
   const liveCpmRounded = snapshot ? Math.round(snapshot.liveCpm) : 0;
   const examSpeedPassing = Boolean(
     activeExam && hasAccuracyData && (snapshot?.liveCpm ?? 0) >= activeExam.minCpm
@@ -1915,36 +1870,36 @@ export function PracticeView({
 
           <button
             type="button"
-            className={`pv-icon-btn ${prefs.soundEnabled ? 'active' : ''}`}
-            aria-pressed={prefs.soundEnabled}
+            className={`pv-icon-btn ${mix.keysOn ? 'active' : ''}`}
+            aria-pressed={mix.keysOn}
             aria-label="按键音效"
-            title={prefs.soundEnabled ? '关闭按键音效' : '开启按键音效'}
+            title={mix.keysOn ? '关闭按键音效' : '开启按键音效'}
             onClick={(e) => {
               e.currentTarget.blur();
               releaseControlFocus();
               handleToggleSound();
             }}
           >
-            {prefs.soundEnabled ? (
+            {mix.keysOn ? (
               <Volume2 size={15} strokeWidth={1.9} />
             ) : (
               <VolumeX size={15} strokeWidth={1.9} />
             )}
           </button>
 
-          {prefs.soundEnabled && (
+          {mix.keysOn && (
             <button
               type="button"
               className="pv-icon-btn pv-sound-profile-btn"
-              aria-label={`切换音色，当前为${SOUND_PROFILE_LABELS[currentSoundProfile]}`}
-              title={`音色：${SOUND_PROFILE_LABELS[currentSoundProfile]}（点击切换）`}
+              aria-label={`切换音色，当前为${SOUND_NAMES[currentSoundProfile]}`}
+              title={`音色：${SOUND_NAMES[currentSoundProfile]}（点击切换已解锁音色）`}
               onClick={(e) => {
                 e.currentTarget.blur();
                 releaseControlFocus();
                 handleCycleSoundProfile();
               }}
             >
-              {SOUND_PROFILE_LABELS[currentSoundProfile]}
+              {SOUND_NAMES[currentSoundProfile]}
             </button>
           )}
 
@@ -2257,6 +2212,7 @@ export function PracticeView({
           >
             <div className="pv-exam-modal-hero">
               <div className={`pv-exam-emblem-wrap${examResult.passed ? ' is-passed' : ''}`}>
+                {examResult.passed && <Sparks/>}
                 <RankEmblem
                   tierId={examResult.targetTierId}
                   frameId={equipped?.rankFrame}

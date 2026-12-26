@@ -1,3 +1,6 @@
+import { Audition, Engraving, Insignia, followLight } from '../components/CollectionArt';
+import { playSwitch } from '../typing/mixer';
+import { sharedSoundEngine as fx } from '../typing/soundEngine';
 import {
   Check,
   Coins,
@@ -35,7 +38,7 @@ const SHOP_CATEGORIES: Array<{ id: 'all' | RewardCategory; label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'key_effect', label: '按键特效' },
   { id: 'hand_material', label: '3D 手部材质' },
-  { id: 'sound_pack', label: '机械轴音效' },
+  { id: 'sound_pack', label: '键盘音色' },
   { id: 'desk_theme', label: '桌面主题' },
   { id: 'rank_frame', label: '段位框' },
   { id: 'consumable', label: '道具' }
@@ -44,7 +47,7 @@ const SHOP_CATEGORIES: Array<{ id: 'all' | RewardCategory; label: string }> = [
 const CATEGORY_LABEL: Record<RewardCategory, string> = {
   key_effect: '按键特效',
   hand_material: '3D 手部材质',
-  sound_pack: '机械轴音效',
+  sound_pack: '键盘音色',
   desk_theme: '桌面主题',
   rank_frame: '段位框',
   consumable: '实用道具'
@@ -93,6 +96,10 @@ const SWATCH_STYLES: Record<string, { bg: string; ring: string }> = {
   typewriter: { bg: 'linear-gradient(135deg, #57534e, #d6d3d1)', ring: 'rgba(87,83,78,0.45)' },
   creamy: { bg: 'linear-gradient(135deg, #a78bfa, #fde68a)', ring: 'rgba(167,139,250,0.45)' },
   crystal: { bg: 'linear-gradient(135deg, #06b6d4, #e0f2fe)', ring: 'rgba(6,182,212,0.48)' },
+  bamboo: { bg: 'linear-gradient(130deg,#156b55,#8ed68a)', ring: '#287969' },
+  bubble: { bg: 'linear-gradient(130deg,#1d4ed8,#2dd4bf)', ring: '#1d4ed8' },
+  copper: { bg: 'linear-gradient(130deg,#813008,#f6bd5b)', ring: '#cc824a' },
+  prism: { bg: 'linear-gradient(130deg,#7532cb,#37d9d4)', ring: '#784bd4' },
   // rank_frame
   default: { bg: 'linear-gradient(135deg, #94a3b8, #e2e8f0)', ring: 'rgba(148,163,184,0.42)' },
   ember_ring: { bg: 'linear-gradient(135deg, #ff632a, #fb923c)', ring: 'rgba(255,99,42,0.5)' },
@@ -165,6 +172,7 @@ export function ShopView({
   }, []);
 
   const triggerKeyBurst = useCallback((code: string, tone: KeyEffectTone = 'accent') => {
+    playSwitch(code === 'Enter');
     const arena = arenaRef.current;
     const btn = keyRefs.current[code];
     if (arena && btn) {
@@ -261,6 +269,7 @@ export function ShopView({
         handleSelectPreview(item.id as KeyEffectId);
       }
     } catch (err) {
+      fx.cue('error');
       setToast({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusyId(null);
@@ -277,6 +286,7 @@ export function ShopView({
         handleSelectPreview(item.id as KeyEffectId);
       }
     } catch (err) {
+      fx.cue('error');
       setToast({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusyId(null);
@@ -448,7 +458,7 @@ export function ShopView({
           </span>
           <span className="shopv-eq-pill">
             <Volume2 size={13} aria-hidden="true" />
-            机械音效：<strong>{equippedName(eq.soundPack, '沉闷闷响')}</strong>
+            键盘音色：<strong>{equippedName(eq.soundPack, '深空厚轴')}</strong>
           </span>
           <span className="shopv-eq-pill">
             <Palette size={13} aria-hidden="true" />
@@ -588,12 +598,14 @@ export function ShopView({
 
               return (
                 <article
+                  onPointerMove={followLight}
                   key={item.id}
                   className={`shopv-item rarity-${rarity} ${item.equipped ? 'is-equipped' : ''} ${isKeyEffect ? 'is-previewable' : ''} ${isPreviewing ? 'is-previewing' : ''}`}
                   onClick={
                     isKeyEffect ? () => handleSelectPreview(item.id as KeyEffectId) : undefined
                   }
                 >
+                  <Engraving tier={rarity}/>
                   <div className="shopv-item-top">
                     <div
                       className="shopv-swatch"
@@ -604,6 +616,7 @@ export function ShopView({
                       aria-hidden="true"
                     >
                       {categoryIcon(item.category)}
+                      <Insignia tier={rarity}/>
                     </div>
 
                     <div className="shopv-item-copy">
@@ -630,6 +643,7 @@ export function ShopView({
                     </div>
                   </div>
 
+                  {item.category === 'sound_pack' && <Audition id={item.id} name={item.name}/>}
                   <div className="shopv-item-foot tabular">
                     {item.costCoins === 0 ? (
                       <span className="shopv-price-meta is-free">默认免费解锁</span>

@@ -189,7 +189,7 @@ export const RARITY_META: Record<
   common: { label: '普通', colorName: '白', rank: 0, priceHint: '0 – 300 积分' },
   rare: { label: '稀有', colorName: '蓝', rank: 1, priceHint: '400 – 650 积分' },
   epic: { label: '史诗', colorName: '紫', rank: 2, priceHint: '800 – 1,300 积分' },
-  legendary: { label: '传说', colorName: '橙', rank: 3, priceHint: '1,600 – 3,200 积分' }
+  legendary: { label: '传说', colorName: '橙', rank: 3, priceHint: '1,350 – 3,200 积分' }
 };
 
 export function normalizeRarity(raw: string | undefined | null): RarityTierKey {

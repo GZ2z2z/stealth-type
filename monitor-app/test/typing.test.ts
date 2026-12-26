@@ -440,7 +440,7 @@ describe('SoundEngine', () => {
       mockEngine.playKeyClick(false);
       assert.equal(oscStarts, 0);
 
-      // Once running, synthesis fires cleanly across all 8 profiles
+      // Once running, synthesis fires cleanly across all profiles
       ctxState = 'running';
       assert.deepEqual(ALL_SOUND_PROFILES, [
         'thock',
@@ -450,7 +450,7 @@ describe('SoundEngine', () => {
         'tactile',
         'typewriter',
         'creamy',
-        'crystal'
+        'crystal', 'bamboo', 'bubble', 'copper', 'prism'
       ]);
       assert.equal(normalizeSoundProfile('marble'), 'marble');
       assert.equal(normalizeSoundProfile('tactile'), 'tactile');
@@ -459,21 +459,32 @@ describe('SoundEngine', () => {
       assert.equal(normalizeSoundProfile('crystal'), 'crystal');
       assert.equal(normalizeSoundProfile('unknown-pack'), 'thock');
 
-      mockEngine.playKeyClick(false); // thock: 1 osc
-      mockEngine.setProfile('marble');
-      mockEngine.playKeyClick(false); // marble: 2 oscs (resonant pop + sub-thump)
-      mockEngine.setProfile('tactile');
-      mockEngine.playKeyClick(true); // tactile: 2 oscs (early snap + bottom-out)
-      mockEngine.setProfile('typewriter');
-      mockEngine.playKeyClick(false); // typewriter: 2 oscs (platen ping + body)
-      mockEngine.setProfile('creamy');
-      mockEngine.playKeyClick(false); // creamy: 2 oscs
-      mockEngine.setProfile('crystal');
-      mockEngine.playKeyClick(false); // crystal: 2 oscs
-      mockEngine.playBackspace(); // 1 osc
-      mockEngine.playErrorThud(); // 1 osc
-      mockEngine.playLineComplete(); // 2 chime notes
-      assert.equal(oscStarts, 15);
+      for (const profile of ALL_SOUND_PROFILES) {
+        const before = oscStarts;
+        mockEngine.setProfile(profile);
+        mockEngine.playKeyClick(false);
+        mockEngine.playKeyClick(true);
+        assert.ok(oscStarts >= before + 4);
+      }
+      mockEngine.setMix({ keys: 0, ui: 0, feedback: 0, reward: 0 });
+      const muted = oscStarts;
+      mockEngine.playBackspace();
+      mockEngine.playLineComplete();
+      mockEngine.page('shop');
+      mockEngine.award('legendary');
+      assert.equal(oscStarts, muted);
+      mockEngine.setMix({ keys: 0, ui: .3, feedback: .5, reward: .6 });
+      mockEngine.preview('bamboo');
+      assert.equal(oscStarts, muted);
+      mockEngine.page('history');
+      mockEngine.playErrorThud();
+      mockEngine.cue('equip');
+      mockEngine.award('legendary');
+      assert.ok(oscStarts > muted + 8);
+      mockEngine.setVolume(0);
+      const silent = oscStarts;
+      mockEngine.award('rare');
+      assert.equal(oscStarts, silent);
 
       // Disabling suspends the active AudioContext
       mockEngine.setEnabled(false);

@@ -140,7 +140,7 @@ export function OverviewView({
           {progression && rankLabel && (
             <button
               type="button"
-              className="hero-rank-pill"
+              className="hero-rank-pill" data-rank={progression.rank.tierId}
               onClick={onOpenProgression}
               title="点击前往成长中心"
             >

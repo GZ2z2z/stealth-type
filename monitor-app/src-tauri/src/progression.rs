@@ -141,7 +141,7 @@ const RANK_TIERS: [TierDef; 8] = [
         id: "silver",
         name: "白银",
         title: "盲打初成",
-        min_rp: 2_500,
+        min_rp: 10_000,
         has_divisions: true,
         color_token: "tier-silver",
         exam: Some(ExamSpec {
@@ -157,7 +157,7 @@ const RANK_TIERS: [TierDef; 8] = [
         id: "gold",
         name: "黄金",
         title: "十指律动",
-        min_rp: 8_000,
+        min_rp: 30_000,
         has_divisions: true,
         color_token: "tier-gold",
         exam: Some(ExamSpec {
@@ -173,7 +173,7 @@ const RANK_TIERS: [TierDef; 8] = [
         id: "platinum",
         name: "铂金",
         title: "全域行者",
-        min_rp: 18_000,
+        min_rp: 65_000,
         has_divisions: true,
         color_token: "tier-platinum",
         exam: Some(ExamSpec {
@@ -189,7 +189,7 @@ const RANK_TIERS: [TierDef; 8] = [
         id: "diamond",
         name: "钻石",
         title: "稳健熟手",
-        min_rp: 35_000,
+        min_rp: 120_000,
         has_divisions: true,
         color_token: "tier-diamond",
         exam: Some(ExamSpec {
@@ -205,7 +205,7 @@ const RANK_TIERS: [TierDef; 8] = [
         id: "master",
         name: "大师",
         title: "疾风高手",
-        min_rp: 65_000,
+        min_rp: 210_000,
         has_divisions: true,
         color_token: "tier-master",
         exam: Some(ExamSpec {
@@ -221,7 +221,7 @@ const RANK_TIERS: [TierDef; 8] = [
         id: "grandmaster",
         name: "宗师",
         title: "无影宗师",
-        min_rp: 115_000,
+        min_rp: 340_000,
         has_divisions: true,
         color_token: "tier-grandmaster",
         exam: Some(ExamSpec {
@@ -237,7 +237,7 @@ const RANK_TIERS: [TierDef; 8] = [
         id: "challenger",
         name: "王者",
         title: "键道王者",
-        min_rp: 200_000,
+        min_rp: 520_000,
         has_divisions: false,
         color_token: "tier-challenger",
         exam: Some(ExamSpec {
@@ -292,7 +292,7 @@ struct RewardCatalogEntry {
     is_active: bool,
 }
 
-const REWARD_CATALOG: [RewardCatalogEntry; 39] = [
+const REWARD_CATALOG: [RewardCatalogEntry; 43] = [
     // key_effect (9)
     RewardCatalogEntry { id: "none", category: "key_effect", rarity: "common", name: "极简纯净", description: "无额外粒子覆盖，专注纯粹的机械键帽下压与回弹反馈", cost_coins: 0, preview_token: "none", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 10, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "aqua_ripple", category: "key_effect", rarity: "rare", name: "清泉水波纹", description: "每次敲击绽放三层柔滑青碧水波涟漪，静谧通透", cost_coins: 550, preview_token: "aqua_ripple", repeatable: false, unlock_requirement: None, series_tag: Some("nature"), badge_text: None, sort_order: 20, is_limited: false, is_active: true },
@@ -319,8 +319,8 @@ const REWARD_CATALOG: [RewardCatalogEntry; 39] = [
     RewardCatalogEntry { id: "ocean", category: "desk_theme", rarity: "epic", name: "深海蔚蓝", description: "冷静湖蓝点阵与清冽海洋气息台面", cost_coins: 880, preview_token: "ocean", repeatable: false, unlock_requirement: None, series_tag: Some("cosmos"), badge_text: None, sort_order: 250, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "sakura", category: "desk_theme", rarity: "epic", name: "绯樱雾粉", description: "柔和樱霞暖粉点阵台面，搭配落樱特效绝配", cost_coins: 1050, preview_token: "sakura", repeatable: false, unlock_requirement: None, series_tag: Some("sakura"), badge_text: None, sort_order: 260, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "sunset", category: "desk_theme", rarity: "epic", name: "暖阳余烬", description: "落日暖调橙金工作台光影，充满律动活力", cost_coins: 1280, preview_token: "sunset", repeatable: false, unlock_requirement: None, series_tag: Some("ember"), badge_text: None, sort_order: 270, is_limited: false, is_active: true },
-    // sound_pack (8)
-    RewardCatalogEntry { id: "thock", category: "sound_pack", rarity: "common", name: "沉闷闷响", description: "厚润低频腔体闷响，柔和不刺耳", cost_coins: 0, preview_token: "thock", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 310, is_limited: false, is_active: true },
+    // sound_pack (12)
+    RewardCatalogEntry { id: "thock", category: "sound_pack", rarity: "common", name: "深空厚轴", description: "厚润低频腔体闷响，柔和不刺耳", cost_coins: 0, preview_token: "thock", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 310, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "click", category: "sound_pack", rarity: "common", name: "清脆青轴", description: "明快利落的高频段落敲击声", cost_coins: 0, preview_token: "click", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 320, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "soft", category: "sound_pack", rarity: "common", name: "轻柔静音", description: "极低音量微阻尼触感音，适合夜间专注", cost_coins: 0, preview_token: "soft", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 330, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "typewriter", category: "sound_pack", rarity: "rare", name: "复古打字机", description: "清亮金属敲击与清脆纸辊回响感", cost_coins: 520, preview_token: "typewriter", repeatable: false, unlock_requirement: None, series_tag: Some("retro"), badge_text: None, sort_order: 340, is_limited: false, is_active: true },
@@ -328,6 +328,10 @@ const REWARD_CATALOG: [RewardCatalogEntry; 39] = [
     RewardCatalogEntry { id: "tactile", category: "sound_pack", rarity: "epic", name: "提前段落茶轴", description: "双阶段提前大段落回弹与温润触底声学合成", cost_coins: 850, preview_token: "tactile", repeatable: false, unlock_requirement: None, series_tag: Some("hifi"), badge_text: None, sort_order: 360, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "creamy", category: "sound_pack", rarity: "epic", name: "糯米麻薯轴", description: "温润绵密线性闷音，顺滑饱满无杂音", cost_coins: 1000, preview_token: "creamy", repeatable: false, unlock_requirement: None, series_tag: Some("hifi"), badge_text: None, sort_order: 370, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "crystal", category: "sound_pack", rarity: "legendary", name: "冰晶微光轴", description: "晶莹剔透高频泛音与清冽短促触底声", cost_coins: 1650, preview_token: "crystal", repeatable: false, unlock_requirement: None, series_tag: Some("cosmos"), badge_text: Some("典藏"), sort_order: 380, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "bamboo", category: "sound_pack", rarity: "common", name: "竹林空响", description: "竹节轻叩，带一丝空心回弹", cost_coins: 0, preview_token: "bamboo", repeatable: false, unlock_requirement: None, series_tag: Some("resonance"), badge_text: Some("新声"), sort_order: 381, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "bubble", category: "sound_pack", rarity: "rare", name: "深海气泡", description: "圆润水滴上扬，空格像一串气泡", cost_coins: 420, preview_token: "bubble", repeatable: false, unlock_requirement: None, series_tag: Some("resonance"), badge_text: Some("新声"), sort_order: 382, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "copper", category: "sound_pack", rarity: "epic", name: "黄铜齿轮", description: "棘轮双击，尾音带金属颤动", cost_coins: 800, preview_token: "copper", repeatable: false, unlock_requirement: None, series_tag: Some("resonance"), badge_text: Some("新声"), sort_order: 383, is_limited: false, is_active: true },
+    RewardCatalogEntry { id: "prism", category: "sound_pack", rarity: "legendary", name: "极光折射", description: "玻璃泛音交叠，带轻盈的磁力回弹", cost_coins: 1350, preview_token: "prism", repeatable: false, unlock_requirement: None, series_tag: Some("resonance"), badge_text: Some("新声"), sort_order: 384, is_limited: false, is_active: true },
     // rank_frame (6)
     RewardCatalogEntry { id: "default", category: "rank_frame", rarity: "common", name: "标准段位徽章", description: "经典多面体金属段位纹章边框", cost_coins: 0, preview_token: "default", repeatable: false, unlock_requirement: None, series_tag: Some("starter"), badge_text: None, sort_order: 410, is_limited: false, is_active: true },
     RewardCatalogEntry { id: "ember_ring", category: "rank_frame", rarity: "rare", name: "余烬光环", description: "炽橙光晕环绕段位徽章，彰显高能连击状态", cost_coins: 600, preview_token: "ember_ring", repeatable: false, unlock_requirement: None, series_tag: Some("ember"), badge_text: None, sort_order: 420, is_limited: false, is_active: true },
@@ -1804,7 +1808,7 @@ fn evaluate_progression_in_conn(
         make_ach("ach_rank_challenger", "rank", "legendary", "王者降临", "最终成就 · 通过巅峰考核并达到「王者」段位", "dragon", rank_idx, 7, 3_000, 1_500),
     ];
 
-    // 11. Rewards vault (39 items across 6 categories × 4 rarities)
+    // 11. Rewards vault (43 items across 6 categories × 4 rarities)
     let rewards: Vec<RewardItem> = REWARD_CATALOG
         .iter()
         .map(|entry| {
@@ -2867,7 +2871,7 @@ mod tests {
     fn every_promotion_requires_the_next_distinct_exam() {
         let db = AppDb::open_memory().unwrap();
         let dir = temp_dir("ladder");
-        db.lock_conn().unwrap().execute("INSERT INTO claimed_rewards VALUES ('seed','test',210000,0,1)", []).unwrap();
+        db.lock_conn().unwrap().execute("INSERT INTO claimed_rewards VALUES ('seed','test',530000,0,1)", []).unwrap();
         let mut mixes = HashSet::new();
         for t in RANK_TIERS.iter().skip(1) {
             let exam = get_rank_exam(&db, &dir, t.id).unwrap();
@@ -2895,7 +2899,7 @@ mod tests {
         assert_eq!(r0.tier_name, "青铜");
         assert_eq!(r0.division, "III");
         assert_eq!(r0.title, "键海启程");
-        assert_eq!(r0.next_tier_rp, 2_500);
+        assert_eq!(r0.next_tier_rp, 10_000);
         assert_eq!(l0.len(), 8);
         assert_eq!(l0[7].tier_id, "challenger");
         assert_eq!(l0[7].name, "王者");
@@ -2905,8 +2909,8 @@ mod tests {
         assert_eq!(ex0.target_tier_id, "silver");
         assert!(!ex0.eligible && !ex0.blocked_by_exam);
 
-        // RP >= 2500 without Silver exam -> blocked at Bronze I (progress = 1.0)
-        let (r_blk, l_blk, ex_blk) = compute_rank(4_000, &empty);
+        // RP >= 10000 without Silver exam -> blocked at Bronze I (progress = 1.0)
+        let (r_blk, l_blk, ex_blk) = compute_rank(10_000, &empty);
         assert_eq!(r_blk.tier_id, "bronze");
         assert_eq!(r_blk.division, "I");
         assert!((r_blk.progress - 1.0).abs() < 1e-6);
@@ -2914,7 +2918,7 @@ mod tests {
         let ex_blk = ex_blk.unwrap();
         assert!(ex_blk.eligible && ex_blk.blocked_by_exam);
 
-        // After passing Silver exam, 4000 RP promotes to Silver III targeting Gold (8000)
+        // After passing Silver exam, 10000 RP promotes to Silver III targeting Gold (30000)
         let mut passed = HashMap::new();
         passed.insert(
             "silver".to_string(),
@@ -2925,16 +2929,16 @@ mod tests {
                 best_accuracy: 0.92,
             },
         );
-        let (r_sil, l_sil, ex_gold) = compute_rank(4_000, &passed);
+        let (r_sil, l_sil, ex_gold) = compute_rank(10_000, &passed);
         assert_eq!(r_sil.tier_id, "silver");
         assert_eq!(r_sil.tier_name, "白银");
         assert_eq!(r_sil.division, "III");
         assert_eq!(r_sil.title, "盲打初成");
-        assert_eq!(r_sil.next_tier_rp, 8_000);
+        assert_eq!(r_sil.next_tier_rp, 30_000);
         assert!(l_sil[1].current && l_sil[1].unlocked);
         assert_eq!(ex_gold.unwrap().target_tier_id, "gold");
 
-        // Passing all 7 exams + 250,000 RP reaches Challenger (no division, no next exam)
+        // Passing all 7 exams + 520,000 RP reaches Challenger (no division, no next exam)
         for tid in [
             "gold",
             "platinum",
@@ -2953,7 +2957,13 @@ mod tests {
                 },
             );
         }
-        let (r_ch, l_ch, ex_none) = compute_rank(250_000, &passed);
+        // A saved exam remains valid across a balance change, but RP is still required.
+        for (idx, tier) in RANK_TIERS.iter().enumerate().skip(1) {
+            let below = compute_rank(tier.min_rp - 1, &passed).0;
+            assert_eq!(below.tier_id, RANK_TIERS[idx - 1].id);
+            assert_eq!(compute_rank(tier.min_rp, &passed).0.tier_id, tier.id);
+        }
+        let (r_ch, l_ch, ex_none) = compute_rank(520_000, &passed);
         assert_eq!(r_ch.tier_id, "challenger");
         assert_eq!(r_ch.tier_name, "王者");
         assert_eq!(r_ch.division, "");
@@ -2978,7 +2988,7 @@ mod tests {
 
         assert!(get_rank_exam(&db, &dir, "silver").is_err());
         db.lock_conn().unwrap().execute(
-            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'milestone', 2600, 0, 1000)", [],
+            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'milestone', 10100, 0, 1000)", [],
         ).unwrap();
         // Silver exam returns 4 distinct balanced items from 4 banks
         let silver_exam = get_rank_exam(&db, &dir, "silver").unwrap();
@@ -3124,7 +3134,9 @@ mod tests {
             p0.achievements.last().map(|a| a.id.as_str()),
             Some("ach_rank_challenger")
         );
-        assert_eq!(p0.rewards.len(), 39);
+        assert_eq!(p0.rewards.len(), 43);
+        assert_eq!(p0.rewards.iter().map(|r| &r.id).collect::<HashSet<_>>().len(), 43);
+        assert_eq!(p0.rewards.iter().filter(|r| r.category == "sound_pack").count(), 12);
         assert_eq!(p0.equipped.key_effect, "none");
         assert_eq!(p0.unclaimed_quest_count, 6);
         assert_eq!(p0.unclaimed_milestone_count, 1);
@@ -3197,7 +3209,7 @@ mod tests {
         let db_b = AppDb::open_memory().unwrap();
 
         db_a.lock_conn().unwrap().execute(
-            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'milestone', 2600, 0, 1000)", [],
+            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'milestone', 10100, 0, 1000)", [],
         ).unwrap();
         claim_daily_checkin(&db_a).unwrap();
         submit_rank_exam(

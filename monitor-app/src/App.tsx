@@ -1,3 +1,5 @@
+import { adoptPack, attachAudio } from './typing/mixer';
+import { sharedSoundEngine as fx, qualityOrder } from './typing/soundEngine';
 import type { Update } from '@tauri-apps/plugin-updater';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { api, isTauriEnv } from './api';
@@ -21,6 +23,7 @@ import type {
 import {
   DEFAULT_EQUIPPED_COSMETICS,
   DEFAULT_SETTINGS,
+  normalizeRarity,
   SPEED_UNIT_EVENT,
   clearStoredAutoCoach,
   readStoredSpeedUnit,
@@ -162,6 +165,16 @@ export function App() {
   const [overviewError, setOverviewError] = useState<string | null>(null);
 
   const [progression, setProgression] = useState<ProgressionOverview | null>(null);
+  useEffect(attachAudio, []);
+  const previousPage = useRef(tab);
+  useEffect(() => {
+    if (previousPage.current !== tab) fx.page(tab);
+    previousPage.current = tab;
+  }, [tab]);
+  const equippedSound = progression?.equipped.soundPack;
+  useEffect(() => {
+    if (equippedSound) adoptPack(equippedSound);
+  }, [equippedSound]);
   const [progressionLoading, setProgressionLoading] = useState(false);
   const [progressionError, setProgressionError] = useState<string | null>(null);
   const [progressionBusyKey, setProgressionBusyKey] = useState<string | null>(null);
@@ -251,6 +264,8 @@ export function App() {
     }
     const newlyUnlocked = unlocked.filter((a) => !seenUnlockedAchRef.current!.has(a.id));
     if (newlyUnlocked.length === 0) return;
+    const highest = Math.max(...newlyUnlocked.map(a => qualityOrder.indexOf(normalizeRarity(a.rarity))));
+    fx.award(qualityOrder[highest]);
     for (const a of newlyUnlocked) {
       seenUnlockedAchRef.current.add(a.id);
     }
@@ -424,6 +439,7 @@ export function App() {
             void loadProgression();
           }
           if (!silent) {
+            fx.cue(res.ok ? 'sync' : 'error');
             flashProgressionToast(res.ok ? 'ok' : 'err', res.message);
           }
         } while (syncRequestedRef.current && syncStatusRef.current?.config.enabled);
@@ -784,6 +800,7 @@ export function App() {
     setProgressionBusyKey('checkin');
     try {
       const res = await api.claimDailyCheckin();
+      fx.cue('checkin');
       setProgression(res.progression);
       flashProgressionToast(
         'ok',
@@ -804,6 +821,7 @@ export function App() {
       setProgressionBusyKey(claimKey);
       try {
         const res = await api.claimReward(claimKey);
+        fx.cue(claimKey.startsWith('milestone:') ? 'milestone' : 'claim');
         setProgression(res.progression);
         if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
           void handleSyncNow(true);
@@ -825,6 +843,8 @@ export function App() {
     async (operation: 'buy' | 'equip', itemId: string) => {
       // ShopView owns pending state and feedback, including failed purchases.
       const next = await (operation === 'buy' ? api.purchaseRewardItem(itemId) : api.equipRewardItem(itemId));
+      if (operation === 'equip' && next.equipped.soundPack === itemId) adoptPack(itemId, true);
+      fx.cue(operation === 'buy' ? 'buy' : 'equip');
       setProgression(next);
       if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
         void handleSyncNow(true);
@@ -848,6 +868,7 @@ export function App() {
       dirtyRef.current = { overview: true, progression: false, fingers: true, wordbanks: true };
       setProgression(result.progression);
       setStatsVersion((v) => v + 1);
+      fx.cue(result.passed ? 'pass' : 'fail');
       if (result.passed) {
         flashProgressionToast('ok', result.message || `恭喜通过 ${result.targetTierName} 晋级考核！`);
       } else if (result.message) {
@@ -937,6 +958,7 @@ export function App() {
                   onConsumeInitialBank={handleConsumeInitialBank}
                   active={tab === 'practice'}
                   equipped={equipped}
+                  rewards={progression?.rewards}
                   onSessionCompleted={handleSessionCompleted}
                   onSessionSynced={handleSessionCompleted}
                   examTierId={examLaunch.tierId}
@@ -957,7 +979,7 @@ export function App() {
             fallbackActionLabel="返回练习"
           >
             <Suspense fallback={<ViewLoadingFallback />}>
-              <div className="page-in" key={tab}>
+              <div className="page-in" data-view={tab} key={tab}>
                 {(tab === 'achievements' || tab === 'shop') && progressionToast && (
                   <div
                     role="status"

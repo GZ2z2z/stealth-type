@@ -1184,7 +1184,7 @@ mod tests {
         assert_eq!(ingest_local_events_batch(&db, &dir, &local_ev).unwrap(), 1);
         claim_daily_checkin(&db).unwrap();
         db.lock_conn().unwrap().execute(
-            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'milestone', 2600, 0, 1000)", [],
+            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'milestone', 10100, 0, 1000)", [],
         ).unwrap();
         submit_rank_exam(
             &db,

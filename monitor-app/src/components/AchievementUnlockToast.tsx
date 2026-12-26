@@ -1,3 +1,4 @@
+import { Engraving, Sparks } from './CollectionArt';
 import { Coins } from 'lucide-react';
 import { memo } from 'react';
 import type { AchievementItem } from '../types';
@@ -31,6 +32,8 @@ export const AchievementUnlockToast = memo(function AchievementUnlockToast({
         const meta = RARITY_META[rarity];
         return (
           <div key={ach.id} className={`ach-toast rarity-${rarity}`}>
+            <Engraving tier={rarity}/>
+            <Sparks/>
             <img
               src={`/icons/achievements/${ach.id}.png`}
               alt=""
