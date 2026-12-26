@@ -75,6 +75,15 @@ const TIER_PALETTES: Record<
     gemB: '#ffb340',
     gemC: '#c64313',
     accent: '#ff7845'
+  },
+  challenger: {
+    rimA: '#fff7d6',
+    rimB: '#ffb830',
+    rimC: '#b8240c',
+    gemA: '#ffffff',
+    gemB: '#ff5d26',
+    gemC: '#9e1708',
+    accent: '#ffaa1d'
   }
 };
 
@@ -137,6 +146,20 @@ export const RankEmblem = memo(function RankEmblem({
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        )}
+        {tierId === 'challenger' && (
+          <g opacity="0.92">
+            <path
+              d="M17 12L25 4L36 9.5L47 4L55 12"
+              stroke="#ffb830"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <circle cx="36" cy="3.5" r="2.2" fill="#ff632a" />
+            <circle cx="25" cy="4" r="1.6" fill="#ffd970" />
+            <circle cx="47" cy="4" r="1.6" fill="#ffd970" />
+          </g>
         )}
 
         <path

@@ -19,7 +19,8 @@ import {
   getFingerInfo,
   resolvePressedKeyId
 } from '../typing/fingerMap';
-import type { DeskThemeId, HandMaterialId } from '../types';
+import type { DeskThemeId, HandMaterialId, KeyEffectId } from '../types';
+import { KeyEffectCanvas, type KeyEffectCanvasHandle, type KeyEffectTone } from './KeyEffectCanvas';
 
 const LazyHand3DOverlay = lazy(() =>
   import('./Hand3DOverlay').then((m) => ({ default: m.Hand3DOverlay }))
@@ -69,6 +70,7 @@ export interface KeyboardHandGuideProps {
   heldShiftKeyId?: 'shift-left' | 'shift-right' | null;
   handMaterial?: HandMaterialId | string;
   deskTheme?: DeskThemeId | string;
+  keyEffect?: KeyEffectId | string;
   active?: boolean;
   theme?: 'light' | 'dark';
 }
@@ -192,6 +194,19 @@ const DARK_PALETTE: PaletteStops = {
 
 const EMPTY_HELD_SET: ReadonlySet<string> = new Set();
 
+function normalizeKeyEffect(id: string | undefined): KeyEffectId {
+  if (
+    id === 'aqua_ripple' ||
+    id === 'spark_firework' ||
+    id === 'plasma_ring' ||
+    id === 'sakura_petals' ||
+    id === 'cyber_matrix'
+  ) {
+    return id;
+  }
+  return 'none';
+}
+
 export function KeyboardHandGuide({
   expectedChar,
   lastPressed = null,
@@ -207,6 +222,7 @@ export function KeyboardHandGuide({
   heldShiftKeyId = null,
   handMaterial = 'frost',
   deskTheme = 'porcelain',
+  keyEffect = 'none',
   active = true,
   theme = 'light'
 }: KeyboardHandGuideProps) {
@@ -216,12 +232,38 @@ export function KeyboardHandGuide({
   const [pointerKeyId, setPointerKeyId] = useState<string | null>(null);
   const [hand3dUnavailable, setHand3dUnavailable] = useState(false);
   const tapTimersRef = useRef<Map<string, number>>(new Map());
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const effectRef = useRef<KeyEffectCanvasHandle | null>(null);
+  const prevHeldKeysRef = useRef<Set<string>>(new Set());
+
+  const resolvedKeyEffect = normalizeKeyEffect(keyEffect);
+  const handsVisible = showHands && !hand3dUnavailable;
+  const svgH = handsVisible ? SVG_H_WITH_HANDS : SVG_H_COMPACT;
+
+  const triggerKeyEffect = useCallback(
+    (keyId: string, tone: KeyEffectTone) => {
+      if (resolvedKeyEffect === 'none' || !active) return;
+      const stage = stageRef.current;
+      const shell = shellRef.current;
+      const fx = effectRef.current;
+      const rect = KEY_RECT_MAP.get(keyId);
+      if (!stage || !shell || !fx || !rect) return;
+      const stageBox = stage.getBoundingClientRect();
+      const shellBox = shell.getBoundingClientRect();
+      if (shellBox.width <= 0 || shellBox.height <= 0) return;
+      const px = shellBox.left - stageBox.left + (rect.cx / SVG_W) * shellBox.width;
+      const py = shellBox.top - stageBox.top + (rect.cy / svgH) * shellBox.height;
+      fx.trigger(px, py, tone);
+    },
+    [active, resolvedKeyEffect, svgH]
+  );
 
   const handle3dUnavailable = useCallback(() => {
     setHand3dUnavailable(true);
   }, []);
 
-  // Multi-key independent tap actuation so fast 400+ CPM rolls visibly depress & spring-release each key.
+  // Multi-key independent tap actuation + live 60fps keystroke particle/wave trigger.
   useEffect(() => {
     if (!lastPressed) return;
     const keyId = resolvePressedKeyId(lastPressed.key, lastPressed.code);
@@ -229,6 +271,13 @@ export function KeyboardHandGuide({
 
     const seq = lastPressed.seq;
     const correct = lastPressed.correct;
+
+    const effectTone: KeyEffectTone = !correct
+      ? 'error'
+      : keyId === 'shift-left' || keyId === 'shift-right'
+        ? 'teal'
+        : 'accent';
+    triggerKeyEffect(keyId, effectTone);
 
     setRecentTaps((prev) => ({
       ...prev,
@@ -253,7 +302,23 @@ export function KeyboardHandGuide({
       });
     }, holdMs);
     tapTimersRef.current.set(keyId, timer);
-  }, [lastPressed]);
+  }, [lastPressed, triggerKeyEffect]);
+
+  // Trigger effects on newly-depressed modifier keys (Shift / Enter / Tab / Caps) that do not emit `lastPressed`.
+  useEffect(() => {
+    const prev = prevHeldKeysRef.current;
+    for (const keyId of heldKeyIds) {
+      if (!prev.has(keyId)) {
+        const def = KEY_DEF_MAP.get(keyId);
+        if (def?.isModifier && keyId !== 'backspace') {
+          const tone: KeyEffectTone =
+            keyId === 'shift-left' || keyId === 'shift-right' ? 'teal' : 'accent';
+          triggerKeyEffect(keyId, tone);
+        }
+      }
+    }
+    prevHeldKeysRef.current = new Set(heldKeyIds);
+  }, [heldKeyIds, triggerKeyEffect]);
 
   // Cleanup all pending tap timers on unmount or tab deactivation.
   useEffect(() => {
@@ -332,8 +397,6 @@ export function KeyboardHandGuide({
       ? formatFingerInstruction(expectedChar)
       : null;
 
-  const handsVisible = showHands && !hand3dUnavailable;
-  const svgH = handsVisible ? SVG_H_WITH_HANDS : SVG_H_COMPACT;
   const displayUppercaseAlpha = Boolean(activeShiftKeyId || heldShiftKeyId || capsLockOn);
   const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
 
@@ -439,6 +502,10 @@ export function KeyboardHandGuide({
           onPointerDown={(e) => {
             e.preventDefault();
             setPointerKeyId(def.id);
+            triggerKeyEffect(
+              def.id,
+              def.id === 'shift-left' || def.id === 'shift-right' ? 'teal' : 'accent'
+            );
           }}
           onPointerUp={() => setPointerKeyId((curr) => (curr === def.id ? null : curr))}
         >
@@ -584,11 +651,13 @@ export function KeyboardHandGuide({
 
   return (
     <div
+      ref={stageRef}
       className="st-kbd-stage"
       data-desk={deskTheme}
       aria-label="3D 机械键盘与十指指法引导"
     >
       <div
+        ref={shellRef}
         className={`st-kbd-svg-shell${handsVisible ? '' : ' is-compact'}`}
         style={{ aspectRatio: `${SVG_W} / ${svgH}` }}
       >
@@ -717,6 +786,15 @@ export function KeyboardHandGuide({
           {keys.map((key) => key.legend)}
         </svg>
       </div>
+
+      {resolvedKeyEffect !== 'none' && (
+        <KeyEffectCanvas
+          ref={effectRef}
+          effect={resolvedKeyEffect}
+          theme={theme}
+          className="st-kbd-effect-canvas"
+        />
+      )}
 
       <div className={`st-kbd-caption${caption ? ' visible' : ''}`}>
         {caption ? (

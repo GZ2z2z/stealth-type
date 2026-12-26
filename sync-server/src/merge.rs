@@ -66,9 +66,22 @@ pub struct StreakShieldsSync {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRankExam {
+    pub target_tier_id: String,
+    pub passed_at: i64,
+    pub best_cpm: f64,
+    pub best_accuracy: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressionSyncState {
+    #[serde(default)]
+    pub growth_started_at: i64,
+    #[serde(default)]
+    pub growth_coin_credit: i64,
     #[serde(default)]
     pub checkins: Vec<CheckinSync>,
     #[serde(default)]
@@ -79,6 +92,8 @@ pub struct ProgressionSyncState {
     pub equipped_items: BTreeMap<String, EquippedItemSync>,
     #[serde(default)]
     pub streak_shields: StreakShieldsSync,
+    #[serde(default)]
+    pub passed_exams: Vec<SyncRankExam>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -100,11 +115,24 @@ pub struct DeviceInfo {
 /// - `unlocked_items`: union by `item_id`, keeping earliest `unlocked_at`.
 /// - `equipped_items`: LWW by `updated_at` (deterministic tie-break on `item_id`).
 /// - `streak_shields`: LWW by `updated_at` (tie-break at `updated_at == 0` preserves higher count).
+/// - `passed_exams`: union by `target_tier_id`, keeping earliest `passed_at` and max `best_cpm`/`best_accuracy`.
 pub fn merge_progression_in_tx(
     tx: &Transaction<'_>,
     incoming: &ProgressionSyncState,
 ) -> Result<(), String> {
-    for c in &incoming.checkins {
+    let (start, _) = growth_period(tx)?;
+    if incoming.growth_started_at > start {
+        tx.execute_batch("DELETE FROM progression_checkins;
+                          DELETE FROM progression_claims;
+                          DELETE FROM progression_rank_exams;").map_err(|e| e.to_string())?;
+        tx.execute("INSERT OR REPLACE INTO progression_meta(key, value_json, updated_at)
+                    VALUES ('growth', ?1, ?2)",
+            params![incoming.growth_coin_credit.max(0).to_string(), incoming.growth_started_at])
+            .map_err(|e| e.to_string())?;
+    }
+    // Purchases and equipped items are independent of the rank/quest period.
+    let current_period = incoming.growth_started_at >= start;
+    for c in incoming.checkins.iter().filter(|_| current_period) {
         let date = c.date.trim();
         if date.is_empty() {
             continue;
@@ -132,7 +160,7 @@ pub fn merge_progression_in_tx(
         .map_err(|e| format!("merge checkins failed: {}", e))?;
     }
 
-    for r in &incoming.claimed_rewards {
+    for r in incoming.claimed_rewards.iter().filter(|_| current_period) {
         let claim_key = r.claim_key.trim();
         if claim_key.is_empty() {
             continue;
@@ -244,6 +272,35 @@ pub fn merge_progression_in_tx(
         }
     }
 
+    for exam in incoming.passed_exams.iter().filter(|_| current_period) {
+        let tier_id = exam.target_tier_id.trim();
+        if tier_id.is_empty() {
+            continue;
+        }
+        let passed_at = exam.passed_at.max(0);
+        let best_cpm = if exam.best_cpm.is_finite() {
+            exam.best_cpm.max(0.0)
+        } else {
+            0.0
+        };
+        let best_accuracy = if exam.best_accuracy.is_finite() {
+            exam.best_accuracy.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        tx.execute(
+            "INSERT INTO progression_rank_exams (
+                target_tier_id, passed_at, best_cpm, best_accuracy
+             ) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(target_tier_id) DO UPDATE SET
+                passed_at = MIN(progression_rank_exams.passed_at, excluded.passed_at),
+                best_cpm = MAX(progression_rank_exams.best_cpm, excluded.best_cpm),
+                best_accuracy = MAX(progression_rank_exams.best_accuracy, excluded.best_accuracy)",
+            params![tier_id, passed_at, best_cpm, best_accuracy],
+        )
+        .map_err(|e| format!("merge passed_exams failed: {}", e))?;
+    }
+
     Ok(())
 }
 
@@ -257,6 +314,12 @@ fn parse_shield_count(value_json: &str) -> i64 {
         })
         .unwrap_or(0)
         .max(0)
+}
+
+fn growth_period(conn: &Connection) -> Result<(i64, i64), String> {
+    conn.query_row("SELECT updated_at, CAST(value_json AS INTEGER) FROM progression_meta WHERE key='growth'",
+        [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional().map(|p| p.unwrap_or_default()).map_err(|e| e.to_string())
 }
 
 /// Read the complete canonical `ProgressionSyncState` from SQLite.
@@ -379,12 +442,40 @@ pub fn read_progression(conn: &Connection) -> Result<ProgressionSyncState, Strin
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
 
+    let mut passed_exams = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT target_tier_id, passed_at, best_cpm, best_accuracy
+                 FROM progression_rank_exams
+                 ORDER BY passed_at ASC, target_tier_id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(SyncRankExam {
+                    target_tier_id: row.get(0)?,
+                    passed_at: row.get(1)?,
+                    best_cpm: row.get(2)?,
+                    best_accuracy: row.get(3)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            passed_exams.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+
+    let (growth_started_at, growth_coin_credit) = growth_period(conn)?;
     Ok(ProgressionSyncState {
+        growth_started_at,
+        growth_coin_credit,
         checkins,
         claimed_rewards,
         unlocked_items,
         equipped_items,
         streak_shields,
+        passed_exams,
     })
 }
 
@@ -409,7 +500,16 @@ mod tests {
                 updated_at: 1_500,
             },
         );
+        equipped.insert(
+            "key_effect".to_string(),
+            EquippedItemSync {
+                item_id: "aqua_ripple".to_string(),
+                updated_at: 2_500,
+            },
+        );
         ProgressionSyncState {
+            growth_started_at: 0,
+            growth_coin_credit: 0,
             checkins: vec![
                 CheckinSync {
                     date: "2026-12-25".to_string(),
@@ -446,6 +546,20 @@ mod tests {
                 count: 2,
                 updated_at: 3_000,
             },
+            passed_exams: vec![
+                SyncRankExam {
+                    target_tier_id: "silver".to_string(),
+                    passed_at: 2_000,
+                    best_cpm: 142.5,
+                    best_accuracy: 0.91,
+                },
+                SyncRankExam {
+                    target_tier_id: "gold".to_string(),
+                    passed_at: 3_500,
+                    best_cpm: 175.0,
+                    best_accuracy: 0.94,
+                },
+            ],
         }
     }
 
@@ -465,7 +579,16 @@ mod tests {
                 updated_at: 4_000, // newer -> MUST overwrite matcha (1500)
             },
         );
+        equipped.insert(
+            "key_effect".to_string(),
+            EquippedItemSync {
+                item_id: "spark_firework".to_string(),
+                updated_at: 4_800, // newer -> MUST overwrite aqua_ripple (2500)
+            },
+        );
         ProgressionSyncState {
+            growth_started_at: 0,
+            growth_coin_credit: 0,
             checkins: vec![
                 CheckinSync {
                     date: "2026-12-25".to_string(),
@@ -511,7 +634,40 @@ mod tests {
                 count: 0, // consumed all shields at newer timestamp
                 updated_at: 5_000,
             },
+            passed_exams: vec![
+                SyncRankExam {
+                    target_tier_id: "silver".to_string(),
+                    passed_at: 1_200, // earlier -> MUST win over 2000
+                    best_cpm: 130.0,  // lower -> must keep 142.5
+                    best_accuracy: 0.955, // higher -> MUST win over 0.91
+                },
+                SyncRankExam {
+                    target_tier_id: "platinum".to_string(),
+                    passed_at: 6_000,
+                    best_cpm: 210.0,
+                    best_accuracy: 0.95,
+                },
+            ],
         }
+    }
+
+    #[test]
+    fn new_growth_period_rejects_stale_claims_but_preserves_inventory() {
+        let db = SyncDb::open_memory().unwrap();
+        let conn = db.lock_conn().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        let old = sample_state_a();
+        let new = ProgressionSyncState {
+            growth_started_at: 4000, growth_coin_credit: 715, ..Default::default()
+        };
+        for state in [&old, &new, &old, &new] {
+            merge_progression_in_tx(&tx, state).unwrap();
+        }
+        let merged = read_progression(&tx).unwrap();
+        assert_eq!(merged.growth_started_at, 4000);
+        assert_eq!(merged.growth_coin_credit, 715);
+        assert!(merged.checkins.is_empty() && merged.claimed_rewards.is_empty() && merged.passed_exams.is_empty());
+        assert_eq!(merged.unlocked_items.len(), old.unlocked_items.len());
     }
 
     #[test]
@@ -551,8 +707,16 @@ mod tests {
         assert_eq!(res1.unlocked_items.len(), 2);
         assert_eq!(res1.equipped_items["hand_material"].item_id, "aurora");
         assert_eq!(res1.equipped_items["desk_theme"].item_id, "graphite");
+        assert_eq!(res1.equipped_items["key_effect"].item_id, "spark_firework");
         assert_eq!(res1.streak_shields.count, 0);
         assert_eq!(res1.streak_shields.updated_at, 5_000);
+        assert_eq!(res1.passed_exams.len(), 3);
+        assert_eq!(res1.passed_exams[0].target_tier_id, "silver");
+        assert_eq!(res1.passed_exams[0].passed_at, 1_200);
+        assert!((res1.passed_exams[0].best_cpm - 142.5).abs() < 1e-9);
+        assert!((res1.passed_exams[0].best_accuracy - 0.955).abs() < 1e-9);
+        assert_eq!(res1.passed_exams[1].target_tier_id, "gold");
+        assert_eq!(res1.passed_exams[2].target_tier_id, "platinum");
     }
 
     #[test]

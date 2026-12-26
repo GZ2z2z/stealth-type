@@ -37,7 +37,7 @@ if ($ReconnectDelaySec -lt 1) {
     $ReconnectDelaySec = 1
 }
 
-$forwardSpec = "${LocalPort}:127.0.0.1:${RemotePort}"
+$forwardSpec = "127.0.0.1:${LocalPort}:127.0.0.1:${RemotePort}"
 $sshArgs = @(
     '-N',
     '-p', "$SshPort",

@@ -330,6 +330,38 @@ async fn equip_reward_item(
 }
 
 #[tauri::command]
+async fn get_rank_exam(
+    state: State<'_, AppState>,
+    target_tier_id: String,
+) -> Result<progression::RankExamSession, String> {
+    let db = state.db.clone();
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        progression::get_rank_exam(&db, &data_dir, &target_tier_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn submit_rank_exam(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    submission: progression::RankExamSubmission,
+) -> Result<progression::RankExamResult, String> {
+    let db = state.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        progression::submit_rank_exam(&db, &submission)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if result.passed {
+        let _ = app.emit("stats-updated", 1);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
 async fn get_sync_status(state: State<'_, AppState>) -> Result<sync_client::SyncStatus, String> {
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || sync_client::get_sync_status(&db))
@@ -464,6 +496,8 @@ pub fn run() {
             claim_reward,
             purchase_reward_item,
             equip_reward_item,
+            get_rank_exam,
+            submit_rank_exam,
             get_sync_status,
             update_sync_config,
             test_sync_connection,

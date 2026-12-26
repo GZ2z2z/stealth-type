@@ -1,6 +1,6 @@
 # StealthType Remote Sync Server（Windows 原生 + SSH 隧道部署指南）
 
-`stealth-type-server` 是 StealthType 的独立多设备云同步服务端（v0.6.0）：
+`stealth-type-server` 是 StealthType 的独立多设备云同步服务端（v0.6.2）：
 
 - **单文件原生二进制**：Rust + 内嵌 SQLite（WAL 模式），无运行时依赖，资源占用极低。
 - **完全隔离**：默认部署在 `C:\StealthTypeServer\{bin,data,logs}`，使用独立的 `cloud-sync.db` 与按天滚动日志 `server-YYYY-MM-DD.log`，不干扰服务器上的其他服务。
@@ -9,19 +9,21 @@
 
 ---
 
+[下载服务端和配套脚本](https://github.com/GZ2z2z/stealth-type/releases/latest)。使用发布包时可以跳过编译。请为两台电脑分别配置公钥和设备名称，避免直接复制含设备 ID 的数据库。启用同步前请先备份两端数据，核对清空历史的状态。
+
 ## 1. 本地编译 `stealth-type-server.exe`
 
 在开发机（Windows）进入 `sync-server` 目录并编译 Release 版本：
 
 ```powershell
-cd D:\tools\stealth-type\sync-server
+cd C:\src\stealth-type\sync-server
 cargo build --release
 ```
 
 编译产物位于：
 
 ```text
-D:\tools\stealth-type\sync-server\target\release\stealth-type-server.exe
+C:\src\stealth-type\sync-server\target\release\stealth-type-server.exe
 ```
 
 ---
@@ -35,8 +37,8 @@ D:\tools\stealth-type\sync-server\target\release\stealth-type-server.exe
 ssh Administrator@<服务器IP> "powershell -Command New-Item -ItemType Directory -Path C:\Temp\stealth-sync -Force"
 
 # 上传服务端二进制与安装脚本
-scp D:\tools\stealth-type\sync-server\target\release\stealth-type-server.exe Administrator@<服务器IP>:C:/Temp/stealth-sync/
-scp D:\tools\stealth-type\sync-server\deploy\install-windows-service.ps1 Administrator@<服务器IP>:C:/Temp/stealth-sync/
+scp C:\src\stealth-type\sync-server\target\release\stealth-type-server.exe Administrator@<服务器IP>:C:/Temp/stealth-sync/
+scp C:\src\stealth-type\sync-server\deploy\install-windows-service.ps1 Administrator@<服务器IP>:C:/Temp/stealth-sync/
 ```
 
 ---
@@ -86,7 +88,7 @@ ssh-keygen -t ed25519
 在两台 Windows PC 上分别运行 `start-ssh-tunnel.ps1`：
 
 ```powershell
-cd D:\tools\stealth-type\sync-server\deploy
+cd C:\src\stealth-type\sync-server\deploy
 .\start-ssh-tunnel.ps1 -Target "Administrator@<服务器IP>"
 ```
 
@@ -110,7 +112,7 @@ Invoke-RestMethod http://127.0.0.1:37890/api/v1/health
 - **认证 Token**：粘贴服务器 `server-token.txt` 中的 64 位密钥
 - **设备名称**：分别命名（如 `公司电脑`、`家里电脑`）
 
-点击「测试连接」显示 `authenticated: true` 后，即可点击「立即同步」或开启完成练习自动同步。两台设备的击键/行记录、每日签到、任务/成就领取、商店解锁、外观装备与连胜保护卡都会按幂等去重与 CRDT/LWW 规则自动合并。
+点击「测试连接」显示 `authenticated: true` 后，即可点击「立即同步」或开启练习完成及每分钟自动同步。两台设备的击键/行记录、每日签到、任务/成就领取、商店解锁、外观装备与连胜保护卡都会按幂等去重与 CRDT/LWW 规则自动合并。
 
 ---
 
@@ -127,7 +129,7 @@ Start-ScheduledTask -TaskName StealthTypeSyncServer
 # 查看今日独立日志
 Get-Content "C:\StealthTypeServer\logs\server-$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 50 -Wait
 
-# 备份云端数据库（先短暂停止或使用 SQLite 在线备份）
+# 备份前请停止服务，并确认数据库已完成 WAL 检查点。运行中请用 SQLite 在线备份。
 Copy-Item C:\StealthTypeServer\data\cloud-sync.db C:\StealthTypeServer\data\cloud-sync-backup.db
 
 # 卸载计划任务（默认保留 data 与 logs 目录）

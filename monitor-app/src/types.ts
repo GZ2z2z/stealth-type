@@ -169,6 +169,8 @@ export type NavTab =
   | 'overview'
   | 'practice'
   | 'progression'
+  | 'achievements'
+  | 'shop'
   | 'fingers'
   | 'wordbanks'
   | 'history'
@@ -179,6 +181,14 @@ export type HintMode = 'always' | 'smart' | 'off';
 export type SpeedUnit = 'cpm' | 'wpm';
 
 export type SoundProfile = 'thock' | 'click' | 'soft' | 'marble' | 'tactile';
+
+export type KeyEffectId =
+  | 'none'
+  | 'aqua_ripple'
+  | 'spark_firework'
+  | 'plasma_ring'
+  | 'sakura_petals'
+  | 'cyber_matrix';
 
 export type HandMaterialId = 'frost' | 'aurora' | 'ember' | 'obsidian_gold';
 
@@ -193,7 +203,8 @@ export type RankTierId =
   | 'platinum'
   | 'diamond'
   | 'master'
-  | 'grandmaster';
+  | 'grandmaster'
+  | 'challenger';
 
 export interface RankInfo {
   tierId: RankTierId | string;
@@ -285,6 +296,7 @@ export interface AchievementItem {
 }
 
 export type RewardCategory =
+  | 'key_effect'
   | 'hand_material'
   | 'desk_theme'
   | 'sound_pack'
@@ -308,6 +320,75 @@ export interface EquippedCosmetics {
   deskTheme: DeskThemeId | string;
   soundPack: SoundProfile | string;
   rankFrame: RankFrameId | string;
+  keyEffect: KeyEffectId;
+}
+
+export interface RankExamSummary {
+  targetTierId: RankTierId | string;
+  targetTierName: string;
+  targetTitle: string;
+  requiredRp: number;
+  currentRp: number;
+  minCpm: number;
+  minAccuracy: number;
+  lineCount: number;
+  bankIds: string[];
+  bankLabels: string[];
+  xpReward: number;
+  coinReward: number;
+  description: string;
+  eligible: boolean;
+  blockedByExam: boolean;
+  passed: boolean;
+  bestCpm: number | null;
+  bestAccuracy: number | null;
+}
+
+export interface PassedRankExam {
+  targetTierId: RankTierId | string;
+  passedAt: number;
+  bestCpm: number;
+  bestAccuracy: number;
+}
+
+export interface RankExamSession {
+  targetTierId: RankTierId | string;
+  targetTierName: string;
+  targetTitle: string;
+  minCpm: number;
+  minAccuracy: number;
+  xpReward: number;
+  coinReward: number;
+  description: string;
+  bankIds: string[];
+  bankLabels: string[];
+  items: WordbankItem[];
+}
+
+export interface RankExamSubmission {
+  targetTierId: RankTierId | string;
+  avgCpm: number;
+  accuracy: number;
+  keystrokeAccuracy: number;
+  totalKeystrokes: number;
+  durationMs: number;
+  linesCompleted: number;
+}
+
+export interface RankExamResult {
+  passed: boolean;
+  promoted: boolean;
+  targetTierId: RankTierId | string;
+  targetTierName: string;
+  targetTitle: string;
+  minCpm: number;
+  minAccuracy: number;
+  actualCpm: number;
+  actualAccuracy: number;
+  xpAwarded: number;
+  coinsAwarded: number;
+  message: string;
+  progression: ProgressionOverview;
 }
 
 export interface ProgressionOverview {
@@ -324,6 +405,8 @@ export interface ProgressionOverview {
   checkinWeek: CheckinDayStatus[];
   rank: RankInfo;
   rankLadder: RankTierInfo[];
+  nextExam: RankExamSummary | null;
+  passedExams: PassedRankExam[];
   dailyQuests: QuestItem[];
   weeklyQuests: QuestItem[];
   milestones: MilestoneItem[];
@@ -331,6 +414,9 @@ export interface ProgressionOverview {
   rewards: RewardItem[];
   equipped: EquippedCosmetics;
   unclaimedCount?: number;
+  unclaimedQuestCount: number;
+  unclaimedMilestoneCount: number;
+  unclaimedAchievementCount: number;
 }
 
 export interface ClaimResult {
@@ -451,6 +537,10 @@ export interface PracticeViewProps {
   onSessionCompleted?: () => void;
   /** @deprecated Alias of onSessionCompleted */
   onSessionSynced?: () => void;
+  examTierId?: RankTierId | null;
+  examRequestKey?: number;
+  onConsumeExam?: () => void;
+  onExamFinished?: (result: RankExamResult) => void;
 }
 
 export interface SessionStartEventPayload {

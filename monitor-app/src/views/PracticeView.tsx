@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Check,
   Flame,
   Hand,
+  LogOut,
   RotateCcw,
   SkipForward,
   Sparkles,
+  Trophy,
   Volume2,
   VolumeX
 } from 'lucide-react';
@@ -13,6 +16,7 @@ import { api, isTauriEnv } from '../api';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { EventQueue } from '../utils/eventQueue';
 import { KeyboardHandGuide } from '../components/KeyboardHandGuide';
+import { RankEmblem } from '../components/RankEmblem';
 import { TypingCanvas } from '../components/TypingCanvas';
 import {
   AUTO_COACH_STAGES,
@@ -27,22 +31,19 @@ import {
   resolvePressedKeyId,
   resolveReleaseKeyIds
 } from '../typing/fingerMap';
-import {
-  SessionEngine,
-  type SessionSnapshot,
-  type SessionSummary
-} from '../typing/sessionEngine';
-import {
-  ALL_SOUND_PROFILES,
-  normalizeSoundProfile,
-  sharedSoundEngine
-} from '../typing/soundEngine';
+import { SessionEngine, type SessionSnapshot, type SessionSummary } from '../typing/sessionEngine';
+import { ALL_SOUND_PROFILES, normalizeSoundProfile, sharedSoundEngine } from '../typing/soundEngine';
 import type {
   DeskThemeId,
   HandMaterialId,
   HintMode,
+  KeyEffectId,
   PracticePrefs,
   PracticeViewProps,
+  RankExamResult,
+  RankExamSession,
+  RankExamSubmission,
+  RankTierId,
   SoundProfile,
   TypingEventPayload,
   WordbankData,
@@ -129,12 +130,25 @@ function normalizeHandMaterial(id: string | undefined): HandMaterialId {
   return 'frost';
 }
 
+function normalizeKeyEffect(id: string | undefined): KeyEffectId {
+  if (
+    id === 'aqua_ripple' ||
+    id === 'spark_firework' ||
+    id === 'plasma_ring' ||
+    id === 'sakura_petals' ||
+    id === 'cyber_matrix'
+  ) {
+    return id;
+  }
+  return 'none';
+}
+
 function estimateSessionXp(
-  totalChars: number,
+  totalKeystrokes: number,
   completedLines: number,
   highPrecisionLines: number
 ): number {
-  return Math.floor(Math.max(0, totalChars) / 15) + completedLines * 8 + highPrecisionLines * 15;
+  return Math.floor(Math.max(0, totalKeystrokes) / 20) + completedLines * 6 + highPrecisionLines * 12;
 }
 
 function loadPrefs(): PracticePrefs {
@@ -160,12 +174,9 @@ function loadPrefs(): PracticePrefs {
     return {
       activeHandOnly: parsed.activeHandOnly === true,
       showHands: typeof parsed.showHands === 'boolean' ? parsed.showHands : DEFAULT_PREFS.showHands,
-      showPinyin:
-        typeof parsed.showPinyin === 'boolean' ? parsed.showPinyin : DEFAULT_PREFS.showPinyin,
+      showPinyin: typeof parsed.showPinyin === 'boolean' ? parsed.showPinyin : DEFAULT_PREFS.showPinyin,
       soundEnabled:
-        typeof parsed.soundEnabled === 'boolean'
-          ? parsed.soundEnabled
-          : DEFAULT_PREFS.soundEnabled,
+        typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : DEFAULT_PREFS.soundEnabled,
       soundVolume: rawVol,
       soundProfile,
       hintMode,
@@ -215,11 +226,7 @@ function pickSetSlice(bank: WordbankData, count: number, offset: number): Wordba
   return out;
 }
 
-function resolveAvailableBankId(
-  requestedId: string,
-  metas: WordbankMeta[],
-  stageIndex?: number
-): string {
+function resolveAvailableBankId(requestedId: string, metas: WordbankMeta[], stageIndex?: number): string {
   if (metas.length === 0) {
     return requestedId;
   }
@@ -246,7 +253,11 @@ export function PracticeView({
   active = true,
   equipped,
   onSessionCompleted,
-  onSessionSynced
+  onSessionSynced,
+  examTierId = null,
+  examRequestKey = 0,
+  onConsumeExam,
+  onExamFinished
 }: PracticeViewProps) {
   const [prefs, setPrefs] = useState<PracticePrefs>(() => loadPrefs());
   const [bankMetas, setBankMetas] = useState<WordbankMeta[]>([]);
@@ -262,9 +273,7 @@ export function PracticeView({
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [heldShiftKeyId, setHeldShiftKeyId] = useState<'shift-left' | 'shift-right' | null>(null);
   const [heldKeyIds, setHeldKeyIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [stageBanner, setStageBanner] = useState<{ text: string; tone: 'info' | 'warn' } | null>(
-    null
-  );
+  const [stageBanner, setStageBanner] = useState<{ text: string; tone: 'info' | 'warn' } | null>(null);
   const [errorShakeSeq, setErrorShakeSeq] = useState(0);
   const [lastPressed, setLastPressed] = useState<{
     key: string;
@@ -276,6 +285,10 @@ export function PracticeView({
   const [idleTimedOut, setIdleTimedOut] = useState(false);
   const [completedSet, setCompletedSet] = useState<CompletedSetState | null>(null);
   const [modalDismissed, setModalDismissed] = useState(false);
+  const [activeExam, setActiveExam] = useState<RankExamSession | null>(null);
+  const [examResult, setExamResult] = useState<RankExamResult | null>(null);
+  const [examSubmitting, setExamSubmitting] = useState(false);
+  const [examSubmitError, setExamSubmitError] = useState<string | null>(null);
   const [coachLabel, setCoachLabel] = useState('');
   const [coachTip, setCoachTip] = useState('');
   const [coachStageTick, setCoachStageTick] = useState(0);
@@ -305,10 +318,13 @@ export function PracticeView({
   const stageTargetRef = useRef(MANUAL_SET_SIZE);
   const replayStageRef = useRef<ReplayStageContext | null>(null);
   const lastConsumedBankReqRef = useRef<number>(-1);
+  const lastConsumedExamReqRef = useRef<number>(-1);
   const prevActiveRef = useRef(active);
   const prevEquippedSoundRef = useRef<string | undefined>(equipped?.soundPack);
   const sessionLinesRef = useRef(0);
   const sessionHighPrecRef = useRef(0);
+  const examLinesCompletedRef = useRef(0);
+  const pendingExamSubmissionRef = useRef<RankExamSubmission | null>(null);
 
   const itemsRef = useRef<WordbankData['items']>([]);
   const indexRef = useRef(0);
@@ -319,8 +335,12 @@ export function PracticeView({
   const activeRef = useRef(active);
   const completedRef = useRef<CompletedSetState | null>(completedSet);
   const modalDismissedRef = useRef(modalDismissed);
+  const activeExamRef = useRef<RankExamSession | null>(activeExam);
+  const examResultRef = useRef<RankExamResult | null>(examResult);
+  const examSubmittingRef = useRef(examSubmitting);
   const prevComboRef = useRef(0);
   const onSessionCompletedRef = useRef(onSessionCompleted ?? onSessionSynced);
+  const onExamFinishedRef = useRef(onExamFinished);
 
   prefsRef.current = prefs;
   bankMetasRef.current = bankMetas;
@@ -331,10 +351,15 @@ export function PracticeView({
   activeRef.current = active;
   completedRef.current = completedSet;
   modalDismissedRef.current = modalDismissed;
+  activeExamRef.current = activeExam;
+  examResultRef.current = examResult;
+  examSubmittingRef.current = examSubmitting;
   onSessionCompletedRef.current = onSessionCompleted ?? onSessionSynced;
+  onExamFinishedRef.current = onExamFinished;
 
   const handMaterial = normalizeHandMaterial(equipped?.handMaterial);
   const deskTheme = normalizeDeskTheme(equipped?.deskTheme);
+  const keyEffect = normalizeKeyEffect(equipped?.keyEffect);
 
   const navigateToOverview = useCallback(() => {
     if (typeof onNavigate === 'function') {
@@ -453,7 +478,8 @@ export function PracticeView({
       !activeRef.current ||
       prefsRef.current.hintMode !== 'smart' ||
       pausedRef.current ||
-      completedRef.current
+      completedRef.current ||
+      examResultRef.current
     ) {
       return;
     }
@@ -497,6 +523,11 @@ export function PracticeView({
       setLoadError(null);
       setCompletedSet(null);
       setModalDismissed(false);
+      setActiveExam(null);
+      setExamResult(null);
+      setExamSubmitting(false);
+      setExamSubmitError(null);
+      pendingExamSubmissionRef.current = null;
       setLastWasError(false);
       setLastPressed(null);
       clearHeldKeys();
@@ -522,9 +553,7 @@ export function PracticeView({
 
         if (bank.description) {
           setBankMetas((prev) =>
-            prev.map((m) =>
-              m.id === bank.id ? { ...m, description: bank.description ?? m.description } : m
-            )
+            prev.map((m) => (m.id === bank.id ? { ...m, description: bank.description ?? m.description } : m))
           );
         }
 
@@ -540,9 +569,7 @@ export function PracticeView({
         const targetCount = options.targetLines ?? Math.min(bank.items.length, MANUAL_SET_SIZE);
         // Fresh weak-drill sets are ranked highest-priority first; reset offset to 0 unless stepping within same set.
         const prevOffset =
-          bank.id === 'weak-drill' && !options.advanceCursor
-            ? 0
-            : (batchCursorRef.current[bank.id] ?? 0);
+          bank.id === 'weak-drill' && !options.advanceCursor ? 0 : (batchCursorRef.current[bank.id] ?? 0);
         const offset = options.advanceCursor
           ? (prevOffset + targetCount) % bank.items.length
           : prevOffset % bank.items.length;
@@ -594,6 +621,135 @@ export function PracticeView({
     [clearHeldKeys, finalizeCurrentEngine, flushEvents, formatStageStatus, resetSmartTimer]
   );
 
+  const startExamSession = useCallback(
+    async (tierId: RankTierId | string) => {
+      loadSeqRef.current += 1;
+      const reqId = loadSeqRef.current;
+
+      setLoading(true);
+      setLoadError(null);
+      setCompletedSet(null);
+      setModalDismissed(false);
+      setExamResult(null);
+      setExamSubmitting(false);
+      setExamSubmitError(null);
+      pendingExamSubmissionRef.current = null;
+      setLastWasError(false);
+      setLastPressed(null);
+      clearHeldKeys();
+
+      finalizeCurrentEngine();
+
+      try {
+        await flushEvents();
+        if (reqId !== loadSeqRef.current || unmountedRef.current) {
+          return;
+        }
+        const exam = await api.getRankExam(tierId);
+        if (reqId !== loadSeqRef.current || unmountedRef.current) {
+          return;
+        }
+        if (!exam.items || exam.items.length === 0) {
+          setLoadError('无法生成段位晋级考试题目，请稍后重试');
+          setActiveExam(null);
+          setSessionItems([]);
+          setSnapshot(null);
+          setLoading(false);
+          return;
+        }
+
+        const examBank: WordbankData = {
+          id: `exam-${exam.targetTierId}`,
+          name: `段位晋级考 · ${exam.targetTierName}`,
+          mode: 'mixed',
+          items: exam.items,
+          description: exam.description
+        };
+        const engine = new SessionEngine(examBank.id, examBank.name);
+        const snap = engine.startLine(exam.items[0]);
+
+        engineRef.current = engine;
+        sessionStartEmittedRef.current = false;
+        stageTargetRef.current = exam.items.length;
+        replayStageRef.current = null;
+        recentAccuraciesRef.current = [];
+        sessionLinesRef.current = 0;
+        sessionHighPrecRef.current = 0;
+        examLinesCompletedRef.current = 0;
+
+        setActiveExam(exam);
+        setActiveBank(examBank);
+        setSessionItems(exam.items);
+        setCurrentIndex(0);
+        setSnapshot(snap);
+        setPaused(false);
+        setIdleTimedOut(false);
+        setSessionLinesDone(0);
+        setSessionHighPrecLines(0);
+        setCoachLabel(`段位晋级考 · 挑战 ${exam.targetTierName}`);
+        setCoachTip(exam.description);
+        prevComboRef.current = 0;
+
+        rootRef.current?.focus({ preventScroll: true });
+        resetSmartTimer();
+      } catch {
+        if (reqId === loadSeqRef.current && !unmountedRef.current) {
+          setLoadError('无法加载段位晋级考试，请稍后重试');
+        }
+      } finally {
+        if (reqId === loadSeqRef.current && !unmountedRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [clearHeldKeys, finalizeCurrentEngine, flushEvents, resetSmartTimer]
+  );
+
+  const exitExamToPractice = useCallback(() => {
+    setActiveExam(null);
+    setExamResult(null);
+    setExamSubmitting(false);
+    setExamSubmitError(null);
+    pendingExamSubmissionRef.current = null;
+    const p = prefsRef.current;
+    if (p.autoMode) {
+      coachRef.current.ensureDate();
+      const st = coachRef.current.getCurrentStage();
+      const remaining = Math.max(1, st.targetLines - st.lineInStage);
+      void startBankSession(st.bankId, {
+        isAuto: true,
+        targetLines: remaining,
+        stageIndex: st.stageIndex
+      });
+    } else {
+      void startBankSession(p.selectedBankId, { isAuto: false });
+    }
+  }, [startBankSession]);
+
+  const submitExamPayload = useCallback(
+    async (submission: RankExamSubmission) => {
+      pendingExamSubmissionRef.current = submission;
+      setExamSubmitting(true);
+      setExamSubmitError(null);
+      try {
+        await queue.flush();
+        const result = await api.submitRankExam(submission);
+        if (unmountedRef.current) return;
+        pendingExamSubmissionRef.current = null;
+        setExamResult(result);
+        onExamFinishedRef.current?.(result);
+      } catch (err) {
+        if (unmountedRef.current) return;
+        setExamSubmitError(err instanceof Error ? err.message : '提交晋级考核成绩失败，请点击重试');
+      } finally {
+        if (!unmountedRef.current) {
+          setExamSubmitting(false);
+        }
+      }
+    },
+    [queue]
+  );
+
   // Initial load of wordbank list + first active session + initial focus
   useEffect(() => {
     unmountedRef.current = false;
@@ -610,6 +766,13 @@ export function PracticeView({
         setBankMetas(metas);
         bankMetasRef.current = metas;
         setBankMetasReady(true);
+
+        if (examTierId && examRequestKey !== lastConsumedExamReqRef.current) {
+          lastConsumedExamReqRef.current = examRequestKey;
+          onConsumeExam?.();
+          void startExamSession(examTierId);
+          return;
+        }
 
         if (initialBankId) {
           lastConsumedBankReqRef.current = initialBankRequestKey;
@@ -704,6 +867,20 @@ export function PracticeView({
     startBankSession
   ]);
 
+  // Handle subsequent Rank Promotion Exam launches from ProgressionView / OverviewView
+  useEffect(() => {
+    if (!bankMetasReady || !examTierId) {
+      return;
+    }
+    if (examRequestKey === lastConsumedExamReqRef.current) {
+      return;
+    }
+    lastConsumedExamReqRef.current = examRequestKey;
+    onConsumeExam?.();
+    rootRef.current?.focus({ preventScroll: true });
+    void startExamSession(examTierId);
+  }, [bankMetasReady, examRequestKey, examTierId, onConsumeExam, startExamSession]);
+
   // Respond cleanly when Practice tab becomes inactive/active (kept mounted by App shell)
   useEffect(() => {
     const wasActive = prevActiveRef.current;
@@ -725,11 +902,7 @@ export function PracticeView({
       const savedCoach = loadAutoCoachSnapshot();
       if (!savedCoach && prefsRef.current.autoMode) {
         const currentSnap = coachRef.current.getSnapshot();
-        if (
-          currentSnap.stageIndex !== 0 ||
-          currentSnap.lineInStage !== 0 ||
-          currentSnap.roundCompleted
-        ) {
+        if (currentSnap.stageIndex !== 0 || currentSnap.lineInStage !== 0 || currentSnap.roundCompleted) {
           coachRef.current = new AutoCoach();
           const st = coachRef.current.getCurrentStage();
           void startBankSession(st.bankId, {
@@ -794,7 +967,7 @@ export function PracticeView({
       engineRef.current?.pause();
       sharedSoundEngine.suspend();
       void flushEvents();
-      if (activeRef.current && !completedRef.current && engineRef.current) {
+      if (activeRef.current && !completedRef.current && !examResultRef.current && engineRef.current) {
         const snap = engineRef.current.getSnapshot();
         if (snap.sessionChars > 0 || snap.cursorIndex > 0) {
           setPaused(true);
@@ -821,14 +994,14 @@ export function PracticeView({
     resetSmartTimer();
   }, [prefs.hintMode, paused, completedSet, resetSmartTimer]);
 
-  // Auto-focus primary CTA when completion modal opens
+  // Auto-focus primary CTA when completion or exam result modal opens
   useEffect(() => {
-    if (completedSet && !modalDismissed) {
+    if ((completedSet && !modalDismissed) || examResult) {
       window.requestAnimationFrame(() => {
         modalPrimaryBtnRef.current?.focus({ preventScroll: true });
       });
     }
-  }, [completedSet, modalDismissed]);
+  }, [completedSet, modalDismissed, examResult]);
 
   // Combo micro-pop on milestone streaks
   useEffect(() => {
@@ -882,6 +1055,10 @@ export function PracticeView({
 
   const handleRestartSet = useCallback(
     (advanceCursor = false) => {
+      if (activeExamRef.current) {
+        void startExamSession(activeExamRef.current.targetTierId);
+        return;
+      }
       const p = prefsRef.current;
       if (replayStageRef.current && p.autoMode) {
         const rp = replayStageRef.current;
@@ -1039,6 +1216,33 @@ export function PracticeView({
         setCapsLockOn(e.getModifierState('CapsLock'));
       }
 
+      // Rank Promotion Exam result modal keyboard shortcuts
+      if (examSubmittingRef.current) {
+        return;
+      }
+      if (examResultRef.current) {
+        if (e.key === 'Escape' && !e.repeat) {
+          e.preventDefault();
+          exitExamToPractice();
+          return;
+        }
+        if (e.key === 'Enter' && !e.repeat) {
+          if (e.target instanceof HTMLButtonElement) {
+            return;
+          }
+          e.preventDefault();
+          const res = examResultRef.current;
+          if (!res.passed && activeExamRef.current) {
+            void startExamSession(activeExamRef.current.targetTierId);
+          } else if (res.progression.nextExam?.eligible) {
+            void startExamSession(res.progression.nextExam.targetTierId);
+          } else {
+            exitExamToPractice();
+          }
+        }
+        return;
+      }
+
       // Completion modal / dismissed-completion keyboard shortcuts
       if (completedRef.current) {
         if (e.key === 'Escape' && !e.repeat && !modalDismissedRef.current) {
@@ -1094,8 +1298,7 @@ export function PracticeView({
 
       // Track live Left/Right Shift press for visual feedback & wrong-hand Shift ergonomics coaching
       if (e.key === 'Shift') {
-        const shiftId: 'shift-left' | 'shift-right' =
-          e.code === 'ShiftRight' ? 'shift-right' : 'shift-left';
+        const shiftId: 'shift-left' | 'shift-right' = e.code === 'ShiftRight' ? 'shift-right' : 'shift-left';
         heldShiftRef.current = shiftId;
         setHeldShiftKeyId(shiftId);
         return;
@@ -1111,13 +1314,7 @@ export function PracticeView({
       }
 
       // Guard against browser scrolling / quick find on active keys
-      if (
-        e.key === ' ' ||
-        e.key === 'Backspace' ||
-        e.key === 'Tab' ||
-        e.key === "'" ||
-        e.key === '/'
-      ) {
+      if (e.key === ' ' || e.key === 'Backspace' || e.key === 'Tab' || e.key === "'" || e.key === '/') {
         e.preventDefault();
       }
 
@@ -1234,6 +1431,35 @@ export function PracticeView({
           setSessionHighPrecLines(sessionHighPrecRef.current);
           setLineCelebrateSeq((s) => s + 1);
 
+          // Rank Promotion Exam mode: advance exam items cleanly without touching AutoCoach
+          const currentExam = activeExamRef.current;
+          if (currentExam) {
+            examLinesCompletedRef.current += 1;
+            const nextExamIdx = indexRef.current + 1;
+            if (nextExamIdx < itemsRef.current.length) {
+              notifySessionProgress();
+              const nextSnap = engine.startLine(itemsRef.current[nextExamIdx]);
+              setCurrentIndex(nextExamIdx);
+              setSnapshot(nextSnap);
+              resetSmartTimer();
+            } else {
+              const summary = finalizeCurrentEngine();
+              clearHeldKeys();
+              if (summary) {
+                void submitExamPayload({
+                  targetTierId: currentExam.targetTierId,
+                  avgCpm: summary.avgCpm,
+                  accuracy: summary.accuracy,
+                  keystrokeAccuracy: summary.keystrokeAccuracy,
+                  totalKeystrokes: summary.totalKeystrokes,
+                  durationMs: summary.durationMs,
+                  linesCompleted: examLinesCompletedRef.current
+                });
+              }
+            }
+            return;
+          }
+
           // 2-line <93% accuracy gentle pace coaching (parity with vscode-ext)
           recentAccuraciesRef.current.push(outcome.completedLine.accuracy);
           if (recentAccuraciesRef.current.length > 4) {
@@ -1283,7 +1509,7 @@ export function PracticeView({
                   : `自动 ${nextSt.stageIndex + 1}/${nextSt.totalStages} · ${nextSt.label}`
                 : null;
               const earnedXp = estimateSessionXp(
-                summary.totalChars,
+                summary.totalKeystrokes,
                 sessionLinesRef.current,
                 sessionHighPrecRef.current
               );
@@ -1346,6 +1572,7 @@ export function PracticeView({
     clearHeldKeys,
     enqueueEvent,
     ensureSessionStartEmitted,
+    exitExamToPractice,
     finalizeCurrentEngine,
     formatStageStatus,
     handleNextStage,
@@ -1353,7 +1580,9 @@ export function PracticeView({
     notifySessionProgress,
     resetSmartTimer,
     showTransientBanner,
-    startBankSession
+    startBankSession,
+    startExamSession,
+    submitExamPayload
   ]);
 
   const { pinnedBanks, regularBanks } = useMemo(() => {
@@ -1388,9 +1617,7 @@ export function PracticeView({
       : Math.round(snapshot.liveWpm)
     : 0;
 
-  const hasAccuracyData = Boolean(
-    snapshot && (snapshot.sessionChars > 0 || snapshot.sessionErrorCount > 0)
-  );
+  const hasAccuracyData = Boolean(snapshot && (snapshot.sessionChars > 0 || snapshot.sessionErrorCount > 0));
   const accuracyPct = snapshot ? Math.round(snapshot.accuracy * 1000) / 10 : 100;
   const combo = snapshot?.comboStreak ?? 0;
   const liveSessionXp = estimateSessionXp(
@@ -1430,54 +1657,68 @@ export function PracticeView({
   const selectValue = prefs.autoMode ? AUTO_OPTION_VALUE : (activeBank?.id ?? prefs.selectedBankId);
   const handMode = !prefs.showHands ? '隐藏' : prefs.activeHandOnly ? '跟手' : '双手';
   const currentSoundProfile = normalizeSoundProfile(prefs.soundProfile);
+  const liveCpmRounded = snapshot ? Math.round(snapshot.liveCpm) : 0;
+  const examSpeedPassing = Boolean(
+    activeExam && hasAccuracyData && (snapshot?.liveCpm ?? 0) >= activeExam.minCpm
+  );
+  const examAccPassing = Boolean(
+    activeExam && hasAccuracyData && (snapshot?.accuracy ?? 0) >= activeExam.minAccuracy
+  );
+  const examCurrentBankLabel = activeExam
+    ? (activeExam.bankLabels[currentIndex] ?? activeExam.bankIds[currentIndex] ?? '综合题')
+    : null;
 
   return (
     <div className="pv-root" ref={rootRef} tabIndex={-1} data-desk={deskTheme}>
       <header className="pv-toolbar">
         <div className="pv-left">
-          <div className="pv-select-wrap">
-            <select
-              className="pv-select"
-              aria-label="选择词库"
-              value={selectValue}
-              onChange={(e) => handleSelectBankChange(e.target.value, e.target)}
-              onBlur={() => {
-                if (activeRef.current) {
-                  window.requestAnimationFrame(() => {
-                    if (document.activeElement === document.body) {
-                      rootRef.current?.focus({ preventScroll: true });
-                    }
-                  });
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.currentTarget.blur();
-                  rootRef.current?.focus({ preventScroll: true });
-                }
-              }}
-            >
-              <option value={AUTO_OPTION_VALUE}>自动强化模式</option>
-              {pinnedBanks.length > 0 && (
-                <optgroup label="专项强化">
-                  {pinnedBanks.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {regularBanks.length > 0 && (
-                <optgroup label="常规词库">
-                  {regularBanks.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          </div>
+          {activeExam ? (
+            <span className="pv-exam-mode">综合晋级考</span>
+          ) : (
+            <div className="pv-select-wrap">
+              <select
+                className="pv-select"
+                aria-label="选择词库"
+                value={selectValue}
+                onChange={(e) => handleSelectBankChange(e.target.value, e.target)}
+                onBlur={() => {
+                  if (activeRef.current) {
+                    window.requestAnimationFrame(() => {
+                      if (document.activeElement === document.body) {
+                        rootRef.current?.focus({ preventScroll: true });
+                      }
+                    });
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.currentTarget.blur();
+                    rootRef.current?.focus({ preventScroll: true });
+                  }
+                }}
+              >
+                <option value={AUTO_OPTION_VALUE}>自动强化模式</option>
+                {pinnedBanks.length > 0 && (
+                  <optgroup label="专项强化">
+                    {pinnedBanks.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {regularBanks.length > 0 && (
+                  <optgroup label="常规词库">
+                    {regularBanks.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+          )}
 
           <div className="pv-metrics">
             <button
@@ -1498,9 +1739,7 @@ export function PracticeView({
             </button>
 
             <span className="pv-metric">
-              <span className="pv-metric-val">
-                {hasAccuracyData ? `${accuracyPct.toFixed(1)}%` : '–'}
-              </span>
+              <span className="pv-metric-val">{hasAccuracyData ? `${accuracyPct.toFixed(1)}%` : '–'}</span>
               <span className="pv-metric-label">准确率</span>
             </span>
 
@@ -1516,13 +1755,8 @@ export function PracticeView({
             </span>
 
             {liveSessionXp > 0 && (
-              <span
-                className="pv-xp-pill"
-                key={`xp-${lineCelebrateSeq}`}
-                title="本次练习预计获得的经验值"
-              >
-                <Sparkles size={12} aria-hidden="true" />
-                +{liveSessionXp} XP
+              <span className="pv-xp-pill" key={`xp-${lineCelebrateSeq}`} title="本次练习预计获得的经验值">
+                <Sparkles size={12} aria-hidden="true" />+{liveSessionXp} XP
               </span>
             )}
           </div>
@@ -1624,7 +1858,7 @@ export function PracticeView({
             </button>
           )}
 
-          {prefs.autoMode && (
+          {prefs.autoMode && !activeExam && (
             <button
               type="button"
               className="pv-icon-btn"
@@ -1643,8 +1877,8 @@ export function PracticeView({
           <button
             type="button"
             className="pv-icon-btn"
-            aria-label="重来"
-            title="重新开始本组"
+            aria-label={activeExam ? '重新开始考试' : '重来'}
+            title={activeExam ? '重新开始本次晋级考核' : '重新开始本组'}
             onClick={(e) => {
               e.currentTarget.blur();
               releaseControlFocus();
@@ -1656,74 +1890,114 @@ export function PracticeView({
         </div>
       </header>
 
-      {/* AutoCoach 7-Stage Horizontal Progress Ribbon */}
-      {prefs.autoMode && (
-        <div className="pv-stage-ribbon" aria-label="每日 7 阶段训练进度">
-          <div className="pv-stage-steps">
-            {STAGE_SHORT_LABELS.map((label, idx) => {
-              const isDone = coachStage.roundCompleted || idx < coachStage.stageIndex;
-              const isCurrent = !coachStage.roundCompleted && idx === coachStage.stageIndex;
-              const isReplayingThis =
-                Boolean(replayStageRef.current) &&
-                replayStageRef.current?.label === AUTO_COACH_STAGES[idx]?.label;
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  className={`pv-stage-pill${isDone ? ' is-done' : ''}${
-                    isCurrent ? ' is-current' : ''
-                  }${isReplayingThis ? ' is-replaying' : ''}`}
-                  title={
-                    isCurrent
-                      ? `当前阶段：${AUTO_COACH_STAGES[idx]?.label ?? label}（点击重置本阶段）`
-                      : `点击重练 ${AUTO_COACH_STAGES[idx]?.label ?? label}`
-                  }
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    releaseControlFocus();
-                    handleReplayStageByIndex(idx);
-                  }}
-                >
-                  <span>{label}</span>
-                  {isDone && <Check size={11} strokeWidth={2.6} aria-hidden="true" />}
-                </button>
-              );
-            })}
-            {coachStage.roundCompleted && (
-              <span className="pv-stage-pill is-current">
-                循环 · {coachStage.label}
-              </span>
-            )}
+      {/* Rank Promotion Exam HUD Strip OR AutoCoach 7-Stage Progress Ribbon */}
+      {activeExam ? (
+        <div className="pv-exam-hud" role="status" aria-label="段位晋级考试进度">
+          <div className="pv-exam-hud-left">
+            <span className="pv-exam-tier-badge">
+              <Award size={13} strokeWidth={2.2} aria-hidden="true" />
+              段位晋级考 · 挑战 {activeExam.targetTierName} · {activeExam.targetTitle}
+            </span>
+            <span className="pv-exam-progress-chip tabular">
+              第 {Math.min(currentIndex + 1, activeExam.items.length)} / {activeExam.items.length} 题
+            </span>
+            {examCurrentBankLabel && <span className="pv-exam-bank-chip">题型：{examCurrentBankLabel}</span>}
           </div>
-          <div className="pv-stage-actions">
+          <div className="pv-exam-hud-right">
+            <span
+              className={`pv-exam-target-pill tabular${examSpeedPassing ? ' is-passing' : ''}`}
+              title={`需要平均速度达到 ≥ ${Math.round(activeExam.minCpm)} CPM`}
+            >
+              {hasAccuracyData ? liveCpmRounded : '–'} / ≥{Math.round(activeExam.minCpm)} CPM
+            </span>
+            <span
+              className={`pv-exam-target-pill tabular${examAccPassing ? ' is-passing' : ''}`}
+              title={`需要一次准确率达到 ≥ ${(activeExam.minAccuracy * 100).toFixed(1)}%`}
+            >
+              {hasAccuracyData ? `${accuracyPct.toFixed(1)}%` : '–'} / ≥
+              {(activeExam.minAccuracy * 100).toFixed(1)}%
+            </span>
             <button
               type="button"
-              className="pv-stage-action-btn"
-              title="重练当前阶段"
+              className="pv-exam-exit-btn"
               onClick={(e) => {
                 e.currentTarget.blur();
                 releaseControlFocus();
-                handleRestartSet(false);
+                exitExamToPractice();
               }}
             >
-              <RotateCcw size={11} strokeWidth={2.2} aria-hidden="true" />
-              重练
-            </button>
-            <button
-              type="button"
-              className="pv-stage-action-btn"
-              title="跳过当前阶段"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                releaseControlFocus();
-                handleNextStage();
-              }}
-            >
-              <SkipForward size={11} strokeWidth={2.2} aria-hidden="true" />
-              跳过
+              <LogOut size={12} strokeWidth={2.1} aria-hidden="true" />
+              退出考核
             </button>
           </div>
         </div>
+      ) : (
+        prefs.autoMode && (
+          <div className="pv-stage-ribbon" aria-label="每日 7 阶段训练进度">
+            <div className="pv-stage-steps">
+              {STAGE_SHORT_LABELS.map((label, idx) => {
+                const isDone = coachStage.roundCompleted || idx < coachStage.stageIndex;
+                const isCurrent = !coachStage.roundCompleted && idx === coachStage.stageIndex;
+                const isReplayingThis =
+                  Boolean(replayStageRef.current) &&
+                  replayStageRef.current?.label === AUTO_COACH_STAGES[idx]?.label;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    className={`pv-stage-pill${isDone ? ' is-done' : ''}${
+                      isCurrent ? ' is-current' : ''
+                    }${isReplayingThis ? ' is-replaying' : ''}`}
+                    title={
+                      isCurrent
+                        ? `当前阶段：${AUTO_COACH_STAGES[idx]?.label ?? label}（点击重置本阶段）`
+                        : `点击重练 ${AUTO_COACH_STAGES[idx]?.label ?? label}`
+                    }
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      releaseControlFocus();
+                      handleReplayStageByIndex(idx);
+                    }}
+                  >
+                    <span>{label}</span>
+                    {isDone && <Check size={11} strokeWidth={2.6} aria-hidden="true" />}
+                  </button>
+                );
+              })}
+              {coachStage.roundCompleted && (
+                <span className="pv-stage-pill is-current">循环 · {coachStage.label}</span>
+              )}
+            </div>
+            <div className="pv-stage-actions">
+              <button
+                type="button"
+                className="pv-stage-action-btn"
+                title="重练当前阶段"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  releaseControlFocus();
+                  handleRestartSet(false);
+                }}
+              >
+                <RotateCcw size={11} strokeWidth={2.2} aria-hidden="true" />
+                重练
+              </button>
+              <button
+                type="button"
+                className="pv-stage-action-btn"
+                title="跳过当前阶段"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  releaseControlFocus();
+                  handleNextStage();
+                }}
+              >
+                <SkipForward size={11} strokeWidth={2.2} aria-hidden="true" />
+                跳过
+              </button>
+            </div>
+          </div>
+        )
       )}
 
       <div
@@ -1745,9 +2019,16 @@ export function PracticeView({
         <div className="pv-status-bar">
           <span className="pv-status-meta">
             <span className="pv-stage-label">
-              {prefs.autoMode && coachLabel ? coachLabel : (activeBank?.name ?? '')}
+              {activeExam
+                ? `段位晋级考 · ${activeExam.targetTierName}`
+                : prefs.autoMode && coachLabel
+                  ? coachLabel
+                  : (activeBank?.name ?? '')}
             </span>
-            {prefs.autoMode && activeBank && (
+            {activeExam && examCurrentBankLabel && (
+              <span className="pv-bank-badge">{examCurrentBankLabel}</span>
+            )}
+            {!activeExam && prefs.autoMode && activeBank && (
               <span className="pv-bank-badge">{activeBank.name}</span>
             )}
             {coachTip && <span className="pv-stage-label pv-stage-tip">· {coachTip}</span>}
@@ -1756,6 +2037,29 @@ export function PracticeView({
             {sessionItems.length > 0 ? `${currentIndex + 1} / ${sessionItems.length}` : ''}
           </span>
         </div>
+
+        {examSubmitError && (
+          <div className="pv-stage-dismissed-bar" role="alert">
+            <span>{examSubmitError}</span>
+            <div className="pv-stage-dismissed-actions">
+              <button type="button" className="btn-secondary" onClick={exitExamToPractice}>
+                退出考核
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={examSubmitting}
+                onClick={() => {
+                  if (pendingExamSubmissionRef.current) {
+                    void submitExamPayload(pendingExamSubmissionRef.current);
+                  }
+                }}
+              >
+                {examSubmitting ? '提交中…' : '重新提交成绩'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {capsLockOn && (
           <div className="pv-notice warn" role="status">
@@ -1782,11 +2086,7 @@ export function PracticeView({
               {completedSet.isAuto ? '进入下一阶段' : '继续下一组'}
             </span>
             <div className="pv-stage-dismissed-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setModalDismissed(false)}
-              >
+              <button type="button" className="btn-secondary" onClick={() => setModalDismissed(false)}>
                 查看总结
               </button>
               <button
@@ -1822,32 +2122,176 @@ export function PracticeView({
 
       <div className="pv-lower" data-desk={deskTheme} onMouseDown={releaseControlFocus}>
         <KeyboardHandGuide
-          expectedChar={paused || completedSet ? null : (snapshot?.expectedChar ?? null)}
+          expectedChar={paused || completedSet || examResult ? null : (snapshot?.expectedChar ?? null)}
           lastPressed={lastPressed}
-          heldKeyIds={paused || completedSet ? undefined : heldKeyIds}
+          heldKeyIds={paused || completedSet || examResult ? undefined : heldKeyIds}
           showHands={prefs.showHands}
           activeHandOnly={prefs.activeHandOnly}
           showFingerHint={prefs.hintMode !== 'off'}
           hintMode={prefs.hintMode}
           idleTimedOut={idleTimedOut}
           lastWasError={lastWasError}
-          needsBackspace={!paused && !completedSet && Boolean(snapshot?.needsBackspace)}
+          needsBackspace={!paused && !completedSet && !examResult && Boolean(snapshot?.needsBackspace)}
           capsLockOn={capsLockOn}
-          heldShiftKeyId={paused || completedSet ? null : heldShiftKeyId}
+          heldShiftKeyId={paused || completedSet || examResult ? null : heldShiftKeyId}
           handMaterial={handMaterial}
           deskTheme={deskTheme}
+          keyEffect={keyEffect}
           active={active}
           theme={theme}
         />
       </div>
 
+      {activeExam && examResult && (
+        <div className="pv-overlay" role="dialog" aria-modal="true" aria-labelledby="pv-exam-modal-title">
+          <div
+            className={`pv-modal pv-exam-modal st-modal-celebrate${
+              examResult.passed ? ' is-passed' : ' is-failed'
+            }`}
+          >
+            <div className="pv-exam-modal-hero">
+              <div className={`pv-exam-emblem-wrap${examResult.passed ? ' is-passed' : ''}`}>
+                <RankEmblem
+                  tierId={examResult.targetTierId}
+                  frameId={equipped?.rankFrame}
+                  size={70}
+                  theme={theme}
+                  label={examResult.targetTierName}
+                />
+              </div>
+              <div className="pv-exam-modal-copy">
+                <span className={`pv-exam-status-chip${examResult.passed ? ' is-passed' : ' is-failed'}`}>
+                  {examResult.passed ? (
+                    <>
+                      <Trophy size={12} aria-hidden="true" />
+                      {examResult.promoted ? '晋级成功' : '考核通过'}
+                    </>
+                  ) : (
+                    '暂未达标 · 再接再厉'
+                  )}
+                </span>
+                <h2 id="pv-exam-modal-title" className="pv-modal-title">
+                  {examResult.passed
+                    ? examResult.promoted
+                      ? `恭喜晋升 ${examResult.targetTierName}！`
+                      : `${examResult.targetTierName} 晋级考核通过`
+                    : `${examResult.targetTierName} 晋级考未通过`}
+                </h2>
+                <p className="pv-modal-sub">
+                  {examResult.targetTitle} · {examResult.message}
+                </p>
+              </div>
+            </div>
+
+            {examResult.passed && (examResult.xpAwarded > 0 || examResult.coinsAwarded > 0) && (
+              <div className="pv-exam-rewards">
+                {examResult.xpAwarded > 0 && (
+                  <span className="pv-modal-xp-badge">
+                    <Sparkles size={13} aria-hidden="true" />+{examResult.xpAwarded} XP
+                  </span>
+                )}
+                {examResult.coinsAwarded > 0 && (
+                  <span className="pv-exam-coin-badge">
+                    <Award size={13} aria-hidden="true" />+{examResult.coinsAwarded} 键力积分
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="pv-exam-compare-grid">
+              <div
+                className={`pv-exam-compare-card${
+                  examResult.actualCpm >= examResult.minCpm ? ' is-pass' : ' is-miss'
+                }`}
+              >
+                <div className="pv-modal-stat-label">考核平均速度</div>
+                <div className="pv-modal-stat-val tabular">
+                  {Math.round(examResult.actualCpm)} <small>CPM</small>
+                </div>
+                <div className="pv-exam-compare-delta">
+                  {examResult.actualCpm >= examResult.minCpm
+                    ? `速度达标 ✓（要求 ≥ ${Math.round(examResult.minCpm)} CPM）`
+                    : `差 ${Math.ceil(examResult.minCpm - examResult.actualCpm)} CPM（要求 ≥ ${Math.round(examResult.minCpm)}）`}
+                </div>
+              </div>
+
+              <div
+                className={`pv-exam-compare-card${
+                  examResult.actualAccuracy >= examResult.minAccuracy ? ' is-pass' : ' is-miss'
+                }`}
+              >
+                <div className="pv-modal-stat-label">考核一次准确率</div>
+                <div className="pv-modal-stat-val tabular">
+                  {(examResult.actualAccuracy * 100).toFixed(1)}%
+                </div>
+                <div className="pv-exam-compare-delta">
+                  {examResult.actualAccuracy >= examResult.minAccuracy
+                    ? `准度达标 ✓（要求 ≥ ${(examResult.minAccuracy * 100).toFixed(1)}%）`
+                    : `差 ${((examResult.minAccuracy - examResult.actualAccuracy) * 100).toFixed(1)}%（要求 ≥ ${(examResult.minAccuracy * 100).toFixed(1)}%）`}
+                </div>
+              </div>
+            </div>
+
+            <div className="pv-modal-actions">
+              {examResult.passed ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      exitExamToPractice();
+                      onNavigate('progression');
+                    }}
+                  >
+                    前往成长中心
+                  </button>
+                  {examResult.progression.nextExam?.eligible ? (
+                    <button
+                      ref={modalPrimaryBtnRef}
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => {
+                        const nextId = examResult.progression.nextExam?.targetTierId;
+                        if (nextId) {
+                          void startExamSession(nextId);
+                        }
+                      }}
+                    >
+                      继续冲刺 {examResult.progression.nextExam.targetTierName}
+                    </button>
+                  ) : (
+                    <button
+                      ref={modalPrimaryBtnRef}
+                      type="button"
+                      className="btn-primary"
+                      onClick={exitExamToPractice}
+                    >
+                      返回常规练习
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <button type="button" className="btn-secondary" onClick={exitExamToPractice}>
+                    返回常规练习
+                  </button>
+                  <button
+                    ref={modalPrimaryBtnRef}
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => void startExamSession(activeExam.targetTierId)}
+                  >
+                    立即重考
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {completedSet && !modalDismissed && (
-        <div
-          className="pv-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pv-modal-title"
-        >
+        <div className="pv-overlay" role="dialog" aria-modal="true" aria-labelledby="pv-modal-title">
           <div className="pv-modal st-modal-celebrate">
             <div className="pv-modal-head">
               <div>
@@ -1870,9 +2314,7 @@ export function PracticeView({
 
             <div className="pv-modal-grid cols-3">
               <div>
-                <div className="pv-modal-stat-label">
-                  平均速度 ({prefs.speedUnit.toUpperCase()})
-                </div>
+                <div className="pv-modal-stat-label">平均速度 ({prefs.speedUnit.toUpperCase()})</div>
                 <div className="pv-modal-stat-val">
                   {prefs.speedUnit === 'cpm'
                     ? `${Math.round(completedSet.summary.avgCpm)}`
@@ -1886,9 +2328,7 @@ export function PracticeView({
               </div>
               <div>
                 <div className="pv-modal-stat-label">一次准确率</div>
-                <div className="pv-modal-stat-val">
-                  {(completedSet.summary.accuracy * 100).toFixed(1)}%
-                </div>
+                <div className="pv-modal-stat-val">{(completedSet.summary.accuracy * 100).toFixed(1)}%</div>
                 <div className="pv-modal-stat-sub">
                   击键 {(completedSet.summary.keystrokeAccuracy * 100).toFixed(1)}%
                 </div>
@@ -1912,9 +2352,7 @@ export function PracticeView({
               <div>
                 <div className="pv-modal-stat-label">总击键</div>
                 <div className="pv-modal-stat-val">{completedSet.summary.totalKeystrokes}</div>
-                <div className="pv-modal-stat-sub">
-                  完成 {completedSet.summary.totalChars} 字
-                </div>
+                <div className="pv-modal-stat-sub">完成 {completedSet.summary.totalChars} 字</div>
               </div>
             </div>
 
@@ -1922,11 +2360,7 @@ export function PracticeView({
               <button type="button" className="btn-secondary" onClick={navigateToOverview}>
                 查看统计
               </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => handleRestartSet(false)}
-              >
+              <button type="button" className="btn-secondary" onClick={() => handleRestartSet(false)}>
                 再来一组
               </button>
               <button

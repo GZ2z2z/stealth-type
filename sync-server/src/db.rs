@@ -184,6 +184,13 @@ impl SyncDb {
                 value_json TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS progression_rank_exams (
+                target_tier_id TEXT PRIMARY KEY,
+                passed_at INTEGER NOT NULL,
+                best_cpm REAL NOT NULL,
+                best_accuracy REAL NOT NULL
+            );
             ",
         )
         .map_err(|e| format!("failed to initialize schema: {}", e))?;
@@ -452,6 +459,7 @@ impl SyncDb {
             DELETE FROM progression_unlocks;
             DELETE FROM progression_equipped;
             DELETE FROM progression_meta;
+            DELETE FROM progression_rank_exams;
             UPDATE devices SET total_events_pushed = 0;
             ",
         )

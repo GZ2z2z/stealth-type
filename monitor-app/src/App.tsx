@@ -8,6 +8,8 @@ import type {
   NavTab,
   OverviewStats,
   ProgressionOverview,
+  RankExamResult,
+  RankTierId,
   SpeedUnit,
   SyncConfig,
   SyncStatus,
@@ -29,6 +31,10 @@ const OverviewView = lazy(() => import('./views/OverviewView').then((m) => ({ de
 const ProgressionView = lazy(() =>
   import('./views/ProgressionView').then((m) => ({ default: m.ProgressionView }))
 );
+const AchievementsView = lazy(() =>
+  import('./views/AchievementsView').then((m) => ({ default: m.AchievementsView }))
+);
+const ShopView = lazy(() => import('./views/ShopView').then((m) => ({ default: m.ShopView })));
 const FingersKeysView = lazy(() =>
   import('./views/FingersKeysView').then((m) => ({ default: m.FingersKeysView }))
 );
@@ -66,6 +72,10 @@ export function App() {
     bankId: null,
     key: 0
   });
+  const [examLaunch, setExamLaunch] = useState<{ tierId: RankTierId | null; key: number }>({
+    tierId: null,
+    key: 0
+  });
 
   const [overview, setOverview] = useState<OverviewStats | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
@@ -75,9 +85,7 @@ export function App() {
   const [progressionLoading, setProgressionLoading] = useState(false);
   const [progressionError, setProgressionError] = useState<string | null>(null);
   const [progressionBusyKey, setProgressionBusyKey] = useState<string | null>(null);
-  const [progressionToast, setProgressionToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
-    null
-  );
+  const [progressionToast, setProgressionToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -110,8 +118,8 @@ export function App() {
   settingsRef.current = settings;
   const syncStatusRef = useRef<SyncStatus | null>(syncStatus);
   syncStatusRef.current = syncStatus;
-  const syncingRef = useRef(syncing);
-  syncingRef.current = syncing;
+  const syncingRef = useRef(false);
+  const syncRequestedRef = useRef(false);
 
   const dirtyRef = useRef({ overview: true, progression: true, fingers: true, wordbanks: true });
   const overviewReqRef = useRef(0);
@@ -132,7 +140,7 @@ export function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setProgressionToast(null);
       toastTimerRef.current = null;
-    }, 4000);
+    }, 4200);
   }, []);
 
   useEffect(() => {
@@ -279,20 +287,28 @@ export function App() {
 
   const handleSyncNow = useCallback(
     async (silent = false) => {
-      if (syncingRef.current) return;
+      // A purchase can finish after the in-flight request took its snapshot.
+      if (syncingRef.current) {
+        syncRequestedRef.current = true;
+        return;
+      }
+      syncingRef.current = true;
       setSyncing(true);
       try {
-        const res = await api.syncNow();
-        setSyncStatus(res.status);
-        if (res.pulled > 0) {
-          dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
-          setStatsVersion((v) => v + 1);
-          void loadOverview(overviewRangeRef.current);
-          void loadProgression();
-        }
-        if (!silent) {
-          flashProgressionToast(res.ok ? 'ok' : 'err', res.message);
-        }
+        do {
+          syncRequestedRef.current = false;
+          const res = await api.syncNow();
+          setSyncStatus(res.status);
+          if (res.pulled > 0 || res.progressionMerged) {
+            dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
+            setStatsVersion((v) => v + 1);
+            void loadOverview(overviewRangeRef.current);
+            void loadProgression();
+          }
+          if (!silent) {
+            flashProgressionToast(res.ok ? 'ok' : 'err', res.message);
+          }
+        } while (syncRequestedRef.current && syncStatusRef.current?.config.enabled);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         void loadSyncStatus();
@@ -300,11 +316,21 @@ export function App() {
           flashProgressionToast('err', `同步失败：${msg}`);
         }
       } finally {
+        syncingRef.current = false;
         setSyncing(false);
       }
     },
     [flashProgressionToast, loadOverview, loadProgression, loadSyncStatus]
   );
+
+  // Catch VS Code activity and retry when a tunnel comes back after startup.
+  useEffect(() => {
+    if (!isTauriEnv() || !syncStatus?.config.enabled || !syncStatus.config.autoSyncOnComplete) return;
+    const timer = window.setInterval(() => {
+      if (!syncingRef.current) void handleSyncNow(true);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [handleSyncNow, syncStatus?.config.enabled, syncStatus?.config.autoSyncOnComplete]);
 
   // Initial load: settings, dataDir, progression, syncStatus (and auto-sync on startup if enabled)
   useEffect(() => {
@@ -362,7 +388,7 @@ export function App() {
     if (tab === 'overview') {
       if (dirtyRef.current.overview && overview !== null) void loadOverview(overviewRangeRef.current);
       if (dirtyRef.current.progression || progression === null) void loadProgression();
-    } else if (tab === 'progression') {
+    } else if (tab === 'progression' || tab === 'achievements' || tab === 'shop') {
       if (dirtyRef.current.progression || progression === null) void loadProgression();
     } else if (tab === 'fingers') {
       if (dirtyRef.current.fingers || fingerStats === null) void loadFingerStats(fingerRangeRef.current);
@@ -395,7 +421,7 @@ export function App() {
       if (currentTab === 'overview' || currentTab === 'practice') {
         void loadOverview(overviewRangeRef.current);
         void loadProgression();
-      } else if (currentTab === 'progression') {
+      } else if (currentTab === 'progression' || currentTab === 'achievements' || currentTab === 'shop') {
         void loadProgression();
       } else if (currentTab === 'fingers') {
         void loadFingerStats(fingerRangeRef.current);
@@ -487,7 +513,10 @@ export function App() {
     try {
       const res = await api.claimDailyCheckin();
       setProgression(res.progression);
-      flashProgressionToast('ok', res.message || `打卡成功！+${res.xpAwarded} XP / +${res.coinsAwarded} 积分`);
+      flashProgressionToast(
+        'ok',
+        res.message || `打卡成功！+${res.xpAwarded} XP / +${res.coinsAwarded} 积分`
+      );
       if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
         void handleSyncNow(true);
       }
@@ -504,46 +533,32 @@ export function App() {
       try {
         const res = await api.claimReward(claimKey);
         setProgression(res.progression);
-        flashProgressionToast('ok', res.message || `领取成功！+${res.xpAwarded} XP / +${res.coinsAwarded} 积分`);
+        if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
+          void handleSyncNow(true);
+        }
+        flashProgressionToast(
+          'ok',
+          res.message || `领取成功！+${res.xpAwarded} XP / +${res.coinsAwarded} 积分`
+        );
       } catch (err) {
         flashProgressionToast('err', err instanceof Error ? err.message : String(err));
       } finally {
         setProgressionBusyKey(null);
       }
     },
-    [flashProgressionToast]
+    [flashProgressionToast, handleSyncNow]
   );
 
-  const handlePurchaseItem = useCallback(
-    async (itemId: string) => {
-      setProgressionBusyKey(itemId);
-      try {
-        const next = await api.purchaseRewardItem(itemId);
-        setProgression(next);
-        flashProgressionToast('ok', '兑换成功！可在奖励库立即装备或使用');
-      } catch (err) {
-        flashProgressionToast('err', err instanceof Error ? err.message : String(err));
-      } finally {
-        setProgressionBusyKey(null);
+  const updateItem = useCallback(
+    async (operation: 'buy' | 'equip', itemId: string) => {
+      // ShopView owns pending state and feedback, including failed purchases.
+      const next = await (operation === 'buy' ? api.purchaseRewardItem(itemId) : api.equipRewardItem(itemId));
+      setProgression(next);
+      if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
+        void handleSyncNow(true);
       }
     },
-    [flashProgressionToast]
-  );
-
-  const handleEquipItem = useCallback(
-    async (itemId: string) => {
-      setProgressionBusyKey(itemId);
-      try {
-        const next = await api.equipRewardItem(itemId);
-        setProgression(next);
-        flashProgressionToast('ok', '装备已生效，前往练习页即可体验');
-      } catch (err) {
-        flashProgressionToast('err', err instanceof Error ? err.message : String(err));
-      } finally {
-        setProgressionBusyKey(null);
-      }
-    },
-    [flashProgressionToast]
+    [handleSyncNow]
   );
 
   const handleSessionCompleted = useCallback(() => {
@@ -556,6 +571,23 @@ export function App() {
     }
   }, [handleSyncNow, loadProgression, loadSyncStatus]);
 
+  const handleExamFinished = useCallback(
+    (result: RankExamResult) => {
+      dirtyRef.current = { overview: true, progression: false, fingers: true, wordbanks: true };
+      setProgression(result.progression);
+      setStatsVersion((v) => v + 1);
+      if (result.passed) {
+        flashProgressionToast('ok', result.message || `恭喜通过 ${result.targetTierName} 晋级考核！`);
+      } else if (result.message) {
+        flashProgressionToast('err', result.message);
+      }
+      if (syncStatusRef.current?.config.enabled && syncStatusRef.current.config.autoSyncOnComplete) {
+        void handleSyncNow(true);
+      }
+    },
+    [flashProgressionToast, handleSyncNow]
+  );
+
   const launchPractice = useCallback((bankId?: string) => {
     setPracticeLaunch((prev) => ({
       bankId: bankId ?? null,
@@ -564,8 +596,20 @@ export function App() {
     setTab('practice');
   }, []);
 
+  const launchRankExam = useCallback((tierId: RankTierId) => {
+    setExamLaunch((prev) => ({
+      tierId,
+      key: prev.key + 1
+    }));
+    setTab('practice');
+  }, []);
+
   const handleConsumeInitialBank = useCallback(() => {
     setPracticeLaunch((prev) => (prev.bankId === null ? prev : { ...prev, bankId: null }));
+  }, []);
+
+  const handleConsumeExam = useCallback(() => {
+    setExamLaunch((prev) => (prev.tierId === null ? prev : { ...prev, tierId: null }));
   }, []);
 
   const equipped = progression?.equipped ?? DEFAULT_EQUIPPED_COSMETICS;
@@ -618,6 +662,10 @@ export function App() {
                   equipped={equipped}
                   onSessionCompleted={handleSessionCompleted}
                   onSessionSynced={handleSessionCompleted}
+                  examTierId={examLaunch.tierId}
+                  examRequestKey={examLaunch.key}
+                  onConsumeExam={handleConsumeExam}
+                  onExamFinished={handleExamFinished}
                 />
               </Suspense>
             </ErrorBoundary>
@@ -633,6 +681,15 @@ export function App() {
           >
             <Suspense fallback={<ViewLoadingFallback />}>
               <div className="page-in" key={tab}>
+                {(tab === 'achievements' || tab === 'shop') && progressionToast && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className={`inline-alert page-toast ${progressionToast.kind === 'err' ? 'is-error' : 'is-celebrate'}`}
+                  >
+                    <span>{progressionToast.text}</span>
+                  </div>
+                )}
                 {tab === 'overview' && (
                   <OverviewView
                     data={overview}
@@ -640,6 +697,7 @@ export function App() {
                     loading={overviewLoading}
                     error={overviewError}
                     theme={resolvedTheme}
+                    active={tab === 'overview'}
                     rangeDays={overviewRange}
                     speedUnit={speedUnit}
                     busyKey={progressionBusyKey}
@@ -648,6 +706,7 @@ export function App() {
                     onRangeChange={setOverviewRange}
                     onRetry={() => void loadOverview(overviewRange)}
                     onStartPractice={launchPractice}
+                    onStartExam={launchRankExam}
                     onOpenProgression={() => setTab('progression')}
                     onClaimCheckin={() => void handleClaimCheckin()}
                     onClaimReward={(key) => void handleClaimReward(key)}
@@ -665,9 +724,29 @@ export function App() {
                     onRetry={() => void loadProgression()}
                     onClaimCheckin={() => void handleClaimCheckin()}
                     onClaimReward={(key) => void handleClaimReward(key)}
-                    onPurchaseItem={(id) => void handlePurchaseItem(id)}
-                    onEquipItem={(id) => void handleEquipItem(id)}
                     onStartPractice={launchPractice}
+                    onStartExam={launchRankExam}
+                    onNavigate={setTab}
+                  />
+                )}
+                {tab === 'achievements' && (
+                  <AchievementsView
+                    progression={progression}
+                    loading={progressionLoading}
+                    error={progressionError}
+                    onRetry={() => void loadProgression()}
+                    onClaimReward={handleClaimReward}
+                  />
+                )}
+                {tab === 'shop' && (
+                  <ShopView
+                    progression={progression}
+                    theme={resolvedTheme}
+                    loading={progressionLoading}
+                    error={progressionError}
+                    onRetry={() => void loadProgression()}
+                    onPurchase={(id) => updateItem('buy', id)}
+                    onEquip={(id) => updateItem('equip', id)}
                   />
                 )}
                 {tab === 'fingers' && (

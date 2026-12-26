@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: {
+    watch: { ignored: ['**/src-tauri/**', '**/.stealth-type-test/**'] },
     port: 1420,
     strictPort: true
   },

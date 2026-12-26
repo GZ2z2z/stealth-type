@@ -7,6 +7,7 @@ import {
   Clock3,
   Flame,
   Gift,
+  GraduationCap,
   Keyboard,
   Play,
   Repeat2,
@@ -21,11 +22,13 @@ import { Heatmap365 } from '../components/Heatmap365';
 import { KeySculpture } from '../components/KeySculpture';
 import { RankEmblem } from '../components/RankEmblem';
 import { TrendChart } from '../components/TrendChart';
-import type { OverviewStats, ProgressionOverview, SpeedUnit } from '../types';
+import type { OverviewStats, ProgressionOverview, RankTierId, SpeedUnit } from '../types';
 import {
   formatFixed,
   formatPercent,
+  formatRankLabel,
   hasOverviewRangeActivity,
+  normalizeKeyEffect,
   resolvePrescriptionTargetBank,
   safeFinite
 } from '../utils/dashboard';
@@ -36,6 +39,7 @@ interface OverviewViewProps {
   loading: boolean;
   error: string | null;
   theme: 'light' | 'dark';
+  active?: boolean;
   rangeDays: number;
   speedUnit: SpeedUnit;
   busyKey: string | null;
@@ -44,6 +48,7 @@ interface OverviewViewProps {
   onRangeChange: (days: number) => void;
   onRetry: () => void;
   onStartPractice: (bankId?: string) => void;
+  onStartExam: (tierId: RankTierId) => void;
   onOpenProgression: () => void;
   onClaimCheckin: () => void;
   onClaimReward: (claimKey: string) => void;
@@ -56,6 +61,7 @@ export function OverviewView({
   loading,
   error,
   theme,
+  active = true,
   rangeDays,
   speedUnit,
   busyKey,
@@ -64,6 +70,7 @@ export function OverviewView({
   onRangeChange,
   onRetry,
   onStartPractice,
+  onStartExam,
   onOpenProgression,
   onClaimCheckin,
   onClaimReward,
@@ -81,6 +88,9 @@ export function OverviewView({
   const rankPct = progression
     ? Math.round(Math.min(1, Math.max(0, progression.rank.progress)) * 100)
     : 0;
+  const rankLabel = progression ? formatRankLabel(progression.rank) : null;
+  const nextExam = progression?.nextExam ?? null;
+  const keyEffect = normalizeKeyEffect(progression?.equipped?.keyEffect);
 
   return (
     <div className="overview">
@@ -103,9 +113,9 @@ export function OverviewView({
         </div>
       )}
 
-      {/* Row 1 Left: Pure Light / Pure Carbon Dark Tactile Hero with 3D Keycap Sculpture */}
+      {/* Row 1 Left: Pure Light / Pure Carbon Dark Tactile Hero with Interactive 3D Keycap Sculpture */}
       <section className="daily stagger-1">
-        <KeySculpture theme={theme} />
+        <KeySculpture theme={theme} active={active} keyEffect={keyEffect} />
         <div className="daily-content">
           <h1>
             <Keyboard size={18} aria-hidden="true" />
@@ -126,7 +136,7 @@ export function OverviewView({
             </span>
           </div>
 
-          {progression && (
+          {progression && rankLabel && (
             <button
               type="button"
               className="hero-rank-pill"
@@ -140,8 +150,8 @@ export function OverviewView({
                 theme={theme}
               />
               <span className="hero-rank-name">
-                {progression.rank.tierName}
-                {progression.rank.division ? ` ${progression.rank.division}` : ''} · {progression.rank.title}
+                {rankLabel.primary}
+                {rankLabel.subtitle ? ` · ${rankLabel.subtitle}` : ''}
               </span>
               <span className="hero-rank-rp tabular">
                 {progression.rank.rp.toLocaleString()} / {progression.rank.nextTierRp.toLocaleString()} RP
@@ -152,11 +162,24 @@ export function OverviewView({
             </button>
           )}
 
-          <button type="button" className="start-button" onClick={() => onStartPractice()}>
-            <Play fill="currentColor" size={14} aria-hidden="true" />
-            开始练习
-            <ArrowRight size={15} aria-hidden="true" />
-          </button>
+          <div className="hero-cta-row">
+            <button type="button" className="start-button" onClick={() => onStartPractice()}>
+              <Play fill="currentColor" size={14} aria-hidden="true" />
+              开始练习
+              <ArrowRight size={15} aria-hidden="true" />
+            </button>
+            {nextExam && nextExam.eligible && !nextExam.passed && (
+              <button
+                type="button"
+                className="exam-quick-cta"
+                onClick={() => onStartExam(nextExam.targetTierId as RankTierId)}
+                title={`立即参加 ${nextExam.targetTierName} 晋级综合考试（≥${Math.round(nextExam.minCpm)} CPM · ≥${formatPercent(nextExam.minAccuracy)}）`}
+              >
+                <GraduationCap size={15} aria-hidden="true" />
+                参加 {nextExam.targetTierName} 晋级考
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -248,7 +271,7 @@ export function OverviewView({
                 </span>
               </div>
               <button type="button" className="text-link-btn" onClick={onOpenProgression}>
-                全部任务与成就
+                全部任务与考级
                 <ArrowUpRight size={14} aria-hidden="true" />
               </button>
             </div>

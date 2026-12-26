@@ -376,7 +376,8 @@ export function TypingCanvas({
   onStageClick
 }: TypingCanvasProps) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
-  const visibleSlice = items.slice(currentIndex, currentIndex + 3);
+  // Render current line + 1 complete preview line so Line 2 is never sliced at the container bottom.
+  const visibleSlice = items.slice(currentIndex, currentIndex + 2);
   const currentUseStackedZh =
     visibleSlice.length > 0 && (mode === 'zh' || visibleSlice[0].hanziCount > 0);
 

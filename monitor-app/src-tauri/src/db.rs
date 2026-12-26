@@ -228,6 +228,13 @@ impl AppDb {
                 payload_json TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS rank_exams (
+                target_tier_id TEXT PRIMARY KEY,
+                passed_at INTEGER NOT NULL,
+                best_cpm REAL NOT NULL,
+                best_accuracy REAL NOT NULL
+            );
             ",
         )?;
 
@@ -330,6 +337,8 @@ impl AppDb {
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM sync_outbox", [])
             .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM rank_exams", [])
+            .map_err(|e| e.to_string())?;
         let current: u64 = tx
             .query_row(
                 "SELECT value FROM meta WHERE key = 'reset_epoch'",
@@ -345,6 +354,8 @@ impl AppDb {
             None => current + 1,
         };
         for (k, v) in [
+            ("growth_started_at", "0"),
+            ("growth_coin_credit", "0"),
             ("events_offset", "0"),
             ("sync_last_pushed_seq", "0"),
             ("sync_last_pulled_seq", "0"),
@@ -534,6 +545,12 @@ mod tests {
                 [],
             )
             .unwrap();
+            conn.execute(
+                "INSERT INTO rank_exams (target_tier_id, passed_at, best_cpm, best_accuracy)
+                 VALUES ('silver', 1000, 125.0, 0.94)",
+                [],
+            )
+            .unwrap();
         }
 
         let ep = db.clear_all().unwrap();
@@ -565,7 +582,7 @@ mod tests {
         );
 
         let conn = db.lock_conn().unwrap();
-        for table in ["checkins", "claimed_rewards", "sync_outbox"] {
+        for table in ["checkins", "claimed_rewards", "sync_outbox", "rank_exams"] {
             let cnt: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0))
                 .unwrap();

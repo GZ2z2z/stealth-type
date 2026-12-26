@@ -158,6 +158,44 @@ describe('SessionEngine', () => {
     const afterIdle = engine.handleInput('c');
     assert.equal(afterIdle.event?.latencyMs, 0);
   });
+
+  it('aggregates multi-line mixed-bank exam runs cleanly for rank exam submission', () => {
+    let now = 20000;
+    const engine = new SessionEngine('exam-silver', '段位晋级考 · 白银', { nowFn: () => now });
+
+    // Line 1: clean 4 chars over 600ms
+    engine.startLine(makeItem('qing'), 'exam-1');
+    for (const ch of 'qing') {
+      engine.handleInput(ch);
+      now += 200;
+    }
+    // Back up one step on the last tick so line 1 active time is 600ms (3 intervals of 200ms)
+    // Next line starts fresh without carrying inter-line gap
+    now += 1500;
+    engine.startLine(makeItem('1234'), 'exam-2');
+    engine.handleInput('1');
+    now += 200;
+    engine.handleInput('9'); // error at idx 1
+    now += 100;
+    engine.handleBackspace();
+    now += 100;
+    engine.handleInput('2'); // corrected at idx 1
+    now += 200;
+    engine.handleInput('3');
+    now += 200;
+    const finalLine = engine.handleInput('4');
+    assert.equal(finalLine.lineCompleted, true);
+
+    const { summary } = engine.finishSession();
+    assert.equal(summary.totalChars, 8);
+    assert.equal(summary.totalKeystrokes, 9);
+    assert.equal(summary.errorCount, 1);
+    assert.equal(summary.correctedCount, 1);
+    assert.equal(summary.durationMs, 1400);
+    // First-try accuracy = (8 - 1) / 8 = 0.875
+    assert.equal(summary.accuracy, 0.875);
+    assert.ok(summary.avgCpm > 300);
+  });
 });
 
 describe('AutoCoach', () => {

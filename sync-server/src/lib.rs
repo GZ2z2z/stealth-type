@@ -163,7 +163,7 @@ impl ServerConfig {
     }
 
     pub fn usage_text() -> &'static str {
-        "stealth-type-server 0.6.0 - Windows-native remote cloud sync server for StealthType
+        "stealth-type-server 0.6.2 - Windows-native remote cloud sync server for StealthType
 
 USAGE:
   stealth-type-server [OPTIONS]

@@ -4,18 +4,24 @@ import {
   ChartNoAxesCombined,
   Cloud,
   CloudOff,
+  Coins,
   Fingerprint,
-  Flame,
   History,
   Keyboard,
   Library,
   Moon,
   RefreshCw,
   Settings2,
-  Sun
+  Store,
+  Sun,
+  Trophy
 } from 'lucide-react';
 import type { ActiveSessionInfo, NavTab, ProgressionOverview, SyncStatus } from '../types';
-import { countUnclaimedProgression, getSyncBadgeSummary } from '../utils/dashboard';
+import {
+  countUnclaimedAchievements,
+  countUnclaimedGrowth,
+  getSyncBadgeSummary
+} from '../utils/dashboard';
 
 const pages = [
   ['overview', '总览', ChartNoAxesCombined],
@@ -42,18 +48,18 @@ interface Props {
 export function Navigation({
   active,
   onSelect,
-  activeSession,
   progression,
   syncStatus,
   syncing,
   onQuickSync,
   theme,
-  toggleTheme,
-  isPreview
+  toggleTheme
 }: Props) {
   const nav = useRef<HTMLElement>(null);
-  const unclaimed = countUnclaimedProgression(progression);
+  const unclaimedGrowth = countUnclaimedGrowth(progression);
+  const unclaimedAch = countUnclaimedAchievements(progression);
   const syncBadge = getSyncBadgeSummary(syncStatus, syncing);
+  const isUtilityTab = active === 'settings' || active === 'achievements' || active === 'shop';
 
   useLayoutEffect(() => {
     const el = nav.current;
@@ -68,15 +74,7 @@ export function Navigation({
     const observer = new ResizeObserver(update);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [active, unclaimed]);
-
-  const rankPillLabel = progression
-    ? `${progression.rank.tierName}${progression.rank.division ? ` ${progression.rank.division}` : ''} · ${progression.streakDays}天`
-    : activeSession
-      ? '记录中'
-      : isPreview
-        ? '预览模式'
-        : '成长档案';
+  }, [active, unclaimedGrowth]);
 
   return (
     <header className="mast">
@@ -94,7 +92,7 @@ export function Navigation({
           <span>StealthType</span>
         </button>
 
-        <nav ref={nav} aria-label="主导航" className={active === 'settings' ? 'no-marker' : ''}>
+        <nav ref={nav} aria-label="主导航" className={isUtilityTab ? 'no-marker' : ''}>
           {pages.map(([id, label, Icon]) => (
             <button
               key={id}
@@ -104,9 +102,9 @@ export function Navigation({
             >
               <Icon size={16} strokeWidth={1.9} aria-hidden="true" />
               <span>{label}</span>
-              {id === 'progression' && unclaimed > 0 && (
-                <span className="nav-dot-badge" aria-label={`${unclaimed} 项待领取奖励`}>
-                  {unclaimed > 9 ? '9+' : unclaimed}
+              {id === 'progression' && unclaimedGrowth > 0 && (
+                <span className="nav-dot-badge" aria-label={`${unclaimedGrowth} 项成长奖励待领取`}>
+                  {unclaimedGrowth > 9 ? '9+' : unclaimedGrowth}
                 </span>
               )}
             </button>
@@ -116,16 +114,42 @@ export function Navigation({
         <div className="tools">
           <button
             type="button"
-            className="mast-pill is-rank tabular"
-            title="前往成长中心查看段位、任务与成就"
-            onClick={() => onSelect('progression')}
+            className="mast-quick-btn is-ach"
+            title="成就勋章馆"
+            aria-label="成就勋章馆"
+            aria-current={active === 'achievements' ? 'page' : undefined}
+            onClick={() => onSelect('achievements')}
           >
-            <Flame size={14} className={progression && progression.streakDays > 0 ? 'combo-flame-icon' : ''} aria-hidden="true" />
-            <span>{rankPillLabel}</span>
+            <Trophy size={14} strokeWidth={2} aria-hidden="true" />
+            <span>成就</span>
+            {unclaimedAch > 0 && (
+              <span className="nav-dot-badge is-compact" aria-label={`${unclaimedAch} 项成就待领取`}>
+                {unclaimedAch > 9 ? '9+' : unclaimedAch}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
+            className="mast-quick-btn is-shop tabular"
+            title="键力兑换商店（特效、材质、音效与桌垫）"
+            aria-label="键力兑换商店"
+            aria-current={active === 'shop' ? 'page' : undefined}
+            onClick={() => onSelect('shop')}
+          >
+            <Store size={14} strokeWidth={2} aria-hidden="true" />
+            <span>商店</span>
+            {progression && (
+              <span className="mast-coin-chip">
+                <Coins size={11} aria-hidden="true" />
+                {progression.coins.toLocaleString()}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-label={syncBadge.label}
             className={`mast-pill is-sync is-${syncBadge.tone} tabular`}
             title={
               syncStatus?.config.enabled

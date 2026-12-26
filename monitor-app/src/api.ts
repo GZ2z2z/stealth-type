@@ -7,6 +7,10 @@ import type {
   LineDetailRow,
   OverviewStats,
   ProgressionOverview,
+  RankExamResult,
+  RankExamSession,
+  RankExamSubmission,
+  RankTierId,
   SessionSummaryRow,
   SyncConfig,
   SyncRunResult,
@@ -174,6 +178,20 @@ export const api = {
       return mod.equipPreviewRewardItem(itemId);
     }
     return invoke<ProgressionOverview>('equip_reward_item', { itemId });
+  },
+  getRankExam: async (targetTierId: RankTierId | string): Promise<RankExamSession> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.getPreviewRankExam(targetTierId);
+    }
+    return invoke<RankExamSession>('get_rank_exam', { targetTierId });
+  },
+  submitRankExam: async (submission: RankExamSubmission): Promise<RankExamResult> => {
+    if (!isTauriEnv()) {
+      const mod = await loadPreviewModule();
+      return mod.submitPreviewRankExam(submission);
+    }
+    return invoke<RankExamResult>('submit_rank_exam', { submission });
   },
   // v0.6.0 Remote Cloud Sync IPC
   getSyncStatus: async (): Promise<SyncStatus> => {

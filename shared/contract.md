@@ -1,4 +1,4 @@
-# StealthType Cross-Process & Cloud Sync Contract (v0.6.0)
+# StealthType Cross-Process & Cloud Sync Contract (v0.6.2)
 
 StealthType consists of three cooperating components sharing a unified telemetry event schema, progression/gamification model, and 16 built-in wordbanks:
 1. **VS Code Extension (`vscode-ext/`)** — zero-edit comment-disguised typing trainer.
@@ -16,7 +16,7 @@ Default path: `%USERPROFILE%\.stealth-type\` (overridable via environment variab
 | `events.jsonl` | Written by `vscode-ext` & `monitor-app`; read by both | Append-only UTF-8 (`\n`-delimited) JSONL event journal. `monitor-app` polls new `\n`-terminated lines incrementally into `stats.db` and mirrors local Practice Studio events here so `vscode-ext` shares weakness/SRS history. **Never truncated** except on explicit `clear_history`. |
 | `daemon.json` | Written/removed by `monitor-app`; read by `vscode-ext` | `{ "port": 37821, "token": "<32-hex-uuid>" }` written atomically (`daemon.json.tmp` → rename) while `monitor-app` is running; removed on exit only if `token` matches. |
 | `reset-epoch` | Written by `monitor-app`; read by `vscode-ext` | Plain non-negative integer string (`0`, `1`, ...). Atomically incremented (`reset-epoch.tmp` → rename) when `monitor-app` clears history so stale in-flight buffers never resurrect deleted rows. |
-| `stats.db` (+ `-wal`, `-shm`) | Owned exclusively by `monitor-app` | SQLite database (`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `cache_size=-16000`, `temp_store=MEMORY`, `wal_autocheckpoint=1000`). Stores `meta`, `sessions`, `keystrokes`, `lines`, `checkins`, `claimed_rewards`, `unlocked_items`, `equipped_items`, and `sync_outbox`. |
+| `stats.db` (+ `-wal`, `-shm`) | Owned exclusively by `monitor-app` | SQLite database (`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `cache_size=-16000`, `temp_store=MEMORY`, `wal_autocheckpoint=1000`). Stores `meta`, `sessions`, `keystrokes`, `lines`, `checkins`, `claimed_rewards`, `unlocked_items`, `equipped_items`, `rank_exams`, and `sync_outbox`. |
 | `wordbanks/*.json` | User-supplied; scanned by **both** `vscode-ext` & `monitor-app` | Optional custom wordbank packs (see §8). Overrides built-in banks on matching `id`; malformed files are ignored; `"weak-drill"` (and internal `"__auto__"`) are reserved. |
 | `exports/` | Written by `monitor-app` | User-exported session reports (`stealth-type-report-<YYYYMMDD-HHMMSS-mmm>.{csv,json}`). |
 | `backups/` | Written by `monitor-app` | Consistent SQLite snapshots (`stats-<YYYYMMDD-HHMMSS-mmm>.db`) created via parameterized `VACUUM INTO ?1`. |
@@ -47,7 +47,7 @@ Default path: `%USERPROFILE%\.stealth-type\` (overridable via environment variab
 
 ### C. Idempotency & `reset-epoch` Clear Contract
 - Epoch check (`ev.epoch < current_epoch` → drop) runs **inside** the DB lock/transaction to prevent TOCTOU races with `clear_history`.
-- `clear_history` atomically (under `db.io_lock`): wipes `keystrokes`, `lines`, `sessions`, `checkins`, `claimed_rewards`, and `sync_outbox`; resets `events_offset = 0`, `sync_last_pushed_seq = 0`, `sync_last_pulled_seq = 0`; bumps `reset_epoch` in SQLite; truncates `events.jsonl`; and writes the new integer to `reset-epoch`. Remote sync connection config (`sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`) and vault unlocks/equips are preserved.
+- `clear_history` atomically (under `db.io_lock`): wipes `keystrokes`, `lines`, `sessions`, `checkins`, `claimed_rewards`, `rank_exams`, and `sync_outbox`; resets `events_offset = 0`, `sync_last_pushed_seq = 0`, `sync_last_pulled_seq = 0`; bumps `reset_epoch` in SQLite; truncates `events.jsonl`; and writes the new integer to `reset-epoch`. Remote sync connection config (`sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`) and vault unlocks/equips are preserved.
 - Deduplication: `keystroke` and `line_complete` use `INSERT OR IGNORE` keyed by `id`; `session_start` and `session_end` upsert by `sessionId` with `WHERE` change guards so duplicate replays return 0 SQLite changes.
 
 ---
@@ -133,6 +133,7 @@ Per-Word-Occurrence SRS Mastery (`weak-drill`):
 ### A. Local SQLite Tables (`monitor-app/src-tauri/src/db.rs`)
 | Table | Primary Key | Columns |
 | --- | --- | --- |
+| `rank_exams` | `target_tier_id` | `passed_at`, `best_cpm`, `best_accuracy` |
 | `checkins` | `date` (`YYYY-MM-DD`) | `claimed_at`, `xp_awarded`, `coins_awarded`, `streak_day`, `used_shield` |
 | `claimed_rewards` | `claim_key` | `kind`, `xp_awarded`, `coins_awarded`, `claimed_at` |
 | `unlocked_items` | `item_id` | `category`, `cost_coins`, `unlocked_at` |
@@ -142,13 +143,14 @@ Per-Word-Occurrence SRS Mastery (`weak-drill`):
 `meta` keys used by progression & sync: `streak_shields_count`, `streak_shields_updated_at`, `coins_spent`, `sync_enabled`, `sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`, `sync_auto_on_complete`, `sync_auto_on_startup`, `sync_last_pushed_seq`, `sync_last_pulled_seq`, `sync_last_sync_at`, `sync_last_error`, `sync_server_version`, `sync_devices_json`, `sync_state`.
 
 ### B. Progression Rules
-- **XP / RP & Leveling**: Earned from real SQLite activity (1 XP per 15 keystrokes + 8 XP per completed line + 15 XP bonus per `>= 96%` accuracy line) plus claimed check-in, quest, milestone, and achievement XP. Level curve: `needed = 250 + (level - 1) * 75` (capped at level 999).
-- **7-Tier Rank Ladder** (`bronze` `0` / `silver` `800` / `gold` `2,400` / `platinum` `5,500` / `diamond` `11,000` / `master` `20,000` with divisions `III`–`I`; `grandmaster` `35,000` with no sub-division).
+- **XP / RP & Leveling**: Earned from real SQLite activity (1 XP per 20 keystrokes + 6 XP per completed line + 12 XP bonus per `>= 96%` accuracy line) plus claimed check-in, quest, milestone, achievement and first promotion exam XP. Level curve: `needed = 250 + (level - 1) * 75` (capped at level 999).
+- **8 tiers** from bronze to challenger. RP and each preceding mixed-bank exam are both required. Pending promotion caps the division at I. The final tier has no division. See [thresholds and task mix](../docs/PROJECT_HANDOVER.md). A first pass awards the unique claim `exam:<tierId>`.
 - **7-Day Daily Check-in**: Day 1–7 rewards `(XP, Coins)` = `(60, 20)`, `(80, 25)`, `(100, 30)`, `(120, 40)`, `(140, 50)`, `(160, 60)`, `(300, 150)` (+1 `streak_shield` on Day 7). New profiles start with `1` starter shield; claiming today after a single missed day (when day-before-yesterday was active) automatically consumes 1 shield (`usedShield: true`) to bridge the streak.
 - **Quests, Milestones & Achievements**:
   - **4 Daily Quests** (`daily_keys`, `daily_lines`, `daily_precision`, `daily_weak`) + **3 Weekly Quests** (`weekly_days`, `weekly_keys`, `weekly_banks`).
   - **10 Career Milestones** + **30 Achievements** across 6 categories (`"speed" | "accuracy" | "streak" | "finger" | "wordbank" | "hidden"`) × 4 rarities (`"common" | "rare" | "epic" | "legendary"`).
-- **Coins & Rewards Vault (18 items)**: Coins = earned check-in/quest/milestone/achievement coins + 1 coin per 100 lifetime keystrokes minus spent coins (`unlocked_items` + `meta.coins_spent`, clamped `>= 0`). Categories:
+- **Coins & Rewards Vault (24 items)**: Coins = opening credit + exam rewards + earned check-in/quest/milestone/achievement coins + 1 coin per 100 keystrokes in the current progression period minus spent coins (`unlocked_items` + `meta.coins_spent`, clamped `>= 0`). Categories:
+  - `key_effect` (6): `none`, `aqua_ripple` (220), `spark_firework` (260), `plasma_ring` (340), `sakura_petals` (380), `cyber_matrix` (420)
   - `hand_material` (4): `frost` (free), `aurora` (240), `ember` (360), `obsidian_gold` (520)
   - `desk_theme` (4): `porcelain` (free), `matcha` (200), `graphite` (280), `sunset` (420)
   - `sound_pack` (5): `thock` / `click` / `soft` (free), `marble` (300), `tactile` (320)
@@ -167,7 +169,9 @@ Core analytics & practice commands:
 - `ingest_local_events({ events })` → `void`
 - `open_data_dir()`, `get_data_dir_path()`, `export_data({ format })`, `backup_db()`, `clear_history()`
 
-Progression & Cloud Sync commands (v0.6.0):
+Progression & Cloud Sync commands (v0.6.2):
+- `get_rank_exam(targetTierId)` → `RankExamSession` with ordered bank IDs, labels, prompts, thresholds and rewards.
+- `submit_rank_exam(submission)` → `RankExamResult` with pass status, promotion, award and refreshed progression. The desktop client calculates speed and accuracy across the completed set.
 - `get_progression()` → `ProgressionOverview`
 - `claim_daily_checkin()` → `ClaimResult` (`{ progression, xpAwarded, coinsAwarded, message }`)
 - `claim_reward({ claimKey })` → `ClaimResult`
@@ -191,10 +195,10 @@ Progression & Cloud Sync commands (v0.6.0):
 | `--data-dir <DIR>` | `STEALTH_SYNC_DATA_DIR` | `<exe-dir>/data` | Isolated directory for `cloud-sync.db` (+ WAL) and `server-token.txt` |
 | `--log-dir <DIR>` | `STEALTH_SYNC_LOG_DIR` | `<exe-dir>/logs` | Independent daily rotating logs `server-YYYY-MM-DD.log` (raw token never logged) |
 | `--token <TOKEN>` | `STEALTH_SYNC_TOKEN` | `<data-dir>/server-token.txt` | 64-hex CSPRNG Bearer token (auto-generated atomically on first launch if omitted) |
-| `-h`, `--help` / `-V`, `--version` | — | — | Show CLI help or version (`stealth-type-server 0.6.0`) |
+| `-h`, `--help` / `-V`, `--version` | — | — | Show CLI help or version (`stealth-type-server 0.6.2`) |
 
 ### B. Cloud SQLite Schema (`cloud-sync.db`)
-8 tables: `meta`, `devices`, `sync_events` (`seq INTEGER PRIMARY KEY AUTOINCREMENT`, `event_id TEXT UNIQUE NOT NULL`, index `idx_sync_events_epoch_seq(epoch, seq)`), `progression_checkins`, `progression_claims`, `progression_unlocks`, `progression_equipped`, and `progression_meta`.
+9 tables: `progression_rank_exams`, `meta`, `devices`, `sync_events` (`seq INTEGER PRIMARY KEY AUTOINCREMENT`, `event_id TEXT UNIQUE NOT NULL`, index `idx_sync_events_epoch_seq(epoch, seq)`), `progression_checkins`, `progression_claims`, `progression_unlocks`, `progression_equipped`, and `progression_meta`.
 
 ### C. HTTP Security & Limits
 - Bounded **4-worker** `tiny_http` thread pool; all responses return `Content-Type: application/json; charset=utf-8` and `Cache-Control: no-store`.
@@ -209,7 +213,7 @@ Progression & Cloud Sync commands (v0.6.0):
      ```json
      {
        "ok": true,
-       "version": "0.6.0",
+       "version": "0.6.2",
        "uptimeSec": 120,
        "authenticated": true,
        "totalEvents": 4200,
@@ -226,7 +230,7 @@ Progression & Cloud Sync commands (v0.6.0):
        "deviceId": "<uuid>",
        "deviceName": "Work-PC",
        "platform": "windows",
-       "appVersion": "0.6.0",
+       "appVersion": "0.6.2",
        "resetEpoch": 0,
        "events": [ /* TelemetryEvent[] (max 10,000) */ ],
        "progression": { /* optional ProgressionSyncState */ }
@@ -263,6 +267,9 @@ Progression & Cloud Sync commands (v0.6.0):
 ### E. `ProgressionSyncState` Wire Schema & CRDT / LWW Merge Semantics
 ```json
 {
+  "growthStartedAt": 0,
+  "growthCoinCredit": 0,
+  "passedExams": [],
   "checkins": [
     { "date": "2026-12-26", "claimedAt": 1766710000000, "xpAwarded": 60, "coinsAwarded": 20, "streakDay": 1, "usedShield": false }
   ],
@@ -273,12 +280,16 @@ Progression & Cloud Sync commands (v0.6.0):
     { "itemId": "aurora", "category": "hand_material", "costCoins": 240, "unlockedAt": 1766712000000 }
   ],
   "equippedItems": {
+    "key_effect": { "itemId": "none", "updatedAt": 1766713000000 },
     "hand_material": { "itemId": "aurora", "updatedAt": 1766713000000 }
   },
   "streakShields": { "count": 1, "updatedAt": 1766713000000 }
 }
 ```
-Order-independent commutative merge rules (identical in `sync-server/src/merge.rs` and `monitor-app/src-tauri/src/progression.rs`):
+Growth period and merge rules
+
+- `growthStartedAt` (Unix milliseconds) and `growthCoinCredit` default to zero. The newer period replaces earlier check-ins, claims and exam passes. Older period data cannot restore them. Inventory and equipment merge across periods. The desktop stores `growth_started_at` and `growth_coin_credit` in meta and filters only progression queries. Event history, outbox and analytics are independent. The reset helper backs up the database and carries forward existing earned coins before deductions.
+- `passedExams` merges by `targetTierId`, earliest `passedAt`, maximum `bestCpm` and `bestAccuracy`.
 - `checkins`: set-union by `date`, keeping earliest `claimedAt` (`usedShield` accepts both JSON boolean and `0`/`1` integer on server ingress).
 - `claimedRewards`: set-union by `claimKey`, keeping earliest `claimedAt`.
 - `unlockedItems`: set-union by `itemId`, keeping earliest `unlockedAt`.
@@ -329,3 +340,7 @@ uv run monitor-app/scripts/sync_wordbanks.py --check  # read-only parity & invar
 - `keys`: MUST contain strictly printable US-ANSI ASCII (`0x20-0x7E`); omitted `keys` auto-map Chinese punctuation via `ZH_PUNCT_MAP` (`，→,`, `。→.`, `！→!`, `？→?`, `；→;`, `：→:`, `、→\`, `（→(`, `）→)`, `“”→"`, `‘’→'`, `—–→-`, `…·→.`, `《→<`, `》→>`, `【「『→[`, `】」』→]`, `￥→$`, `\u3000→ `).
 - `pinyin` (optional): tone-marked Unicode NFC string for desktop Practice Studio stacked Chinese display; normalized character length (excluding spaces) must match `keys.length`.
 - Built-in bank length safety bounds enforced by `sync_wordbanks.py`: `tokens.length <= 120`, `targetText.length <= 75`, VS Code layout width `<= 75ch`.
+
+### Legacy event migration (0.6.2)
+
+On first sync, the desktop streams complete lines up to the committed `events_offset`. Only events from the current reset epoch with matching local records enter the outbox. Unique event IDs and a transactional `sync_backfilled_v1` marker make retries idempotent. The desktop also synchronizes every 60 seconds while open when `autoSyncOnComplete` is enabled.

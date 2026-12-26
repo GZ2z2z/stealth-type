@@ -454,7 +454,7 @@ export function SettingsView({
 
         <div className="sync-policy-row">
           <label className="sync-policy-tile">
-            <span>每完成一组练习自动增量同步</span>
+            <span>每分钟及练习完成时同步</span>
             <input
               type="checkbox"
               checked={syncDraft.autoSyncOnComplete}
@@ -466,7 +466,7 @@ export function SettingsView({
             />
           </label>
           <label className="sync-policy-tile">
-            <span>应用启动时自动拉取云端进度</span>
+            <span>应用启动时自动同步</span>
             <input
               type="checkbox"
               checked={syncDraft.autoSyncOnStartup}

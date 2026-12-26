@@ -628,7 +628,7 @@ mod tests {
         let (st, body) = send_http(addr, "GET", "/api/v1/health", &[], &[]);
         assert_eq!(st, 200);
         assert_eq!(body["ok"], true);
-        assert_eq!(body["version"], "0.6.0");
+        assert_eq!(body["version"], SERVER_VERSION);
         assert_eq!(body["authenticated"], false);
         assert_eq!(body["totalEvents"], 0);
         assert_eq!(body["devicesCount"], 0);
@@ -1101,5 +1101,148 @@ mod tests {
                 "raw Bearer token must never be written to rotating logs"
             );
         }
+    }
+
+    #[test]
+    fn http_multi_device_passed_exams_and_key_effect_merge_and_reset() {
+        let srv = spawn_test_server();
+        let addr = srv.handle.addr();
+        let auth = auth_header(&srv.token);
+
+        // Device A pushes silver+gold passedExams and key_effect="aqua_ripple"
+        let push_a = serde_json::to_vec(&json!({
+            "deviceId": "pc-work",
+            "deviceName": "Work-PC",
+            "platform": "windows",
+            "appVersion": "0.6.0",
+            "resetEpoch": 0,
+            "events": [],
+            "progression": {
+                "equippedItems": {
+                    "key_effect": { "itemId": "aqua_ripple", "updatedAt": 2000 }
+                },
+                "passedExams": [
+                    {
+                        "targetTierId": "silver",
+                        "passedAt": 2000,
+                        "bestCpm": 140.0,
+                        "bestAccuracy": 0.91
+                    },
+                    {
+                        "targetTierId": "gold",
+                        "passedAt": 3000,
+                        "bestCpm": 170.5,
+                        "bestAccuracy": 0.94
+                    }
+                ]
+            }
+        }))
+        .unwrap();
+        let (st, _) = send_http(
+            addr,
+            "POST",
+            "/api/v1/sync/push",
+            &[("Authorization", &auth)],
+            &push_a,
+        );
+        assert_eq!(st, 200);
+
+        // Device B pushes earlier silver exam (higher accuracy, lower cpm), new platinum exam,
+        // and newer key_effect="spark_firework"
+        let push_b = serde_json::to_vec(&json!({
+            "deviceId": "pc-home",
+            "deviceName": "Home-PC",
+            "platform": "windows",
+            "appVersion": "0.6.0",
+            "resetEpoch": 0,
+            "events": [],
+            "progression": {
+                "equippedItems": {
+                    "key_effect": { "itemId": "spark_firework", "updatedAt": 5000 }
+                },
+                "passedExams": [
+                    {
+                        "targetTierId": "silver",
+                        "passedAt": 1000,
+                        "bestCpm": 125.0,
+                        "bestAccuracy": 0.96
+                    },
+                    {
+                        "targetTierId": "platinum",
+                        "passedAt": 6000,
+                        "bestCpm": 205.0,
+                        "bestAccuracy": 0.95
+                    }
+                ]
+            }
+        }))
+        .unwrap();
+        let (st, _) = send_http(
+            addr,
+            "POST",
+            "/api/v1/sync/push",
+            &[("Authorization", &auth)],
+            &push_b,
+        );
+        assert_eq!(st, 200);
+
+        // Pull and verify merged passedExams + equippedItems["key_effect"]
+        let (st, pulled) = send_http(
+            addr,
+            "GET",
+            "/api/v1/sync/pull?since=0&limit=100",
+            &[("Authorization", &auth)],
+            &[],
+        );
+        assert_eq!(st, 200);
+        let prog = &pulled["progression"];
+        assert_eq!(
+            prog["equippedItems"]["key_effect"]["itemId"],
+            "spark_firework"
+        );
+        assert_eq!(prog["equippedItems"]["key_effect"]["updatedAt"], 5000);
+
+        let exams = prog["passedExams"].as_array().unwrap();
+        assert_eq!(exams.len(), 3);
+        assert_eq!(exams[0]["targetTierId"], "silver");
+        assert_eq!(exams[0]["passedAt"], 1000);
+        assert_eq!(exams[0]["bestCpm"], 140.0);
+        assert_eq!(exams[0]["bestAccuracy"], 0.96);
+        assert_eq!(exams[1]["targetTierId"], "gold");
+        assert_eq!(exams[2]["targetTierId"], "platinum");
+
+        // Reset clears progression_rank_exams and progression_equipped
+        let (st, reset) = send_http(
+            addr,
+            "POST",
+            "/api/v1/reset",
+            &[("Authorization", &auth)],
+            &[],
+        );
+        assert_eq!(st, 200);
+        assert_eq!(reset["resetEpoch"], 1);
+
+        let (st, after_reset) = send_http(
+            addr,
+            "GET",
+            "/api/v1/sync/pull?since=0&limit=100",
+            &[("Authorization", &auth)],
+            &[],
+        );
+        assert_eq!(st, 200);
+        assert_eq!(
+            after_reset["progression"]["passedExams"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        assert_eq!(
+            after_reset["progression"]["equippedItems"]
+                .as_object()
+                .unwrap()
+                .len(),
+            0
+        );
     }
 }

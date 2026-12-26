@@ -2,10 +2,12 @@ import type {
   AppSettings,
   DailyPoint,
   EquippedCosmetics,
+  KeyEffectId,
   KeyStat,
   OverviewStats,
   PrescriptionStep,
   ProgressionOverview,
+  RankInfo,
   SpeedUnit,
   SyncConfig,
   SyncStatus,
@@ -33,8 +35,25 @@ export const DEFAULT_EQUIPPED_COSMETICS: EquippedCosmetics = {
   handMaterial: 'frost',
   deskTheme: 'porcelain',
   soundPack: 'thock',
-  rankFrame: 'default'
+  rankFrame: 'default',
+  keyEffect: 'none'
 };
+
+export const KEY_EFFECT_IDS: readonly KeyEffectId[] = [
+  'none',
+  'aqua_ripple',
+  'spark_firework',
+  'plasma_ring',
+  'sakura_petals',
+  'cyber_matrix'
+];
+
+export function normalizeKeyEffect(raw: unknown): KeyEffectId {
+  if (typeof raw === 'string' && (KEY_EFFECT_IDS as readonly string[]).includes(raw)) {
+    return raw as KeyEffectId;
+  }
+  return 'none';
+}
 
 export const DEFAULT_SYNC_CONFIG: SyncConfig = {
   enabled: false,
@@ -131,7 +150,14 @@ export function sanitizeLocalEvents(
   });
 }
 
-export function countUnclaimedProgression(prog: ProgressionOverview | null | undefined): number {
+export function countUnclaimedAchievements(prog: ProgressionOverview | null | undefined): number {
+  if (!prog) {
+    return 0;
+  }
+  return prog.achievements.filter((a) => a.unlocked && !a.claimed).length;
+}
+
+export function countUnclaimedGrowth(prog: ProgressionOverview | null | undefined): number {
   if (!prog) {
     return 0;
   }
@@ -139,8 +165,27 @@ export function countUnclaimedProgression(prog: ProgressionOverview | null | und
   const daily = prog.dailyQuests.filter((q) => q.completed && !q.claimed).length;
   const weekly = prog.weeklyQuests.filter((q) => q.completed && !q.claimed).length;
   const milestones = prog.milestones.filter((m) => m.unlocked && !m.claimed).length;
-  const achievements = prog.achievements.filter((a) => a.unlocked && !a.claimed).length;
-  return checkIn + daily + weekly + milestones + achievements;
+  return checkIn + daily + weekly + milestones;
+}
+
+export function countUnclaimedProgression(prog: ProgressionOverview | null | undefined): number {
+  if (!prog) {
+    return 0;
+  }
+  return countUnclaimedGrowth(prog) + countUnclaimedAchievements(prog);
+}
+
+export function formatRankLabel(rank: Pick<RankInfo, 'tierName' | 'division' | 'title'>): {
+  primary: string;
+  subtitle: string;
+} {
+  const tierName = (rank.tierName || '').trim();
+  const division = (rank.division || '').trim();
+  const primary = division ? `${tierName} ${division}` : tierName;
+  const rawTitle = (rank.title || '').trim();
+  const subtitle =
+    !rawTitle || rawTitle === primary || rawTitle === tierName ? '' : rawTitle;
+  return { primary, subtitle };
 }
 
 export function formatRelativeTime(ts: number | null | undefined, nowMs = Date.now()): string {

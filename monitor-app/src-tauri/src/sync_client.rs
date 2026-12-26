@@ -511,6 +511,64 @@ fn persist_devices(db: &AppDb, devices: &[RemoteDeviceInfo]) {
     }
 }
 
+/// Pre-sync builds already persisted events locally without populating sync_outbox.
+/// Only queue complete, previously ingested rows from the current history epoch.
+/// Remote pulls never append to events.jsonl, so they cannot re-enter the queue.
+fn backfill_legacy_events(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
+    use std::io::{BufRead, BufReader, Read};
+
+    if db.get_meta("sync_backfilled_v1")?.is_some() {
+        return Ok(0);
+    }
+    let _io = db.lock_io()?;
+    let offset = db.get_meta("events_offset")?
+        .and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let epoch = db.get_reset_epoch()?;
+    let path = data_dir.join("events.jsonl");
+    let mut conn = db.lock_conn()?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut added = 0;
+    if offset > 0 && path.try_exists().map_err(|e| e.to_string())? {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut insert = tx.prepare(
+            "INSERT OR IGNORE INTO sync_outbox(event_id, epoch, payload_json, created_at)
+             SELECT ?1, ?2, ?3, ?4 WHERE CASE ?5
+             WHEN 'keystroke' THEN EXISTS(SELECT 1 FROM keystrokes WHERE id=?1 AND session_id=?6)
+             WHEN 'line_complete' THEN EXISTS(SELECT 1 FROM lines WHERE id=?1 AND session_id=?6)
+             WHEN 'session_start' THEN EXISTS(SELECT 1 FROM sessions WHERE id=?6)
+             WHEN 'session_end' THEN EXISTS(SELECT 1 FROM sessions WHERE id=?6 AND ended_at IS NOT NULL)
+             ELSE 0 END"
+        ).map_err(|e| e.to_string())?;
+        let now = Local::now().timestamp_millis();
+        let mut reader = BufReader::new(file.take(offset));
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let n = reader.by_ref().take(2 * 1024 * 1024).read_until(b'\n', &mut line)
+                .map_err(|e| e.to_string())?;
+            if n == 0 { break; }
+            if !line.ends_with(b"\n") {
+                reader.skip_until(b'\n').map_err(|e| e.to_string())?;
+                continue;
+            }
+            let Ok(payload) = std::str::from_utf8(&line) else { continue };
+            let payload = payload.trim().trim_start_matches('\u{feff}');
+            let Ok(ev) = serde_json::from_str::<Value>(payload) else { continue };
+            if ev["epoch"].as_u64().unwrap_or(0) != epoch { continue; }
+            let (Some(id), Some(kind), Some(session)) =
+                (ev["id"].as_str(), ev["type"].as_str(), ev["sessionId"].as_str())
+                else { continue };
+            if id.is_empty() || session.is_empty() { continue; }
+            added += insert.execute(params![id, epoch, payload, now, kind, session])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    tx.execute("INSERT OR REPLACE INTO meta(key,value) VALUES ('sync_backfilled_v1','1')", [])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(added)
+}
+
 pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
     let _sync_guard = db.lock_sync()?;
     let config = get_sync_config(db)?;
@@ -545,6 +603,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
         });
     }
 
+    backfill_legacy_events(db, data_dir)?;
     let agent = build_http_agent(10);
     let auth_header = format!("Bearer {}", config.token.trim());
     let mut local_epoch = db.get_reset_epoch()?;
@@ -835,7 +894,9 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
 mod tests {
     use super::*;
     use crate::ingest::ingest_local_events_batch;
-    use crate::progression::{claim_daily_checkin, get_progression};
+    use crate::progression::{
+        claim_daily_checkin, get_progression, submit_rank_exam, RankExamSubmission,
+    };
     use serde_json::json;
     use std::fs;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -848,6 +909,29 @@ mod tests {
             std::env::temp_dir().join(format!("st-sync-{}-{}", label, Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn backfill_only_queues_known_local_events_once() {
+        let db = AppDb::open_memory().unwrap();
+        let dir = temp_dir("legacy");
+        db.set_meta("reset_epoch", "1").unwrap();
+        let event = |id: &str, epoch: u64| json!({
+            "id": id, "sessionId": "s1", "type": "keystroke", "ts": 101, "epoch": epoch
+        });
+        ingest_events_batch_with_source(&db, &[event("old", 1), event("remote", 1)], false).unwrap();
+        ingest_events_batch_with_source(&db, &[event("recent", 1)], true).unwrap();
+        let lines = [event("old", 1), event("old", 1), event("recent", 1),
+            event("unknown", 1), event("remote", 0)]
+            .iter().map(|v| format!("{v}\n")).collect::<String>();
+        fs::write(dir.join("events.jsonl"), format!("{lines}{}\n", event("remote", 1))).unwrap();
+        db.set_meta("events_offset", &lines.len().to_string()).unwrap();
+        assert_eq!(backfill_legacy_events(&db, &dir).unwrap(), 1);
+        assert_eq!(backfill_legacy_events(&db, &dir).unwrap(), 0);
+        let batch = read_outbox_batch(&db, 0, 1, 100).unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[1].1["id"], "old");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -998,6 +1082,20 @@ mod tests {
                             if parsed.streak_shields.updated_at > st.progression.streak_shields.updated_at {
                                 st.progression.streak_shields = parsed.streak_shields;
                             }
+                            for ex in parsed.passed_exams {
+                                if let Some(cur) = st
+                                    .progression
+                                    .passed_exams
+                                    .iter_mut()
+                                    .find(|x| x.target_tier_id == ex.target_tier_id)
+                                {
+                                    cur.passed_at = cur.passed_at.min(ex.passed_at);
+                                    cur.best_cpm = cur.best_cpm.max(ex.best_cpm);
+                                    cur.best_accuracy = cur.best_accuracy.max(ex.best_accuracy);
+                                } else {
+                                    st.progression.passed_exams.push(ex);
+                                }
+                            }
                         }
                     }
                     let dev = RemoteDeviceInfo {
@@ -1085,6 +1183,22 @@ mod tests {
         })];
         assert_eq!(ingest_local_events_batch(&db, &dir, &local_ev).unwrap(), 1);
         claim_daily_checkin(&db).unwrap();
+        db.lock_conn().unwrap().execute(
+            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'milestone', 2600, 0, 1000)", [],
+        ).unwrap();
+        submit_rank_exam(
+            &db,
+            &RankExamSubmission {
+                target_tier_id: "silver".to_string(),
+                avg_cpm: 135.0,
+                accuracy: 0.93,
+                keystroke_accuracy: 0.92,
+                total_keystrokes: 200,
+                duration_ms: 88_000,
+                lines_completed: 4,
+            },
+        )
+        .unwrap();
         assert_eq!(get_sync_status(&db).unwrap().pending_outbox, 1);
 
         // First sync: pushes local-k1 (1), pulls remote-k1 (1), does NOT re-queue remote-k1!
@@ -1136,7 +1250,10 @@ mod tests {
         assert!(rb.ok);
         assert_eq!(rb.pulled, 2);
         assert!(rb.progression_merged);
-        assert!(get_progression(&db_b).unwrap().checked_in_today);
+        let prog_b = get_progression(&db_b).unwrap();
+        assert!(prog_b.checked_in_today);
+        assert_eq!(prog_b.passed_exams.len(), 1);
+        assert_eq!(prog_b.passed_exams[0].target_tier_id, "silver");
 
         stop.store(true, Ordering::SeqCst);
         server.unblock();

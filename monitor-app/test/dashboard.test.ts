@@ -8,6 +8,8 @@ import {
   getPreviewFingerKeyStats,
   getPreviewOverview,
   getPreviewProgression,
+  getPreviewRankExam,
+  submitPreviewRankExam,
   getPreviewSyncStatus,
   getPreviewWordbankData,
   getPreviewWordbankMetas,
@@ -36,6 +38,11 @@ import {
   clearStoredAutoCoach,
   computeActivityRingProgress,
   countUnclaimedProgression,
+  countUnclaimedGrowth,
+  countUnclaimedAchievements,
+  formatRankLabel,
+  KEY_EFFECT_IDS,
+  normalizeKeyEffect,
   formatDateTime,
   formatDuration,
   formatFixed,
@@ -286,11 +293,26 @@ test('KeyboardHeatmap ANSI layout rows sum to exact 15u and zero-latency keys st
   assert.equal(getKeyHeatTier(merged, 'latency'), 'empty');
   assert.equal(getKeyHeatTier(merged, 'errorRate'), 'bad');
 
-  assert.equal(getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 120, hasLatency: true }, 'latency'), 'good');
-  assert.equal(getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 200, hasLatency: true }, 'latency'), 'info');
-  assert.equal(getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 320, hasLatency: true }, 'latency'), 'warn');
-  assert.equal(getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 450, hasLatency: true }, 'latency'), 'severe');
-  assert.equal(getKeyHeatTier({ count: 10, err: 2, errRate: 0.2, lat: 150, hasLatency: true }, 'errorRate'), 'severe');
+  assert.equal(
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 120, hasLatency: true }, 'latency'),
+    'good'
+  );
+  assert.equal(
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 200, hasLatency: true }, 'latency'),
+    'info'
+  );
+  assert.equal(
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 320, hasLatency: true }, 'latency'),
+    'warn'
+  );
+  assert.equal(
+    getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 450, hasLatency: true }, 'latency'),
+    'severe'
+  );
+  assert.equal(
+    getKeyHeatTier({ count: 10, err: 2, errRate: 0.2, lat: 150, hasLatency: true }, 'errorRate'),
+    'severe'
+  );
 });
 
 test('previewData aligns with all 17 canonical wordbanks and 10 fingers', () => {
@@ -313,7 +335,10 @@ test('previewData aligns with all 17 canonical wordbanks and 10 fingers', () => 
 
   const overview = getPreviewOverview(7);
   assert.equal(overview.trendSeries.length, 7);
-  assert.equal(overview.prescription.reduce((s, p) => s + p.minutes, 0), overview.dailyGoalMinutes);
+  assert.equal(
+    overview.prescription.reduce((s, p) => s + p.minutes, 0),
+    overview.dailyGoalMinutes
+  );
 
   assert.equal(getPreviewFingerKeyStats().fingers.length, 10);
   assert.equal(getPreviewWordbankOverview().banks.length, 17);
@@ -425,14 +450,8 @@ test('v0.6.0 progression & cloud sync helpers and interactive preview stores beh
   const syncSt = getPreviewSyncStatus();
   assert.equal(getSyncBadgeSummary(syncSt, false).tone, 'synced');
   assert.equal(getSyncBadgeSummary(syncSt, true).tone, 'syncing');
-  assert.equal(
-    getSyncBadgeSummary({ ...syncSt, pendingOutbox: 5 }, false).label,
-    '待同步 5'
-  );
-  assert.equal(
-    getSyncBadgeSummary({ ...syncSt, state: 'offline', pendingOutbox: 3 }, false).tone,
-    'offline'
-  );
+  assert.equal(getSyncBadgeSummary({ ...syncSt, pendingOutbox: 5 }, false).label, '待同步 5');
+  assert.equal(getSyncBadgeSummary({ ...syncSt, state: 'offline', pendingOutbox: 3 }, false).tone, 'offline');
   assert.equal(
     getSyncBadgeSummary({ ...syncSt, config: { ...syncSt.config, enabled: false } }, false).tone,
     'disabled'
@@ -466,4 +485,62 @@ test('v0.6.0 progression & cloud sync helpers and interactive preview stores beh
   assert.equal(afterPurchase.rewards.find((r) => r.id === 'aurora')?.unlocked, true);
   const afterEquip = equipPreviewRewardItem('aurora');
   assert.equal(afterEquip.equipped.handMaterial, 'aurora');
+});
+
+test('rank titles stay distinct and shortcut badges partition all unclaimed rewards', () => {
+  assert.deepEqual(formatRankLabel({ tierName: '钻石行云', division: 'III', title: '钻石行云 III' }), {
+    primary: '钻石行云 III',
+    subtitle: ''
+  });
+  assert.deepEqual(formatRankLabel({ tierName: '王者', division: '', title: '键道王者' }), {
+    primary: '王者',
+    subtitle: '键道王者'
+  });
+  const p = getPreviewProgression();
+  assert.equal(countUnclaimedGrowth(p) + countUnclaimedAchievements(p), p.unclaimedCount);
+  assert.equal(p.achievements.length, 30);
+  assert.equal(new Set(p.achievements.map((a) => a.id)).size, 30);
+});
+
+test('key effects require purchase and the selected one survives view reloads', () => {
+  assert.equal(normalizeKeyEffect('invalid'), 'none');
+  assert.deepEqual(
+    getPreviewProgression()
+      .rewards.filter((r) => r.category === 'key_effect')
+      .map((r) => r.id),
+    KEY_EFFECT_IDS
+  );
+  assert.throws(() => equipPreviewRewardItem('spark_firework'));
+  const before = getPreviewProgression().coins;
+  purchasePreviewRewardItem('spark_firework');
+  equipPreviewRewardItem('spark_firework');
+  assert.equal(getPreviewProgression().equipped.keyEffect, 'spark_firework');
+  assert.equal(purchasePreviewRewardItem('spark_firework').coins, before - 260);
+  equipPreviewRewardItem('none');
+});
+
+test('promotion requires all mixed prompts, RP, speed and accuracy, granting rewards once', () => {
+  const p = getPreviewProgression();
+  assert.equal(p.rankLadder.length, 8);
+  assert.equal(p.rank.division, 'I');
+  assert.throws(() => getPreviewRankExam('master'));
+  const exam = getPreviewRankExam('diamond');
+  assert.equal(new Set(exam.bankIds).size, 6);
+  const submission = {
+    targetTierId: exam.targetTierId,
+    avgCpm: 250,
+    accuracy: 0.945,
+    keystrokeAccuracy: 0.94,
+    linesCompleted: 6,
+    durationMs: 80000,
+    totalKeystrokes: 340
+  };
+  for (const change of [{ linesCompleted: 5 }, { avgCpm: 249 }, { accuracy: 0.944 }]) {
+    assert.equal(submitPreviewRankExam({ ...submission, ...change }).passed, false);
+  }
+  const result = submitPreviewRankExam(submission);
+  assert.ok(result.promoted);
+  assert.equal(result.progression.rank.tierId, 'diamond');
+  assert.equal(result.coinsAwarded, 220);
+  assert.equal(submitPreviewRankExam(submission).xpAwarded, 0);
 });
