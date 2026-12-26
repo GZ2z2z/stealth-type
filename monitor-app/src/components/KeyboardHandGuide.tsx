@@ -1,3 +1,4 @@
+import { useDecoration, useVisuals } from './VisualControls';
 import { Deck, KeyFinish } from '../keyboard/Construction';
 import { boards, keyTint, outline, type Construction } from '../keyboard/geometry';
 import { playSwitch } from '../typing/mixer';
@@ -127,12 +128,6 @@ function getTargetCoordForKey(keyId: string): { x: number; y: number } | null {
     return { x: 378, y: rect.cy };
   }
   return { x: rect.cx, y: rect.cy };
-}
-
-function resolvePressedFinger(rawKey: string, code?: string): FingerCode | null {
-  const keyId = resolvePressedKeyId(rawKey, code);
-  if (!keyId) return null;
-  return KEY_DEF_MAP.get(keyId)?.finger ?? null;
 }
 
 function isAlphaKey(def: KeyDef): boolean {
@@ -413,9 +408,11 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
 
   const handLastPressed = useMemo(() => {
     if (!lastPressed) return null;
-    const finger = resolvePressedFinger(lastPressed.key, lastPressed.code);
+    const keyId=resolvePressedKeyId(lastPressed.key,lastPressed.code);
+    if(!keyId) return null;
+    const finger=KEY_DEF_MAP.get(keyId)?.finger;
     if (!finger) return null;
-    return { finger, correct: lastPressed.correct, seq: lastPressed.seq };
+    return { finger, coord:getTargetCoordForKey(keyId), correct:lastPressed.correct, seq:lastPressed.seq };
   }, [lastPressed]);
 
   const caption = showBackspacePrompt
@@ -578,6 +575,7 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
           <g className="st-kbd-keys-layer">{keys.map((key) => <KeyPart key={key.def.id} layer="cap" {...key}/>)}</g>
         </svg>
 
+        <BoardLight board={board} height={svgH} active={active}/>
         {handsVisible && hand3dMountReady && (
           <div className="st-hand3d-layer" aria-hidden="true">
             <Hand3DErrorBoundary onError={handle3dUnavailable}>
@@ -848,4 +846,31 @@ const KeyPart = memo(function KeyPart({
           </g>
         </g>
     );
+});
+
+// One static silhouette for the entire board. Only the light behind it moves.
+// Match the physical switch footprints without animating each SVG key.
+const BoardLight = memo(function BoardLight({board,height,active}:{
+  board:Construction; height:number; active:boolean
+}){
+  const {lights}=useVisuals();
+  const enabled=active && lights!=='off';
+  const ref=useDecoration<HTMLDivElement>(enabled);
+  const mask=useMemo(()=>{
+    if (!enabled) return '';
+    const i=board.inset;
+    const paths=KEYBOARD_KEYS.map(def=>{
+      const key=KEY_RECT_MAP.get(def.id)!;
+      const d=outline(board.profile,key.w-i*2,key.h-i*2,def.row);
+      return '<path transform="translate('+(key.x+i)+' '+(key.y+i)+')" d="'+d+'"/>';
+    }).join('');
+    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="760" height="250" viewBox="0 0 760 250" preserveAspectRatio="none">'+
+      '<g stroke="white" stroke-linejoin="round" fill="none"><g stroke-width="2.6">'+paths+'</g>'+
+      '<g opacity=".18" stroke-width="6">'+paths+'</g><path stroke-width="3.5" d="M30 246H730"/></g></svg>';
+    return 'url("data:image/svg+xml,'+encodeURIComponent(svg)+'")';
+  },[board,enabled]);
+  if(!enabled) return null;
+  return <div ref={ref} className={'deck-light light-'+lights} aria-hidden="true"
+    style={{height:(250/height*100)+'%',maskImage:mask,
+      ['--led-a' as string]:board.accent,['--led-b' as string]:board.second}}><i/></div>;
 });

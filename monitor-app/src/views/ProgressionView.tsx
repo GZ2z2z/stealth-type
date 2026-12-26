@@ -293,7 +293,7 @@ export function ProgressionView({
                   title={`${tier.name} · ${tier.title}（${tier.minRp.toLocaleString()} RP 起）`}
                 >
                   <RankTrim />
-                  <RankEmblem tierId={tier.tierId} size={46} theme={theme} />
+                  <RankEmblem thumbnail tierId={tier.tierId} size={46} theme={theme} />
                   <strong>{tier.name}{tier.current && data.rank.division ? ' ' + data.rank.division : ''}</strong>
                   <small className="tabular">{tier.minRp.toLocaleString()} RP</small>
                   {passed && <Check size={12} aria-label="已达成" />}

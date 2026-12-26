@@ -1,3 +1,4 @@
+import { VisualControls } from '../components/VisualControls';
 import { SoundMixer } from '../components/SoundMixer';
 import {
   ArrowUpCircle,
@@ -948,6 +949,7 @@ export function SettingsView({
             </div>
           </div>
 
+          <VisualControls/>
           <div className="settings-row">
             <div className="settings-row-info">
               <label htmlFor={charsInputId} className="settings-row-label">

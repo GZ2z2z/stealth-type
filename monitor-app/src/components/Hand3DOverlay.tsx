@@ -1,8 +1,17 @@
+import { handSurface } from './handSurface';
+import { useVisuals } from './VisualControls';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { FingerCode } from '../typing/fingerMap';
 import type { HandMaterialId } from '../types';
+
+interface Strike {
+  finger: FingerCode;
+  correct: boolean;
+  seq: number;
+  coord: {x:number; y:number} | null;
+}
 
 export interface Hand3DOverlayProps {
   /** Keyboard SVG coordinate space width/height */
@@ -14,7 +23,7 @@ export interface Hand3DOverlayProps {
   shiftFinger: FingerCode | null;
   shiftCoord: { x: number; y: number } | null;
   /** Press strike feedback */
-  lastPressed?: { finger: FingerCode; correct: boolean; seq: number } | null;
+  lastPressed?: Strike | null;
   theme: 'light' | 'dark';
   /** Equipped translucent glass material preset from Rewards Vault. */
   handMaterial?: HandMaterialId | string;
@@ -61,24 +70,6 @@ interface FingerRig {
   restDistQ: THREE.Quaternion;
 }
 
-interface HandGlassUniforms {
-  uPresence: { value: number };
-  uActiveWeights0: { value: THREE.Vector4 };
-  uActiveWeights1: { value: number };
-  uActiveColor: { value: THREE.Color };
-  uActiveTintStrength: { value: number };
-  uActiveEmissive: { value: number };
-  uActiveAlphaBoost: { value: number };
-  uRimColor: { value: THREE.Color };
-  uRimStrength: { value: number };
-  uRimAlphaBoost: { value: number };
-  uRimIsDark: { value: number };
-  uFadeTopY: { value: number };
-  uFadeBottomY: { value: number };
-  uWristFadeLo: { value: number };
-  uWristFadeHi: { value: number };
-}
-
 interface LoadedHandRig {
   side: HandSide;
   sFactor: number;
@@ -86,9 +77,8 @@ interface LoadedHandRig {
   wrist: THREE.Bone;
   restWristQ: THREE.Quaternion;
   fingers: Record<FingerSlot, FingerRig>;
-  material: THREE.MeshPhysicalMaterial;
-  depthMaterial: THREE.MeshBasicMaterial;
-  uniforms: HandGlassUniforms;
+  uniforms: ReturnType<typeof handSurface>['uniforms'];
+  applyLook: ReturnType<typeof handSurface>['applyLook'];
   homeRoot: THREE.Vector3;
   homeTipsSvg: Record<FingerSlot, { x: number; y: number }>;
   current: HandPoseState;
@@ -106,6 +96,8 @@ interface LoadedHandRig {
     slot: FingerSlot;
     correct: boolean;
     elapsed: number;
+    contact: HandPoseState;
+    hold: number;
   } | null;
 }
 
@@ -134,7 +126,7 @@ const FINGER_TO_HAND_SLOT: Record<FingerCode, { side: HandSide; slot: FingerSlot
 
 // Uniform anatomical scale: matches real WebXR hand span (~7.1cm splayed, ~5.7cm typing)
 // to the 760-unit keyboard coordinate space (50 SVG units per ANSI key pitch).
-const HAND_SCALE = 2220;
+const HAND_SCALE = 2180;
 const MAX_POSE_CACHE_ENTRIES = 160;
 
 // Module-level GLB buffer cache so tab switches and hand toggles never re-fetch over IPC/HTTP.
@@ -202,12 +194,12 @@ function makeHomeAngles(side: HandSide): {
 } {
   const s = side === 'right' ? 1 : -1;
   return {
-    wrist: [-0.06, s * 0.16, s * -0.04],
+    wrist: [-0.09, s * 0.14, s * -0.061],
     fingers: {
       pinky: { metaX: 0, metaY: 0, proxX: -0.22, proxY: s * -0.03, interX: -0.34, distX: -0.18 },
-      ring: { metaX: 0, metaY: 0, proxX: -0.39, proxY: 0, interX: -0.56, distX: -0.32 },
-      middle: { metaX: 0, metaY: 0, proxX: -0.48, proxY: s * 0.04, interX: -0.7, distX: -0.39 },
-      index: { metaX: 0, metaY: 0, proxX: -0.44, proxY: s * 0.09, interX: -0.61, distX: -0.34 },
+      ring: { metaX: 0, metaY: 0, proxX: -0.33, proxY: 0, interX: -0.35, distX: -0.15 },
+      middle: { metaX: 0, metaY: 0, proxX: -0.43, proxY: s * 0.03, interX: -0.48, distX: -0.16 },
+      index: { metaX: 0, metaY: 0, proxX: -0.31, proxY: s * 0.09, interX: -0.35, distX: -0.15 },
       thumb: { metaX: -0.1, metaY: s * -0.18, proxX: -0.18, proxY: 0, interX: 0, distX: -0.12 }
     }
   };
@@ -326,7 +318,7 @@ function updateFingerChainWorld(fr: FingerRig, startAt: 'meta' | 'prox' | 'inter
 function syncWristFadeUniforms(rig: LoadedHandRig): void {
   TMP_VEC.setFromMatrixPosition(rig.wrist.matrixWorld);
   rig.uniforms.uWristFadeLo.value = TMP_VEC.y - 8 * rig.sFactor;
-  rig.uniforms.uWristFadeHi.value = TMP_VEC.y + 105 * rig.sFactor;
+  rig.uniforms.uWristFadeHi.value = TMP_VEC.y + 110 * rig.sFactor;
 }
 
 function applyPoseToRig(
@@ -436,7 +428,7 @@ function createHaloTexture(): THREE.CanvasTexture {
 
 /**
  * Adds per-vertex finger bone influence attributes (`aFingerW0`, `aFingerW1`) so the
- * active finger smoothly glows warm orange right inside the sculpted frosted-glass mesh.
+ * active finger smoothly glows warm orange right inside the sculpted skinned mesh.
  */
 function attachFingerWeightAttributes(skinned: THREE.SkinnedMesh): void {
   const geom = skinned.geometry;
@@ -498,430 +490,6 @@ function attachFingerWeightAttributes(skinned: THREE.SkinnedMesh): void {
   geom.setAttribute('aFingerW1', new THREE.BufferAttribute(w1, 1));
 }
 
-interface HandMaterialLook {
-  baseColor: string;
-  roughness: number;
-  metalness: number;
-  clearcoat: number;
-  clearcoatRoughness: number;
-  opacity: number;
-  activeColor: string;
-  activeTintStrength: number;
-  activeEmissive: number;
-  activeAlphaBoost: number;
-  rimColor: string;
-  rimStrength: number;
-  rimAlphaBoost: number;
-  rimEmissive: boolean;
-}
-
-function normalizeHandMaterial(id: HandMaterialId | string | undefined): HandMaterialId {
-  if (
-    id === 'aurora' ||
-    id === 'ember' ||
-    id === 'obsidian_gold' ||
-    id === 'jade_glass' ||
-    id === 'rose_quartz' ||
-    id === 'cobalt_neon' ||
-    id === 'frost'
-  ) {
-    return id;
-  }
-  return 'frost';
-}
-
-function getHandMaterialLook(
-  theme: 'light' | 'dark',
-  materialId: HandMaterialId | string | undefined
-): HandMaterialLook {
-  const mat = normalizeHandMaterial(materialId);
-  const isDark = theme === 'dark';
-
-  if (mat === 'aurora') {
-    return isDark
-      ? {
-          baseColor: '#56b8b0',
-          roughness: 0.22,
-          metalness: 0.16,
-          clearcoat: 0.78,
-          clearcoatRoughness: 0.16,
-          opacity: 0.3,
-          activeColor: '#ff7d47',
-          activeTintStrength: 0.82,
-          activeEmissive: 0.44,
-          activeAlphaBoost: 0.34,
-          rimColor: '#86f6ea',
-          rimStrength: 0.78,
-          rimAlphaBoost: 0.4,
-          rimEmissive: true
-        }
-      : {
-          baseColor: '#7bc8c4',
-          roughness: 0.25,
-          metalness: 0.08,
-          clearcoat: 0.72,
-          clearcoatRoughness: 0.18,
-          opacity: 0.28,
-          activeColor: '#ff5c12',
-          activeTintStrength: 0.84,
-          activeEmissive: 0.2,
-          activeAlphaBoost: 0.34,
-          rimColor: '#0e746c',
-          rimStrength: 0.72,
-          rimAlphaBoost: 0.36,
-          rimEmissive: false
-        };
-  }
-
-  if (mat === 'ember') {
-    return isDark
-      ? {
-          baseColor: '#c9764d',
-          roughness: 0.28,
-          metalness: 0.16,
-          clearcoat: 0.66,
-          clearcoatRoughness: 0.22,
-          opacity: 0.31,
-          activeColor: '#ff8b4a',
-          activeTintStrength: 0.88,
-          activeEmissive: 0.52,
-          activeAlphaBoost: 0.35,
-          rimColor: '#ffc299',
-          rimStrength: 0.74,
-          rimAlphaBoost: 0.38,
-          rimEmissive: true
-        }
-      : {
-          baseColor: '#d99573',
-          roughness: 0.32,
-          metalness: 0.06,
-          clearcoat: 0.62,
-          clearcoatRoughness: 0.24,
-          opacity: 0.28,
-          activeColor: '#f04a0c',
-          activeTintStrength: 0.88,
-          activeEmissive: 0.22,
-          activeAlphaBoost: 0.34,
-          rimColor: '#8f310c',
-          rimStrength: 0.7,
-          rimAlphaBoost: 0.35,
-          rimEmissive: false
-        };
-  }
-
-  if (mat === 'jade_glass') {
-    return isDark
-      ? {
-          baseColor: '#2f9e75',
-          roughness: 0.2,
-          metalness: 0.14,
-          clearcoat: 0.86,
-          clearcoatRoughness: 0.14,
-          opacity: 0.34,
-          activeColor: '#56e39f',
-          activeTintStrength: 0.82,
-          activeEmissive: 0.42,
-          activeAlphaBoost: 0.34,
-          rimColor: '#a7f3d0',
-          rimStrength: 0.8,
-          rimAlphaBoost: 0.38,
-          rimEmissive: true
-        }
-      : {
-          baseColor: '#69c29f',
-          roughness: 0.22,
-          metalness: 0.06,
-          clearcoat: 0.8,
-          clearcoatRoughness: 0.16,
-          opacity: 0.3,
-          activeColor: '#10b981',
-          activeTintStrength: 0.84,
-          activeEmissive: 0.18,
-          activeAlphaBoost: 0.34,
-          rimColor: '#047857',
-          rimStrength: 0.72,
-          rimAlphaBoost: 0.36,
-          rimEmissive: false
-        };
-  }
-
-  if (mat === 'rose_quartz') {
-    return isDark
-      ? {
-          baseColor: '#d98fa8',
-          roughness: 0.24,
-          metalness: 0.12,
-          clearcoat: 0.82,
-          clearcoatRoughness: 0.15,
-          opacity: 0.32,
-          activeColor: '#ff79b0',
-          activeTintStrength: 0.85,
-          activeEmissive: 0.46,
-          activeAlphaBoost: 0.35,
-          rimColor: '#fbcfe8',
-          rimStrength: 0.78,
-          rimAlphaBoost: 0.38,
-          rimEmissive: true
-        }
-      : {
-          baseColor: '#e6a8be',
-          roughness: 0.26,
-          metalness: 0.05,
-          clearcoat: 0.76,
-          clearcoatRoughness: 0.18,
-          opacity: 0.29,
-          activeColor: '#e11d74',
-          activeTintStrength: 0.84,
-          activeEmissive: 0.2,
-          activeAlphaBoost: 0.34,
-          rimColor: '#9d174d',
-          rimStrength: 0.7,
-          rimAlphaBoost: 0.35,
-          rimEmissive: false
-        };
-  }
-
-  if (mat === 'cobalt_neon') {
-    return isDark
-      ? {
-          baseColor: '#2563eb',
-          roughness: 0.18,
-          metalness: 0.3,
-          clearcoat: 0.92,
-          clearcoatRoughness: 0.12,
-          opacity: 0.36,
-          activeColor: '#38bdf8',
-          activeTintStrength: 0.88,
-          activeEmissive: 0.56,
-          activeAlphaBoost: 0.36,
-          rimColor: '#7dd3fc',
-          rimStrength: 0.9,
-          rimAlphaBoost: 0.42,
-          rimEmissive: true
-        }
-      : {
-          baseColor: '#4f7de0',
-          roughness: 0.22,
-          metalness: 0.2,
-          clearcoat: 0.85,
-          clearcoatRoughness: 0.15,
-          opacity: 0.31,
-          activeColor: '#0284c7',
-          activeTintStrength: 0.86,
-          activeEmissive: 0.22,
-          activeAlphaBoost: 0.34,
-          rimColor: '#1d4ed8',
-          rimStrength: 0.78,
-          rimAlphaBoost: 0.38,
-          rimEmissive: false
-        };
-  }
-
-  if (mat === 'obsidian_gold') {
-    return isDark
-      ? {
-          baseColor: '#2d323d',
-          roughness: 0.2,
-          metalness: 0.34,
-          clearcoat: 0.9,
-          clearcoatRoughness: 0.14,
-          opacity: 0.38,
-          activeColor: '#ff9a3c',
-          activeTintStrength: 0.86,
-          activeEmissive: 0.54,
-          activeAlphaBoost: 0.36,
-          rimColor: '#ffd166',
-          rimStrength: 0.88,
-          rimAlphaBoost: 0.42,
-          rimEmissive: true
-        }
-      : {
-          baseColor: '#484d58',
-          roughness: 0.24,
-          metalness: 0.28,
-          clearcoat: 0.85,
-          clearcoatRoughness: 0.16,
-          opacity: 0.32,
-          activeColor: '#ff632a',
-          activeTintStrength: 0.86,
-          activeEmissive: 0.24,
-          activeAlphaBoost: 0.35,
-          rimColor: '#c48a18',
-          rimStrength: 0.84,
-          rimAlphaBoost: 0.38,
-          rimEmissive: true
-        };
-  }
-
-  // Default 'frost': crisp frosted pearl / ice glass
-  return isDark
-    ? {
-        baseColor: '#a4adb8',
-        roughness: 0.36,
-        metalness: 0.14,
-        clearcoat: 0.45,
-        clearcoatRoughness: 0.28,
-        opacity: 0.31,
-        activeColor: '#ff7937',
-        activeTintStrength: 0.84,
-        activeEmissive: 0.38,
-        activeAlphaBoost: 0.32,
-        rimColor: '#e8edf3',
-        rimStrength: 0.64,
-        rimAlphaBoost: 0.37,
-        rimEmissive: true
-      }
-    : {
-        baseColor: '#b0bac4',
-        roughness: 0.42,
-        metalness: 0.04,
-        clearcoat: 0.45,
-        clearcoatRoughness: 0.28,
-        opacity: 0.29,
-        activeColor: '#ff5c12',
-        activeTintStrength: 0.86,
-        activeEmissive: 0.16,
-        activeAlphaBoost: 0.33,
-        rimColor: '#28323e',
-        rimStrength: 0.68,
-        rimAlphaBoost: 0.34,
-        rimEmissive: false
-      };
-}
-
-function createGlassMaterial(
-  svgHeight: number,
-  theme: 'light' | 'dark',
-  handMaterial: HandMaterialId | string = 'frost'
-): { material: THREE.MeshPhysicalMaterial; uniforms: HandGlassUniforms } {
-  const look = getHandMaterialLook(theme, handMaterial);
-  const uniforms: HandGlassUniforms = {
-    uPresence: { value: 1 },
-    uActiveWeights0: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uActiveWeights1: { value: 0 },
-    uActiveColor: { value: new THREE.Color(look.activeColor) },
-    uActiveTintStrength: { value: look.activeTintStrength },
-    uActiveEmissive: { value: look.activeEmissive },
-    uActiveAlphaBoost: { value: look.activeAlphaBoost },
-    uRimColor: { value: new THREE.Color(look.rimColor) },
-    uRimStrength: { value: look.rimStrength },
-    uRimAlphaBoost: { value: look.rimAlphaBoost },
-    uRimIsDark: { value: look.rimEmissive ? 1.0 : 0.0 },
-    uFadeTopY: { value: svgHeight * 0.24 },
-    uFadeBottomY: { value: svgHeight * 0.025 },
-    uWristFadeLo: { value: 0 },
-    uWristFadeHi: { value: svgHeight * 0.18 }
-  };
-
-  const material = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(look.baseColor),
-    roughness: look.roughness,
-    metalness: look.metalness,
-    clearcoat: look.clearcoat,
-    clearcoatRoughness: look.clearcoatRoughness,
-    transparent: true,
-    opacity: look.opacity,
-    depthWrite: false,
-    depthTest: true,
-    depthFunc: THREE.LessEqualDepth,
-    side: THREE.FrontSide
-  });
-
-  material.customProgramCacheKey = () => 'st-hand-contour-v3';
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-attribute vec4 aFingerW0;
-attribute float aFingerW1;
-uniform vec4 uActiveWeights0;
-uniform float uActiveWeights1;
-varying float vFingerActive;
-varying vec3 vHandWorldPos;`
-      )
-      .replace(
-        '#include <worldpos_vertex>',
-        `#include <worldpos_vertex>
-vec4 stHandWp = vec4( transformed, 1.0 );
-#ifdef USE_INSTANCING
-  stHandWp = instanceMatrix * stHandWp;
-#endif
-stHandWp = modelMatrix * stHandWp;
-vHandWorldPos = stHandWp.xyz;
-vFingerActive = clamp( dot( aFingerW0, uActiveWeights0 ) + aFingerW1 * uActiveWeights1, 0.0, 1.0 );`
-      );
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-uniform float uPresence;
-uniform vec3 uActiveColor;
-uniform float uActiveTintStrength;
-uniform float uActiveEmissive;
-uniform float uActiveAlphaBoost;
-uniform vec3 uRimColor;
-uniform float uRimStrength;
-uniform float uRimAlphaBoost;
-uniform float uRimIsDark;
-uniform float uFadeTopY;
-uniform float uFadeBottomY;
-uniform float uWristFadeLo;
-uniform float uWristFadeHi;
-varying float vFingerActive;
-varying vec3 vHandWorldPos;`
-      )
-      .replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-float stFingerGlow = smoothstep( 0.24, 0.97, vFingerActive );
-vec3 stViewDir = normalize( vViewPosition );
-float stFresnel = pow( 1.0 - clamp( abs( dot( normalize( normal ), stViewDir ) ), 0.0, 1.0 ), 1.55 );
-diffuseColor.rgb = mix( diffuseColor.rgb, uActiveColor, stFingerGlow * uActiveTintStrength );
-if ( uRimIsDark > 0.5 ) {
-  totalEmissiveRadiance += uRimColor * stFresnel * uRimStrength;
-} else {
-  diffuseColor.rgb = mix( diffuseColor.rgb, uRimColor, stFresnel * uRimStrength );
-}
-totalEmissiveRadiance += uActiveColor * stFingerGlow * uActiveEmissive;
-float stBottomFade = smoothstep( uFadeBottomY, uFadeTopY, vHandWorldPos.y );
-float stWristLocalFade = smoothstep( uWristFadeLo, uWristFadeHi, vHandWorldPos.y );
-float stWristFade = min( stBottomFade, stWristLocalFade );
-diffuseColor.a = clamp( diffuseColor.a + stFresnel * uRimAlphaBoost + stFingerGlow * uActiveAlphaBoost, 0.0, 0.88 ) * stWristFade * uPresence;`
-      );
-  };
-
-  return { material, uniforms };
-}
-
-function applyThemeToHand(
-  rig: LoadedHandRig,
-  theme: 'light' | 'dark',
-  handMaterial: HandMaterialId | string = 'frost'
-): void {
-  const isDark = theme === 'dark';
-  const look = getHandMaterialLook(theme, handMaterial);
-  rig.material.color.set(look.baseColor);
-  rig.material.roughness = look.roughness;
-  rig.material.metalness = look.metalness;
-  rig.material.clearcoat = look.clearcoat;
-  rig.material.clearcoatRoughness = look.clearcoatRoughness;
-  rig.material.opacity = look.opacity;
-  rig.uniforms.uActiveColor.value.set(look.activeColor);
-  rig.uniforms.uActiveTintStrength.value = look.activeTintStrength;
-  rig.uniforms.uActiveEmissive.value = look.activeEmissive;
-  rig.uniforms.uActiveAlphaBoost.value = look.activeAlphaBoost;
-  rig.uniforms.uRimColor.value.set(look.rimColor);
-  rig.uniforms.uRimStrength.value = look.rimStrength;
-  rig.uniforms.uRimAlphaBoost.value = look.rimAlphaBoost;
-  rig.haloMat.blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
-  rig.haloMat.needsUpdate = true;
-  rig.uniforms.uRimIsDark.value = look.rimEmissive ? 1.0 : 0.0;
-}
-
 /**
  * Rotation-only clamped coordinate-descent IK solver for a single finger chain.
  * Never modifies bone positions or scales — finger lengths remain 100% constant.
@@ -938,7 +506,8 @@ function solveFingerToSvgTarget(
 ): void {
   const fr = rig.fingers[slot];
   const ang = pose.fingers[slot];
-  const baseAng = rig.homePose.fingers[slot];
+  // Copy the rest angles during initialization: the solver modifies its input in place.
+  const baseAng = pose===rig.homePose ? cloneFingerAngles(ang) : rig.homePose.fingers[slot];
   const limits = getJointLimits(slot, rig.side);
   const isThumb = slot === 'thumb';
 
@@ -963,11 +532,14 @@ function solveFingerToSvgTarget(
     const dProxY = ang.proxY - baseAng.proxY;
     const dInterX = ang.interX - baseAng.interX;
     const dDistX = ang.distX - baseAng.distX;
+    // The distal joint flexes with the middle knuckle; avoid a hooked nail
+    // or a locked middle joint while reaching for the near row.
+    const coupling = dDistX - .62 * dInterX;
     const reg =
       (dMetaX * dMetaX + dMetaY * dMetaY) * 2600 +
       dProxY * dProxY * 420 +
       dProxX * dProxX * 120 +
-      (isThumb ? 0 : dInterX * dInterX * 170 + dDistX * dDistX * 180) +
+      (isThumb ? 0 : dInterX * dInterX * 170 + dDistX * dDistX * 180 + coupling * coupling * 540) +
       (isThumb ? dDistX * dDistX * 140 : 0);
     const highPenalty = TMP_VEC.y > svgHeight * 1.15 ? 4000 : 0;
     return dx * dx + dy * dy + reg + highPenalty;
@@ -1120,14 +692,15 @@ function buildHandRig(
     };
   }
 
-  // Dispose the original GLB material before swapping to our frosted-glass material.
+  // Dispose the original GLB material before swapping to our skinned material.
   const prevMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
   for (const pm of prevMats) {
     disposeMaterialWithMaps(pm);
   }
 
   attachFingerWeightAttributes(mesh);
-  const { material, uniforms } = createGlassMaterial(svgHeight, theme, handMaterial);
+  const { material, uniforms, applyLook } = handSurface();
+  applyLook(theme,handMaterial);
   mesh.material = material;
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
@@ -1196,8 +769,7 @@ function buildHandRig(
     wrist,
     restWristQ,
     fingers,
-    material,
-    depthMaterial,
+    applyLook,
     uniforms,
     homeRoot: new THREE.Vector3(0, 0, 120 * sFactor),
     homeTipsSvg,
@@ -1241,15 +813,14 @@ function buildHandRig(
   return rig;
 }
 
-function updateHandTargetPose(
+function handTarget(
   rig: LoadedHandRig,
   requests: Array<{ slot: FingerSlot; coord: { x: number; y: number }; glowStrength: number }>,
   svgWidth: number,
   svgHeight: number
-): void {
+): HandPoseState {
   if (requests.length === 0) {
-    rig.target = clonePose(rig.homePose);
-    return;
+    return rig.homePose;
   }
 
   const cacheKey = requests
@@ -1261,8 +832,7 @@ function updateHandTargetPose(
 
   const cached = rig.poseCache.get(cacheKey);
   if (cached) {
-    rig.target = clonePose(cached);
-    return;
+    return cached;
   }
 
   const next = clonePose(rig.homePose);
@@ -1275,11 +845,11 @@ function updateHandTargetPose(
   // Whole-hand glide: wrist travels further horizontally/upward for row-0 and far-pinky keys
   // (e.g. Backspace, =, 0, `, 1, \) so fingers stay anatomically proportioned with zero stretching.
   const isPinkyFar = primary.slot === 'pinky' && Math.hypot(dxSvg, dySvg) > 70 * sFactor;
-  const glideXRatio = isPinkyFar ? 0.72 : 0.56;
+  const glideXRatio = isPinkyFar ? 0.78 : 0.62;
   const glideYUpRatio = isPinkyFar || dySvg < -70 * sFactor ? 0.78 : 0.58;
   const shiftX = clamp(dxSvg * glideXRatio, -108 * sFactor, 108 * sFactor);
   const shiftYWorld = clamp(
-    -dySvg * (dySvg < 0 ? glideYUpRatio : 0.42),
+    -dySvg * (dySvg < 0 ? glideYUpRatio : 0.62),
     -42 * sFactor,
     98 * sFactor
   );
@@ -1321,7 +891,7 @@ function updateHandTargetPose(
       if (activeSlots.has(slot)) continue;
       const rest = rig.homeTipsSvg[slot];
       const adjacent = Math.abs(FINGER_SLOTS.indexOf(primary.slot) - FINGER_SLOTS.indexOf(slot)) === 1;
-      const follow = slot === 'thumb' ? 0.22 : adjacent ? 0.74 : 0.54;
+      const follow = slot === 'thumb' ? 0.34 : adjacent ? 0.82 : 0.64;
       solveFingerToSvgTarget(rig, next, slot,
         rest.x + travelX * follow,
         svgHeight - rest.y + travelY * follow,
@@ -1338,13 +908,8 @@ function updateHandTargetPose(
       rig.poseCache.delete(oldestKey);
     }
   }
-  rig.poseCache.set(cacheKey, clonePose(next));
-  rig.target = next;
-}
-
-function stepScalar(curr: number, target: number, factor: number): { v: number; diff: number } {
-  const diff = Math.abs(target - curr);
-  return { v: curr + (target - curr) * factor, diff };
+  rig.poseCache.set(cacheKey, next);
+  return next;
 }
 
 function stepHandRig(
@@ -1353,23 +918,27 @@ function stepHandRig(
   reducedMotion: boolean,
   theme: 'light' | 'dark'
 ): boolean {
-  // Hold the contact pose through the downstroke before reaching for the next key.
-  const wait = rig.strike?.correct ? Math.max(0, STRIKE_DOWN_S - rig.strike.elapsed) : 0;
-  const factor = reducedMotion ? 1 : 1 - Math.exp(-24 * Math.max(0, dt - wait));
+  // Follow the key actually struck even in the sandbox or with hints disabled.
+  // The preview of the next key must not pull the fingertip away mid-press.
+  const contact = !reducedMotion && rig.strike && rig.strike.elapsed<rig.strike.hold
+    ? rig.strike.contact : null;
+  const factor = reducedMotion ? 1 : 1 - Math.exp(-(contact?49:29) * dt);
+  const lead = reducedMotion ? 1 : 1 - Math.exp(-(contact?63:37) * dt);
+  const trail = reducedMotion ? 1 : 1 - Math.exp(-22 * dt);
   const glowFactor = reducedMotion ? 1 : 1 - Math.exp(-22 * dt);
   let maxDiff = 0;
 
   const upd = (val: number, tgt: number, f = factor) => {
-    const r = stepScalar(val, tgt, f);
-    if (r.diff > maxDiff) maxDiff = r.diff;
-    return r.v;
+    const diff = Math.abs(val-tgt);
+    maxDiff = Math.max(maxDiff,diff);
+    return diff<.0008 ? tgt : val+(tgt-val)*f;
   };
 
   const presence = rig.uniforms.uPresence;
-  presence.value = upd(presence.value, rig.presence, wait > 0 ? factor : glowFactor);
+  presence.value = upd(presence.value, contact?1:rig.presence, glowFactor);
   rig.scaleGroup.visible = presence.value > 0.005;
   const c = rig.current;
-  const t = rig.target;
+  const t = contact ?? rig.target;
   c.rootX = upd(c.rootX, t.rootX);
   c.rootY = upd(c.rootY, t.rootY);
   c.rootZ = upd(c.rootZ, t.rootZ);
@@ -1380,12 +949,14 @@ function stepHandRig(
   for (const slot of FINGER_SLOTS) {
     const cf = c.fingers[slot];
     const tf = t.fingers[slot];
-    cf.metaX = upd(cf.metaX, tf.metaX);
-    cf.metaY = upd(cf.metaY, tf.metaY);
-    cf.proxX = upd(cf.proxX, tf.proxX);
-    cf.proxY = upd(cf.proxY, tf.proxY);
-    cf.interX = upd(cf.interX, tf.interX);
-    cf.distX = upd(cf.distX, tf.distX);
+    // Lead with the reaching finger, trailing slightly with the relaxed fingers.
+    const response = t.glow[slot] > .5 ? lead : trail;
+    cf.metaX = upd(cf.metaX, tf.metaX, response);
+    cf.metaY = upd(cf.metaY, tf.metaY, response);
+    cf.proxX = upd(cf.proxX, tf.proxX, response);
+    cf.proxY = upd(cf.proxY, tf.proxY, response);
+    cf.interX = upd(cf.interX, tf.interX, response);
+    cf.distX = upd(cf.distX, tf.distX, response);
     c.glow[slot] = upd(c.glow[slot], t.glow[slot], glowFactor);
   }
 
@@ -1408,10 +979,10 @@ function stepHandRig(
         let strength = 0;
         if (e <= STRIKE_DOWN_S) {
           const p = e / STRIKE_DOWN_S;
-          strength = 1 - Math.pow(1 - p, 2);
+          strength = p * p * (3 - 2 * p);
         } else {
           const p = (e - STRIKE_DOWN_S) / STRIKE_UP_S;
-          strength = Math.pow(1 - p, 2.2);
+          strength = 1 - p * p * (3 - 2 * p);
         }
         strikeInfo = { slot: rig.strike.slot, strength };
         strikeScaleBoost = strength * 0.42;
@@ -1425,7 +996,7 @@ function stepHandRig(
 
   applyPoseToRig(rig, c, strikeInfo);
 
-  // Push smooth per-finger glow weights into the frosted-glass shader.
+  // Push smooth per-finger glow weights into the skinned shader.
   rig.uniforms.uActiveWeights0.value.set(
     c.glow.thumb,
     c.glow.index,
@@ -1486,11 +1057,13 @@ export function Hand3DOverlay({
   shiftCoord,
   lastPressed = null,
   theme,
-  handMaterial = 'frost',
+  handMaterial: equipped = 'frost',
   active = true,
   activeHandOnly = false,
   onUnavailable
 }: Hand3DOverlayProps) {
+  const { hands: finish, opacity } = useVisuals();
+  const handMaterial = (finish==='natural'||(finish==='auto'&&equipped==='frost'))?'natural':equipped;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [ready, setReady] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -1528,7 +1101,7 @@ export function Hand3DOverlay({
   const syncThemeRef = useRef<((nextTheme: 'light' | 'dark', nextMat: HandMaterialId | string) => void) | null>(null);
   const syncActiveRef = useRef<((isActive: boolean) => void) | null>(null);
   const triggerStrikeRef = useRef<
-    ((payload: { finger: FingerCode; correct: boolean; seq: number }) => void) | null
+    ((payload: Strike) => void) | null
   >(null);
   const lastStrikeSeqRef = useRef<number>(-1);
 
@@ -1543,6 +1116,7 @@ export function Hand3DOverlay({
     let disposed = false;
     let contextLost = false;
     let hasValidSize = false;
+    let inView = false;
     let renderer: THREE.WebGLRenderer | null = null;
     try {
       renderer = new THREE.WebGLRenderer({
@@ -1572,22 +1146,6 @@ export function Hand3DOverlay({
     camera.position.set(0, 0, 600);
     camera.lookAt(0, 0, 0);
 
-    // Three-point studio lighting so sculpted 3D anatomy reads crisply even at low opacity.
-    const hemi = new THREE.HemisphereLight('#f4f7fc', '#66758c', 1.35);
-    scene.add(hemi);
-
-    const keyLight = new THREE.DirectionalLight('#ffffff', 1.65);
-    keyLight.position.set(-220, 320, 480);
-    scene.add(keyLight);
-
-    const rimLight = new THREE.DirectionalLight('#dbeafe', 1.15);
-    rimLight.position.set(360, 190, 140);
-    scene.add(rimLight);
-
-    const fillLight = new THREE.DirectionalLight('#c7d5e8', 0.65);
-    fillLight.position.set(160, -160, 260);
-    scene.add(fillLight);
-
     const haloTex = createHaloTexture();
     const hands: { left: LoadedHandRig | null; right: LoadedHandRig | null } = {
       left: null,
@@ -1610,7 +1168,7 @@ export function Hand3DOverlay({
     const canRun = () =>
       !disposed &&
       !contextLost &&
-      hasValidSize &&
+      hasValidSize && inView &&
       propsRef.current.active !== false &&
       (typeof document === 'undefined' || !document.hidden);
 
@@ -1622,7 +1180,7 @@ export function Hand3DOverlay({
     };
 
     const renderOnce = () => {
-      if (disposed || contextLost || !hasValidSize || !renderer) return;
+      if (!canRun() || !renderer) return;
       renderer.render(scene, camera);
     };
 
@@ -1676,54 +1234,35 @@ export function Hand3DOverlay({
 
       for (const [hand, requests] of [[hands.left, leftReqs], [hands.right, rightReqs]] as const) {
         if (!hand) continue;
-        hand.presence = requests.length ? 1 : p.activeHandOnly ? 0 : p.activeFinger ? 0.57 : 0.88;
+        hand.presence = requests.length ? 1 : p.activeHandOnly ? 0 : p.activeFinger ? 0.78 : 1;
       }
-      if (hands.left) updateHandTargetPose(hands.left, leftReqs, p.svgWidth, p.svgHeight);
-      if (hands.right) updateHandTargetPose(hands.right, rightReqs, p.svgWidth, p.svgHeight);
+      if (hands.left) hands.left.target = handTarget(hands.left, leftReqs, p.svgWidth, p.svgHeight);
+      if (hands.right) hands.right.target = handTarget(hands.right, rightReqs, p.svgWidth, p.svgHeight);
       scheduleFrame();
     };
 
     const syncTheme = (nextTheme: 'light' | 'dark', nextMat: HandMaterialId | string) => {
-      const isDark = nextTheme === 'dark';
-      const mat = normalizeHandMaterial(nextMat);
-      hemi.color.set(isDark ? '#e8f0ff' : '#f7f9fc');
-      hemi.groundColor.set(isDark ? '#2c3a4f' : '#7b8b9e');
-      hemi.intensity = isDark ? 1.4 : 1.25;
-      keyLight.intensity = isDark ? 1.75 : 1.55;
-      if (mat === 'obsidian_gold') {
-        rimLight.color.set('#ffe4a3');
-        rimLight.intensity = isDark ? 1.65 : 1.25;
-      } else if (mat === 'cobalt_neon') {
-        rimLight.color.set('#7dd3fc');
-        rimLight.intensity = isDark ? 1.7 : 1.25;
-      } else if (mat === 'jade_glass') {
-        rimLight.color.set('#a7f3d0');
-        rimLight.intensity = isDark ? 1.58 : 1.16;
-      } else if (mat === 'rose_quartz') {
-        rimLight.color.set('#fbcfe8');
-        rimLight.intensity = isDark ? 1.55 : 1.14;
-      } else if (mat === 'aurora') {
-        rimLight.color.set('#a8f5ec');
-        rimLight.intensity = isDark ? 1.55 : 1.15;
-      } else if (mat === 'ember') {
-        rimLight.color.set('#ffd2b3');
-        rimLight.intensity = isDark ? 1.5 : 1.1;
-      } else {
-        rimLight.color.set(isDark ? '#c9e0ff' : '#e2ebf5');
-        rimLight.intensity = isDark ? 1.35 : 0.95;
+      for (const rig of [hands.left,hands.right]) {
+        if (!rig) continue;
+        rig.applyLook(nextTheme,nextMat);
+        rig.haloMat.blending=nextTheme==='dark'?THREE.AdditiveBlending:THREE.NormalBlending;
       }
-      if (hands.left) applyThemeToHand(hands.left, nextTheme, nextMat);
-      if (hands.right) applyThemeToHand(hands.right, nextTheme, nextMat);
       scheduleFrame();
     };
 
-    const triggerStrike = (payload: { finger: FingerCode; correct: boolean; seq: number }) => {
+    const triggerStrike = (payload: Strike) => {
       if (payload.seq === lastStrikeSeqRef.current) return;
       lastStrikeSeqRef.current = payload.seq;
       const mapped = FINGER_TO_HAND_SLOT[payload.finger];
       const rig = mapped.side === 'left' ? hands.left : hands.right;
       if (!rig) return;
+      const p=propsRef.current;
+      const contact=payload.coord?handTarget(rig,[{
+        slot:mapped.slot,coord:payload.coord,glowStrength:1
+      }],p.svgWidth,p.svgHeight):rig.current;
       rig.strike = {
+        contact,
+        hold:p.activeFinger?STRIKE_DOWN_S:.085,
         slot: mapped.slot,
         correct: payload.correct,
         elapsed: 0
@@ -1744,7 +1283,7 @@ export function Hand3DOverlay({
       hasValidSize = true;
       const w = Math.round(rect.width);
       const h = Math.round(rect.height);
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(760000/(w*h)));
       if (w === width && h === height && ratio === pixelRatio) return;
       width = w;
       height = h;
@@ -1793,6 +1332,13 @@ export function Hand3DOverlay({
     syncActiveRef.current = syncActive;
     triggerStrikeRef.current = triggerStrike;
 
+    // Keep the skeleton and cached poses, but stop drawing scrolled-out previews.
+    const visibility = new IntersectionObserver(entries => {
+      inView=entries[entries.length-1].isIntersecting;
+      if (inView) scheduleFrame();
+      else cancelPendingFrame();
+    });
+    visibility.observe(container);
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     resize();
@@ -1871,6 +1417,7 @@ export function Hand3DOverlay({
       syncActiveRef.current = null;
       triggerStrikeRef.current = null;
       cancelPendingFrame();
+      visibility.disconnect();
       ro.disconnect();
       motionMq?.removeEventListener('change', onMotionChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -1888,10 +1435,6 @@ export function Hand3DOverlay({
           hands[side] = null;
         }
       }
-      hemi.dispose();
-      keyLight.dispose();
-      rimLight.dispose();
-      fillLight.dispose();
       haloTex.dispose();
       scene.clear();
 
@@ -1942,7 +1485,8 @@ export function Hand3DOverlay({
         width: '100%',
         height: '100%',
         pointerEvents: 'none',
-        overflow: 'hidden'
+        overflow: 'hidden',
+        opacity: ready?opacity/100:0
       }}
     />
   );

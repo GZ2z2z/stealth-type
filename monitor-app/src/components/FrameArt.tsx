@@ -49,13 +49,13 @@ export const FrameArt = memo(function FrameArt({frame,uid}: {frame:RankFrameId;u
       <path d="M12 51 26 62 28 75 16 66Z" fill={gold}/>
       <path d="M24 11 30 22 24 26 19 20Z" fill={gem} stroke={shine}/>
     </>}
-    {frame==='phoenix_wings' && <>
+    {frame==='phoenix_wings' && <g className="wing-plume">
       <path d="M49 89Q7 82 9 54L16 59Q1 42 2 12Q26 27 34 24L49 46Z" fill={gem} stroke={deep} strokeWidth="1.5"/>
       {['M34 51Q6 36 2 9Q14 24 33 29L43 43Z','M33 65Q8 55 2 34L29 48Z','M44 78Q15 77 7 54L35 66Z','M49 87Q29 91 18 74L41 79Z'].map((d,i)=>
         <path key={i} d={d} fill={gold} stroke={deep} strokeWidth="1.1"/>)}
       <path d="M6 18Q20 33 33 33L35 43ZM7 42 29 54 31 60ZM13 61 34 70 37 74Z" fill={mid}/>
       <path d="M7 19Q17 32 28 36M11 47 24 54M18 66 30 71" stroke={shine} strokeWidth="1.3"/>
-    </>}
+    </g>}
   </g>);
   return <g strokeLinejoin="round">
     <defs>
@@ -67,7 +67,7 @@ export const FrameArt = memo(function FrameArt({frame,uid}: {frame:RankFrameId;u
         <stop stopColor={shine}/><stop offset=".48" stopColor={light}/><stop offset=".82" stopColor={mid}/><stop offset="1" stopColor={deep}/>
       </radialGradient>
     </defs>
-    {frame==='frost_halo' && <g>
+    {frame==='frost_halo' && <g className="ice-wheel">
       <circle cx="50" cy="49" r="38" stroke={mid} strokeWidth="6" fill={deep}/>
       <circle cx="50" cy="49" r="40" stroke={shine} strokeWidth="2"/>
       {[0,45,90,135,180,225,270,315].map(a=><g key={a} transform={'rotate('+a+' 50 49)'}>
@@ -82,6 +82,25 @@ export const FrameArt = memo(function FrameArt({frame,uid}: {frame:RankFrameId;u
       <circle className="frame-orbit" cx="50" cy="54" r="35" stroke={shine} strokeWidth="2" strokeDasharray="29 7 4 70"/></>}
     {frame==='phoenix_wings' && <path d="M31 25Q43 17 40 8L48 15 53 3 58 15 66 9 62 27 50 36Z" fill={gold} stroke={deep}/>}
     {frame==='obsidian_crown' && <path d="M50 1 60 16 50 29 40 16Z" fill={gold} stroke={deep}/>}
+    {frame==='default' && <g className="steel-trace" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round">
+      <path d="M50 88Q25 72 23 54L20 25 50 12 80 25 77 54Q75 72 50 88" pathLength="100" strokeDasharray="16 84"/>
+    </g>}
+    {frame==='ember_ring' && <g fill={shine}>
+      {[12,80,27,66,90].map((x,i)=><path className="coal" key={x} d={'M'+x+' '+(i%2?45:62)+'l3 -8 1 7 -3 3Z'}
+        style={{animationDelay:(-.57*i)+'s'}}/>)}
+    </g>}
+    {frame==='teal_prism' && <g fill={shine}>
+      <path className="prism-pulse" d="M50 4 90 26 94 60 50 95 6 60 10 26Z" fill="none" stroke={shine} strokeWidth="2"/>
+      <path className="facet-flash" d="M6 59 20 32 50 5 31 44 25 72Z"/>
+      <path className="facet-flash" style={{animationDelay:'-1.65s'}} d="M94 59 80 32 50 5 69 44 75 72Z"/>
+    </g>}
+    {frame==='frost_halo' && <g className="ice-stars" fill="#fff">
+      <path d="M14 20l1 7 6 1-6 1-1 7-2-7-5-1 5-1ZM84 57l2 8 6 1-6 2-2 9-2-9-6-2 6-1Z"/>
+    </g>}
+    {frame==='obsidian_crown' && <g fill="#fff8bb">
+      {[24,50,76].map((x,i)=><path key={x} transform={'translate('+x+' '+(i===1?13:19)+')'} d="M0 -12 2 -2 11 0 2 2 0 12 -2 2 -11 0 -2 -2Z"
+        className="regalia" style={{animationDelay:(.27*i)+'s'}}/>)}
+    </g>}
     {frame!=='default' && <><path d="M39 81 50 75 61 81 50 96Z" fill={gold} stroke={deep}/>
       <path d="M50 78 56 82 50 91 44 82Z" fill={gem}/></>}
   </g>;

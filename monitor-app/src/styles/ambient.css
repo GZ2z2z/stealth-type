@@ -1,0 +1,94 @@
+/* Cosmetic preferences are stored locally, independent of purchase and progress. */
+.visual-row,.visual-inline,.light-select,.hand-controls,.hand-controls label,.motion-toggle {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+}
+.visual-inline,.hand-controls { gap:14px; }
+.light-select,.hand-controls,.motion-toggle {
+  color:var(--text-secondary); font:500 12px var(--st-font-studio,system-ui);
+}
+.light-select select,.hand-controls select,.motion-toggle {
+  color:var(--text-primary); background:var(--bg-elevated); border:1px solid var(--border-strong);
+  padding:7px 10px; border-radius:9px; font-size:13px; cursor:pointer;
+}
+.hand-controls input { accent-color:var(--st-teal); width:108px; margin:0; }
+.hand-controls output { width:5ch; font-variant-numeric:tabular-nums; }
+.motion-toggle i { padding:3px; width:28px; border-radius:12px; background:var(--text-muted); box-sizing:border-box; }
+.motion-toggle i::after { display:block; content:""; height:10px; width:10px; background:#fff; border-radius:50%; }
+.motion-toggle[aria-checked=true] i { background:var(--st-teal); }
+.motion-toggle[aria-checked=true] i::after { transform:translateX(12px); }
+.kbd-workshop .hand-controls { padding:0 0 8px; justify-content:center; }
+
+/* Mask the moving light once at board level. Legends and hands sit above it. */
+.deck-light {
+  position:absolute; z-index:1; left:0; top:0; width:100%; pointer-events:none;
+  contain:strict; overflow:hidden; mask-size:100% 100%; mask-repeat:no-repeat;
+}
+.deck-light i { position:absolute; inset:0; display:block; }
+.light-wave i {
+  width:200%; background:linear-gradient(108deg,transparent 8%,var(--led-a) 24%,#fff 26%,
+    var(--led-b) 30%,transparent 46%) 0 0 / 50% 100%; opacity:.88;
+}
+.light-breath i {
+  background:radial-gradient(ellipse at center,var(--led-b),var(--led-a) 65%,var(--led-b));
+}
+.light-spectrum i {
+  width:200%; background:linear-gradient(106deg,#fa3584,#7e46ff,#08caff,#34f8cc,#fadb67,#fa3584)
+    0 0/50% 100%; opacity:.85;
+}
+.light-aurora i {
+  inset:-30% -50%;
+  background:radial-gradient(ellipse at 72% 38%,#8afffc 5%,#2669ff 22%,transparent 45%),
+    radial-gradient(ellipse at 29% 65%,#37ffbc 8%,#904dff 35%,transparent 68%); opacity:.85;
+}
+@media (prefers-reduced-motion:no-preference){
+  .light-wave[data-motion-visible] i { animation:ledRun 4.8s linear infinite; }
+  .light-spectrum[data-motion-visible] i { animation:ledRun 8s linear infinite reverse; }
+  .light-breath[data-motion-visible] i { animation:ledBreathe 3.4s ease-in-out infinite alternate; }
+  .light-aurora[data-motion-visible] i { animation:ledSky 6s ease-in-out infinite alternate; }
+  @keyframes ledRun { to{transform:translate3d(-50%,0,0)} }
+  @keyframes ledBreathe { from{opacity:.10} to{opacity:.92} }
+  @keyframes ledSky {
+    0% {transform:translate3d(-22%,-12%,0) rotate(-6deg)}
+    50% {transform:translate3d(0,12%,0) rotate(6deg)}
+    100% {transform:translate3d(22%,-7%,0) rotate(-4deg)}
+  }
+}
+@media (prefers-reduced-motion:reduce) { .deck-light { display:none; } }
+
+/* Only the equipped emblem, large preview and hovered samples move. */
+.rank-emblem :is(.steel-trace,.coal,.regalia,.prism-pulse,.facet-flash,.ice-stars) { opacity:0; }
+@media (prefers-reduced-motion:no-preference) {
+  :is(.rank-emblem[data-motion-visible], .rank-emblem[data-frame-motion=hover]:hover,
+    .frame-options button:is(:hover,:focus-visible) .rank-emblem[data-frame-motion=hover]) {
+    --steel:steelTrace 4s ease-in-out infinite;
+    --orbit:emberOrbit 5s linear infinite;
+    --spark:emberRise 2.15s ease-out infinite;
+    --wheel:iceWheel 22s linear infinite;
+    --stars:iceShimmer 3.2s ease-in-out infinite;
+    --prism:prismExpand 3.3s ease-out infinite;
+    --facet:prismLight 3.3s ease-in-out infinite;
+    --crown:crownGlint 3.6s ease-in-out infinite;
+    --wings:wingBeat 3.9s ease-in-out infinite;
+  }
+  .steel-trace { animation:var(--steel,none); }
+  .frame-orbit { animation:var(--orbit,none); transform-origin:50px 54px; }
+  .coal { animation:var(--spark,none); }
+  .ice-wheel { animation:var(--wheel,none); transform-origin:50px 49px; }
+  .ice-stars { animation:var(--stars,none); transform-origin:50px 50px; }
+  .prism-pulse { animation:var(--prism,none); transform-origin:50px 50px; }
+  .facet-flash { animation:var(--facet,none); }
+  .regalia { animation:var(--crown,none); }
+  .wing-plume { animation:var(--wings,none); transform-origin:47px 70px; }
+  @keyframes steelTrace { 0%,75%,100%{opacity:0} 15%,57%{opacity:1} 0%{stroke-dashoffset:0} 75%,100%{stroke-dashoffset:-100} }
+  @keyframes emberOrbit { to {transform:rotate(-360deg)} }
+  @keyframes emberRise { 0%{opacity:0;transform:translate(0,8px)} 24%{opacity:1} 85%,100%{opacity:0;transform:translate(5px,-38px)} }
+  @keyframes iceWheel { to{transform:rotate(360deg)} }
+  @keyframes iceShimmer { 0%,66%,100%{opacity:0} 22%,49%{opacity:1} 50%{transform:scale(1.1)} }
+  @keyframes prismExpand { 0%{opacity:0;transform:scale(.68)} 32%{opacity:1} 63%,100%{opacity:0;transform:scale(1.05)} }
+  @keyframes prismLight { 0%,43%,100%{opacity:0} 18%{opacity:.82} }
+  @keyframes crownGlint { 0%,30%,100%{opacity:0} 13%{opacity:1} 22%{opacity:.45} }
+  @keyframes wingBeat {
+    0%,100%{transform:rotate(0)} 28%{transform:rotate(-7deg)} 42%{transform:rotate(1deg)}
+    54%{transform:rotate(-4deg)} 72%{transform:rotate(0)}
+  }
+}

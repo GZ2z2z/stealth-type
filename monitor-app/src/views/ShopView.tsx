@@ -1,3 +1,4 @@
+import { FrameSwitch, HandSettings, LightSelector, setVisuals } from '../components/VisualControls';
 import { KeySample } from '../keyboard/Construction';
 import { RankEmblem } from '../components/RankEmblem';
 import { boards } from '../keyboard/geometry';
@@ -336,6 +337,7 @@ export function ShopView({
     setBusyId(item.id);
     try {
       await onEquip(item.id);
+      if (item.category === 'hand_material') setVisuals({hands:'equipped'});
       setToast({ kind: 'ok', text: `已装备「${item.name}」` });
       if (item.category === 'key_effect') {
         handleSelectPreview(item.id as KeyEffectId);
@@ -585,12 +587,13 @@ export function ShopView({
                 {['bronze','silver','gold','platinum','diamond','master','grandmaster','challenger'].map((tier,i) =>
                   <option key={tier} value={tier}>{['青铜','白银','黄金','铂金','钻石','大师','宗师','王者'][i]}</option>)}
               </select>
+              <FrameSwitch/>
               {renderActionControl(selectedFrame)}
             </header>
             <div className="frame-options">
               {frames.map(item => <button type="button" key={item.id} aria-pressed={item.id===selectedFrame.id}
                 onClick={() => setPreviewFrame(item.id)}>
-                <RankEmblem tierId={selectedTier} frameId={item.id} theme={theme} size={60}/>
+                <RankEmblem thumbnail tierId={selectedTier} frameId={item.id} theme={theme} size={60}/>
                 {item.name}
               </button>)}
             </div>
@@ -621,6 +624,7 @@ export function ShopView({
                 onChange={e => setPreviewKeyboard(e.target.value as KeyboardStyleId)}>
                 {KEYBOARD_STYLES.map(spec => <option key={spec.id} value={spec.id}>{spec.name}</option>)}
               </select>
+              <LightSelector/>
               <button
                 type="button"
                 className="btn-secondary"
@@ -641,6 +645,7 @@ export function ShopView({
             </div>
           </div>
 
+          {workshopHands && <HandSettings/>}
           <div className="kbd-family-pills" role="tablist" aria-label="键盘样式类别筛选">
             <button
               type="button"
@@ -822,7 +827,7 @@ export function ShopView({
                       }}
                       aria-hidden="true"
                     >
-                       {isFrame ? <RankEmblem tierId={selectedTier} frameId={item.id} size={48} theme={theme}/>
+                       {isFrame ? <RankEmblem thumbnail tierId={selectedTier} frameId={item.id} size={48} theme={theme}/>
                         : isKbdStyle ? <KeySample id={item.id} theme={theme}/> : categoryIcon(item.category)}
                       <Insignia tier={rarity} />
                     </div>

@@ -1,3 +1,4 @@
+import { useDecoration, useVisuals } from './VisualControls';
 import { FrameArt } from './FrameArt';
 import { memo, useId } from 'react';
 import type { RankFrameId, RankTierId } from '../types';
@@ -8,6 +9,8 @@ interface RankEmblemProps {
   size?: number;
   theme?: 'light' | 'dark';
   label?: string;
+  /** Collection thumbnails animate only on hover or keyboard focus. */
+  thumbnail?: boolean;
 }
 
 const TIER_PALETTES: Record<
@@ -88,8 +91,12 @@ export const RankEmblem = memo(function RankEmblem({
   frameId = 'default',
   size = 64,
   theme = 'light',
-  label
+  label,
+  thumbnail = false
 }: RankEmblemProps) {
+  const {frames}=useVisuals();
+  const animated = frames && !thumbnail;
+  const ref=useDecoration<HTMLDivElement>(animated);
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const pal = TIER_PALETTES[tierId] ?? TIER_PALETTES.platinum;
   const stages = ['bronze','silver','gold','platinum','diamond','master','grandmaster','challenger'];
@@ -119,7 +126,7 @@ export const RankEmblem = memo(function RankEmblem({
 
   return (
     <div
-      data-rank={tierId} className={`rank-emblem frame-${frameId}`}
+      ref={ref} data-frame-motion={frames?animated?'live':'hover':'off'} data-rank={tierId} className={`rank-emblem frame-${frameId}`}
       style={{ width: size, height: size }}
       aria-label={label}
       role={label ? 'img' : undefined}
