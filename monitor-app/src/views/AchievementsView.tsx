@@ -1,6 +1,6 @@
 import { Engraving, Insignia, followLight } from '../components/CollectionArt';
 import { Check, Coins, Crown, Lock, Sparkles, Trophy } from 'lucide-react';
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import type { AchievementItem, ProgressionOverview } from '../types';
 import { RARITY_META, RARITY_ORDER, normalizeRarity, type RarityTierKey } from '../utils/dashboard';
 
@@ -215,7 +215,7 @@ export function AchievementsView({
       .filter((g) => g.items.length > 0);
   }, [filtered, rarityFilter]);
 
-  const handleClaimOne = async (a: AchievementItem) => {
+  const handleClaimOne = useCallback(async (a: AchievementItem) => {
     setLocalError(null);
     setBusyKey(a.claimKey);
     try {
@@ -225,7 +225,7 @@ export function AchievementsView({
     } finally {
       setBusyKey(null);
     }
-  };
+  }, [onClaimReward]);
 
   const handleClaimAll = async () => {
     if (claimableList.length === 0 || bulkClaiming) return;

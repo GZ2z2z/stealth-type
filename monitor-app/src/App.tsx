@@ -89,6 +89,28 @@ export function App() {
     if (tab === 'practice') setPracticeMounted(true);
   }, [tab]);
 
+  // Freeze decorative loops during scroll bursts without rerendering cards.
+  useEffect(() => {
+    const el = scroll.current;
+    if (!el || (tab !== 'achievements' && tab !== 'shop' && tab !== 'progression')) return;
+    let timer: number | undefined;
+    const resume = () => {
+      el.classList.remove('is-scrolling');
+      timer = undefined;
+    };
+    const pause = () => {
+      if (timer === undefined) el.classList.add('is-scrolling');
+      else window.clearTimeout(timer);
+      timer = window.setTimeout(resume, 130);
+    };
+    el.addEventListener('scroll', pause, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', pause);
+      window.clearTimeout(timer);
+      resume();
+    };
+  }, [tab]);
+
   // Silently warm lazy view chunks during browser idle time so first tab switches feel instant.
   useEffect(() => {
     let cancelled = false;
@@ -330,15 +352,16 @@ export function App() {
 
   const loadOverview = useCallback(async (rangeDays: number) => {
     const reqId = ++overviewReqRef.current;
+    dirtyRef.current.overview = false;
     setOverviewLoading(true);
     try {
       const ov = await api.getOverview(rangeDays);
       if (reqId !== overviewReqRef.current) return;
-      dirtyRef.current.overview = false;
       setOverview(ov);
       setOverviewError(null);
     } catch (err) {
       if (reqId === overviewReqRef.current) {
+        dirtyRef.current.overview = true;
         setOverviewError(err instanceof Error ? err.message : String(err));
       }
     } finally {
@@ -350,15 +373,16 @@ export function App() {
 
   const loadProgression = useCallback(async () => {
     const reqId = ++progressionReqRef.current;
+    dirtyRef.current.progression = false;
     setProgressionLoading(true);
     try {
       const prog = await api.getProgression();
       if (reqId !== progressionReqRef.current) return;
-      dirtyRef.current.progression = false;
       setProgression(prog);
       setProgressionError(null);
     } catch (err) {
       if (reqId === progressionReqRef.current) {
+        dirtyRef.current.progression = true;
         setProgressionError(err instanceof Error ? err.message : String(err));
       }
     } finally {
@@ -371,7 +395,7 @@ export function App() {
   const loadSyncStatus = useCallback(async () => {
     try {
       const st = await api.getSyncStatus();
-      setSyncStatus(st);
+      setSyncStatus(prev => JSON.stringify(prev) === JSON.stringify(st) ? prev : st);
       return st;
     } catch {
       return null;
@@ -380,15 +404,16 @@ export function App() {
 
   const loadFingerStats = useCallback(async (rangeDays: number | null) => {
     const reqId = ++fingerReqRef.current;
+    dirtyRef.current.fingers = false;
     setFingerLoading(true);
     try {
       const fk = await api.getFingerKeyStats(rangeDays);
       if (reqId !== fingerReqRef.current) return;
-      dirtyRef.current.fingers = false;
       setFingerStats(fk);
       setFingerError(null);
     } catch (err) {
       if (reqId === fingerReqRef.current) {
+        dirtyRef.current.fingers = true;
         setFingerError(err instanceof Error ? err.message : String(err));
       }
     } finally {
@@ -400,15 +425,16 @@ export function App() {
 
   const loadWordbanks = useCallback(async () => {
     const reqId = ++wordbankReqRef.current;
+    dirtyRef.current.wordbanks = false;
     setWordbankLoading(true);
     try {
       const wb = await api.getWordbankStats();
       if (reqId !== wordbankReqRef.current) return;
-      dirtyRef.current.wordbanks = false;
       setWordbanks(wb);
       setWordbankError(null);
     } catch (err) {
       if (reqId === wordbankReqRef.current) {
+        dirtyRef.current.wordbanks = true;
         setWordbankError(err instanceof Error ? err.message : String(err));
       }
     } finally {
@@ -433,10 +459,7 @@ export function App() {
           const res = await api.syncNow();
           setSyncStatus(res.status);
           if (res.pulled > 0 || res.progressionMerged) {
-            dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
-            setStatsVersion((v) => v + 1);
-            void loadOverview(overviewRangeRef.current);
-            void loadProgression();
+            scheduleStatsRefreshRef.current();
           }
           if (!silent) {
             fx.cue(res.ok ? 'sync' : 'error');
@@ -454,7 +477,7 @@ export function App() {
         setSyncing(false);
       }
     },
-    [flashProgressionToast, loadOverview, loadProgression, loadSyncStatus]
+    [flashProgressionToast, loadSyncStatus]
   );
 
   // Catch VS Code activity and retry when a tunnel comes back after startup.
@@ -614,23 +637,18 @@ export function App() {
     };
   }, [handleCheckForUpdate, releasePendingUpdate]);
 
-  // Initial load: settings, dataDir, progression, syncStatus (and auto-sync on startup if enabled)
+  // Initial load: settings, dataDir, syncStatus (and auto-sync on startup if enabled)
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
       api.getSettings(),
       api.getDataDirPath(),
-      api.getProgression().catch(() => null),
       api.getSyncStatus().catch(() => null)
     ])
-      .then(([cfg, dir, prog, sync]) => {
+      .then(([cfg, dir, sync]) => {
         if (cancelled) return;
         setSettings(cfg);
         setDataDir(dir);
-        if (prog) {
-          dirtyRef.current.progression = false;
-          setProgression(prog);
-        }
         if (sync) {
           setSyncStatus(sync);
           if (
@@ -651,70 +669,38 @@ export function App() {
     };
   }, [handleSyncNow]);
 
-  // Load overview on boot & range change
-  useEffect(() => {
-    dirtyRef.current.overview = true;
-    void loadOverview(overviewRange);
-  }, [overviewRange, loadOverview]);
-
-  // Load finger stats only when active on fingers tab
-  useEffect(() => {
-    dirtyRef.current.fingers = true;
-    if (tabRef.current === 'fingers') {
-      void loadFingerStats(fingerRange);
+  // Fetch once on entry. Mark the request clean at dispatch so an update
+  // arriving while it runs survives its completion.
+  const refreshVisible = useCallback((current: NavTab) => {
+    const dirty = dirtyRef.current;
+    if (current === 'overview' && dirty.overview) void loadOverview(overviewRangeRef.current);
+    if (current === 'fingers' && dirty.fingers) void loadFingerStats(fingerRangeRef.current);
+    if (current === 'wordbanks' && dirty.wordbanks) void loadWordbanks();
+    if (dirty.progression && ['overview', 'practice', 'progression', 'achievements', 'shop'].includes(current)) {
+      void loadProgression();
     }
-  }, [fingerRange, loadFingerStats]);
+  }, [loadOverview, loadProgression, loadFingerStats, loadWordbanks]);
 
-  // Lazy-refresh dirty domains on tab visit
+  useEffect(() => { dirtyRef.current.overview = true; }, [overviewRange]);
+  useEffect(() => { dirtyRef.current.fingers = true; }, [fingerRange]);
   useEffect(() => {
-    if (tab === 'overview') {
-      if (dirtyRef.current.overview && overview !== null) void loadOverview(overviewRangeRef.current);
-      if (dirtyRef.current.progression || progression === null) void loadProgression();
-    } else if (tab === 'progression' || tab === 'achievements' || tab === 'shop') {
-      if (dirtyRef.current.progression || progression === null) void loadProgression();
-    } else if (tab === 'fingers') {
-      if (dirtyRef.current.fingers || fingerStats === null) void loadFingerStats(fingerRangeRef.current);
-    } else if (tab === 'wordbanks') {
-      if (dirtyRef.current.wordbanks || wordbanks === null) void loadWordbanks();
-    } else if (tab === 'settings') {
-      void loadSyncStatus();
-    }
-  }, [
-    tab,
-    overview,
-    progression,
-    fingerStats,
-    wordbanks,
-    loadOverview,
-    loadProgression,
-    loadFingerStats,
-    loadWordbanks,
-    loadSyncStatus
-  ]);
+    refreshVisible(tab);
+    if (tab === 'settings') void loadSyncStatus();
+  }, [tab, overviewRange, fingerRange, refreshVisible, loadSyncStatus]);
 
   const scheduleStatsRefresh = useCallback(() => {
     dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
     if (statsDebounceTimerRef.current !== null) return;
-    const delayMs = tabRef.current === 'practice' ? 1500 : 350;
+    const delayMs = tabRef.current === 'practice' ? 3500 : 350;
     statsDebounceTimerRef.current = window.setTimeout(() => {
       statsDebounceTimerRef.current = null;
       setStatsVersion((v) => v + 1);
-      const currentTab = tabRef.current;
-      if (currentTab === 'overview' || currentTab === 'practice') {
-        void loadOverview(overviewRangeRef.current);
-        void loadProgression();
-      } else if (currentTab === 'progression' || currentTab === 'achievements' || currentTab === 'shop') {
-        void loadProgression();
-      } else if (currentTab === 'fingers') {
-        void loadFingerStats(fingerRangeRef.current);
-      } else if (currentTab === 'wordbanks') {
-        void loadWordbanks();
-      }
-      if (syncStatusRef.current?.config.enabled) {
+      refreshVisible(tabRef.current);
+      if (tabRef.current !== 'practice' && syncStatusRef.current?.config.enabled) {
         void loadSyncStatus();
       }
     }, delayMs);
-  }, [loadOverview, loadProgression, loadFingerStats, loadWordbanks, loadSyncStatus]);
+  }, [refreshVisible, loadSyncStatus]);
 
   const scheduleStatsRefreshRef = useRef(scheduleStatsRefresh);
   scheduleStatsRefreshRef.current = scheduleStatsRefresh;

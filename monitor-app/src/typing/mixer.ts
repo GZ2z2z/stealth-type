@@ -30,6 +30,7 @@ function read(): Mix {
 let state = read();
 const observers = new Set<() => void>();
 function apply() {
+  if (!state.keysOn || !state.keys || !state.master || state.muted) fx.clearKeys();
   fx.setMix(state);
   fx.setProfile(state.profile);
   fx.setVolume(state.muted ? 0 : state.master);
@@ -47,11 +48,24 @@ export function adoptPack(id: string, force = false) {
     updateMix({ profile, equipped: profile, keysOn: force || state.keysOn });
   }
 }
-export function playSwitch(space = false) {
-  if (state.keysOn) fx.playKeyClick(space);
+export function playSwitch(code = 'KeyA', hold = false) {
+  if (state.keysOn) fx.playKeyClick(code, hold);
 }
-export function playErase() {
-  if (state.keysOn) fx.playBackspace();
+
+// Decode the bundled PCM once, without opening an output device on startup.
+let samples: Promise<void> | undefined;
+function prepareKeyboard() {
+  samples ??= fetch('/keys.wav')
+    .then(response => {
+      if (!response.ok) throw new Error(String(response.status));
+      return response.arrayBuffer();
+    })
+    .then(bytes => new OfflineAudioContext(1, 1, 32000).decodeAudioData(bytes))
+    .then(buffer => fx.setKeyboardSamples(buffer))
+    .catch(error => {
+      samples = undefined;
+      console.warn('Keyboard samples unavailable', error);
+    });
 }
 function subscribe(fn: () => void) {
   observers.add(fn);
@@ -63,8 +77,10 @@ export function useMix() {
 
 // Unlock on a real gesture. Avoid scheduling sound from a background sync.
 export function attachAudio() {
+  prepareKeyboard();
   const unlock = () => {
     if (state.muted || !state.master) return;
+    if (!samples) prepareKeyboard();
     if (fx.isEnabled()) fx.unlock();
     else fx.setEnabled(true);
   };
@@ -73,12 +89,18 @@ export function attachAudio() {
     const button = event.target.closest('button, [role="switch"], input[type=checkbox]');
     if (button && !button.closest('.mast,.mix-console,[data-audio],.pv-host')) fx.cue('tap');
   };
+  const release = (event: KeyboardEvent) => fx.releaseKey(event.code || event.key);
+  const blur = () => fx.clearKeys();
+  window.addEventListener('keyup', release, true);
+  window.addEventListener('blur', blur);
   const hide = () => { if (document.hidden) fx.suspend(); };
   window.addEventListener('pointerdown', unlock, true);
   window.addEventListener('keydown', unlock, true);
   document.addEventListener('click', click, true);
   document.addEventListener('visibilitychange', hide);
   return () => {
+    window.removeEventListener('keyup', release, true);
+    window.removeEventListener('blur', blur);
     window.removeEventListener('pointerdown', unlock, true);
     window.removeEventListener('keydown', unlock, true);
     document.removeEventListener('click', click, true);

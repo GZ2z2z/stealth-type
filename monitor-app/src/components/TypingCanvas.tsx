@@ -1,3 +1,4 @@
+import type { PromptLayout } from '../typing/promptLayout';
 import { Fragment, memo, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CharState, PromptToken, WordbankItem } from '../typing/sessionEngine';
 
@@ -8,7 +9,7 @@ export interface TypingCanvasProps {
   /** Optional typed characters so error badges show what wrong key was struck without hiding expected text. */
   typedChars?: string[];
   cursorIndex: number;
-  mode: 'zh' | 'en' | 'mixed';
+  layout: PromptLayout;
   showPinyin: boolean;
   showGloss?: boolean;
   errorShakeSeq: number;
@@ -30,8 +31,6 @@ interface SubColumn {
   start: number;
   kind: PromptToken['kind'];
 }
-
-const EMPTY_CHAR_STATES: CharState[] = [];
 
 function positionTokens(item: WordbankItem): PositionedToken[] {
   const out: PositionedToken[] = [];
@@ -68,14 +67,13 @@ function alignPinyinChars(pinyin: string, keys: string): string[] {
  * Splits a multi-character Chinese token into individual Hanzi columns aligned
  * to its tone-marked syllables whenever the syllable lengths match `keys`.
  */
-function splitTokenToColumns(pt: PositionedToken, showPinyin: boolean): SubColumn[] {
+function splitTokenToColumns(pt: PositionedToken): SubColumn[] {
   const { token, start } = pt;
   const keys = token.keys;
   const displayChars = Array.from(token.display);
 
   if (
     token.kind === 'zh' &&
-    showPinyin &&
     token.pinyin &&
     displayChars.length > 1
   ) {
@@ -143,150 +141,136 @@ function formatWrongBadge(actual: string | undefined): string | undefined {
 
 const ZhStackedLine = memo(function ZhStackedLine({
   item,
-  isCurrent,
   charStates,
   typedChars,
   cursorIndex,
   showPinyin,
-  errorShakeSeq,
-  depth
+  errorShakeSeq
 }: {
   item: WordbankItem;
-  isCurrent: boolean;
   charStates: CharState[];
   typedChars?: string[];
   cursorIndex: number;
   showPinyin: boolean;
   errorShakeSeq: number;
-  depth: 0 | 1 | 2;
 }) {
   const positioned = useMemo(() => positionTokens(item), [item]);
-  const columns = useMemo(
-    () =>
-      positioned.flatMap((pt) =>
-        splitTokenToColumns(pt, showPinyin).map((col, subIdx) => ({
-          col,
-          key: `${pt.index}-${subIdx}`
-        }))
-      ),
-    [positioned, showPinyin]
-  );
+  const groups = useMemo(() => {
+    const words: SubColumn[][] = [];
+    for (const pt of positioned) {
+      const cols = splitTokenToColumns(pt);
+      const last = words[words.length - 1];
+      if (last && pt.token.kind === 'punct' && /^[，。、；：！？,.!?;:）”》]/.test(pt.token.display)) {
+        last.push(...cols);
+      } else if (cols.length > 6) {
+        // A whole sentence may have arrived as one token from a custom bank.
+        for (const col of cols) words.push([col]);
+      } else {
+        words.push(cols);
+      }
+    }
+    return words;
+  }, [positioned]);
 
   const shakeClass = errorShakeSeq % 2 === 0 ? 'st-shake-a' : 'st-shake-b';
 
   return (
-    <div
-      className={`st-zh-line${isCurrent ? ' is-current st-line-in' : ` is-preview preview-${depth}`}`}
-    >
-      {columns.map(({ col, key }) => {
-        if (col.kind === 'space') {
-          const idx = col.start;
-          const st = isCurrent ? (charStates[idx] ?? 'pending') : 'pending';
-          const isActive = isCurrent && cursorIndex === idx;
-          const shownWrong =
-            st === 'error' && typedChars && typedChars[idx]
-              ? typedChars[idx] === ' '
-                ? '␣'
-                : typedChars[idx]
-              : '␣';
+    <div className="st-zh-line is-current st-line-in">
+      {groups.map(group => <div className="st-zh-group" key={group[0].start}>
+        {group.map(col => {
+          const key = col.start;
+          if (col.kind === 'space') {
+            const idx = col.start;
+            const st = charStates[idx] ?? 'pending';
+            const isActive = cursorIndex === idx;
+            const shownWrong =
+              st === 'error' && typedChars && typedChars[idx]
+                ? typedChars[idx] === ' '
+                  ? '␣'
+                  : typedChars[idx]
+                : '␣';
+
+            return (
+              <div
+                key={key}
+                className={`st-zh-col is-space${isActive ? ' is-active' : ''}${st === 'error' ? ` is-error ${shakeClass}` : ''}`}
+              >
+                <span className="st-zh-hanzi" aria-hidden="true">␣</span>
+                <span
+                  className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}`}
+                  data-active-cursor={isActive ? 'true' : undefined}
+                >
+                  {st === 'error' ? shownWrong : '␣'}
+                </span>
+              </div>
+            );
+          }
+
+          const colStatus = getColumnStatus(col.start, col.keyChars.length, charStates, cursorIndex);
+          const isPunct = col.kind === 'punct';
+          const isInlineAscii = col.kind === 'en' || col.kind === 'num';
+          // Keep punctuation in the reading row, with the physical key below.
+          const showGlyph = col.kind === 'zh' || isPunct;
 
           return (
             <div
               key={key}
-              className={`st-zh-col is-space${isActive ? ' is-active' : ''}${st === 'error' ? ` is-error ${shakeClass}` : ''}`}
+              className={`st-zh-col${isPunct ? ' is-punct' : ''}${isInlineAscii ? ' is-inline' : ''} col-${colStatus}`}
+              title={isPunct ? `标点按键：${col.keyChars.join('')}` : undefined}
             >
-              <span className="st-zh-hanzi" aria-hidden="true">
-                &nbsp;
-              </span>
-              <span
-                className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}`}
-                data-active-cursor={isActive ? 'true' : undefined}
-              >
-                {st === 'error' ? shownWrong : '\u00a0'}
+              {showGlyph && (
+                <span className="st-zh-hanzi">{col.displayChar}</span>
+              )}
+              <span className="st-zh-pinyin">
+                {col.keyChars.map((expectedCh, kOffset) => {
+                  const absIdx = col.start + kOffset;
+                  const st = charStates[absIdx] ?? 'pending';
+                  const isActive = cursorIndex === absIdx;
+                  // True blind-pinyin: when showPinyin is false, do NOT reveal pending letters (including at cursor).
+                  const shouldShowPinyin =
+                    col.kind !== 'zh' || showPinyin || st !== 'pending';
+                  const expectedGlyph = showPinyin && col.kind === 'zh'
+                    ? (col.pinyinDisplay[kOffset] ?? expectedCh)
+                    : expectedCh;
+                  const wrongBadge =
+                    st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
+
+                  return (
+                    <span
+                      key={absIdx}
+                      className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}${
+                        st === 'error' ? ` ${shakeClass}` : ''
+                      }${!shouldShowPinyin ? ' is-hidden' : ''}`}
+                      data-wrong={wrongBadge}
+                      data-active-cursor={isActive ? 'true' : undefined}
+                    >
+                      {shouldShowPinyin ? expectedGlyph : '\u00b7'}
+                    </span>
+                  );
+                })}
               </span>
             </div>
           );
-        }
-
-        const colStatus = isCurrent
-          ? getColumnStatus(col.start, col.keyChars.length, charStates, cursorIndex)
-          : 'pending';
-        const isPunct = col.kind === 'punct';
-        // Treat English words, digits, and ASCII punctuation (where display === keys, e.g. '=')
-        // as inline baseline tokens rather than stacking duplicate top/bottom glyphs.
-        const isInlineAscii =
-          col.kind === 'en' ||
-          col.kind === 'num' ||
-          (isPunct && col.displayChar === col.keyChars.join(''));
-        // Render full-width Chinese punctuation (。，！？；：、) cleanly on the single typing
-        // baseline instead of stacking a large upper circle above a tiny floating ASCII dot.
-        const isInlineFullPunct = isPunct && !isInlineAscii;
-        const hideUpperGlyph = isInlineAscii || isInlineFullPunct;
-
-        return (
-          <div
-            key={key}
-            className={`st-zh-col${isInlineFullPunct ? ' is-punct' : ''}${isInlineAscii ? ' is-inline' : ''} col-${colStatus}`}
-            title={isInlineFullPunct ? `标点按键：${col.keyChars.join('')}` : undefined}
-          >
-            {!hideUpperGlyph && (
-              <span className="st-zh-hanzi">{col.displayChar}</span>
-            )}
-            <span className="st-zh-pinyin">
-              {col.keyChars.map((expectedCh, kOffset) => {
-                const absIdx = col.start + kOffset;
-                const st = isCurrent ? (charStates[absIdx] ?? 'pending') : 'pending';
-                const isActive = isCurrent && cursorIndex === absIdx;
-                // True blind-pinyin: when showPinyin is false, do NOT reveal pending letters (including at cursor).
-                const shouldShowPinyin =
-                  col.kind !== 'zh' || showPinyin || st !== 'pending';
-                const expectedGlyph = isInlineFullPunct
-                  ? col.displayChar
-                  : showPinyin
-                    ? (col.pinyinDisplay[kOffset] ?? expectedCh)
-                    : expectedCh;
-                const wrongBadge =
-                  st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
-
-                return (
-                  <span
-                    key={absIdx}
-                    className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}${
-                      st === 'error' ? ` ${shakeClass}` : ''
-                    }${!shouldShowPinyin ? ' is-hidden' : ''}`}
-                    data-wrong={wrongBadge}
-                    data-active-cursor={isActive ? 'true' : undefined}
-                  >
-                    {shouldShowPinyin ? expectedGlyph : '\u00b7'}
-                  </span>
-                );
-              })}
-            </span>
-          </div>
-        );
-      })}
+        })}
+      </div>)}
     </div>
   );
 });
 
 const MonoLine = memo(function MonoLine({
   item,
-  isCurrent,
   charStates,
   typedChars,
   cursorIndex,
   showGloss,
-  errorShakeSeq,
-  depth
+  errorShakeSeq
 }: {
   item: WordbankItem;
-  isCurrent: boolean;
   charStates: CharState[];
   typedChars?: string[];
   cursorIndex: number;
   showGloss: boolean;
   errorShakeSeq: number;
-  depth: 0 | 1 | 2;
 }) {
   const positioned = useMemo(() => positionTokens(item), [item]);
   const shakeClass = errorShakeSeq % 2 === 0 ? 'st-shake-a' : 'st-shake-b';
@@ -313,7 +297,7 @@ const MonoLine = memo(function MonoLine({
 
   return (
     <div
-      className={`st-mono-line${hasAnyGloss ? ' has-gloss' : ''}${isCurrent ? ' is-current st-line-in' : ` is-preview preview-${depth}`}`}
+      className={`st-mono-line${hasAnyGloss ? ' has-gloss' : ''} is-current st-line-in`}
     >
       {groups.map((grp, gi) => {
         if (grp.isSpace) {
@@ -321,8 +305,8 @@ const MonoLine = memo(function MonoLine({
             <Fragment key={gi}>
               {Array.from({ length: grp.end - grp.start }).map((_, offset) => {
                 const absIdx = grp.start + offset;
-                const st = isCurrent ? (charStates[absIdx] ?? 'pending') : 'pending';
-                const isActive = isCurrent && cursorIndex === absIdx;
+                const st = charStates[absIdx] ?? 'pending';
+                const isActive = cursorIndex === absIdx;
                 const wrongChar =
                   st === 'error' && typedChars && typedChars[absIdx]
                     ? typedChars[absIdx] === ' '
@@ -337,7 +321,7 @@ const MonoLine = memo(function MonoLine({
                     }`}
                     data-active-cursor={isActive ? 'true' : undefined}
                   >
-                    {st === 'error' ? wrongChar : '\u00a0'}
+                    {st === 'error' ? wrongChar : isActive ? '␣' : '\u00a0'}
                   </span>
                 );
               })}
@@ -345,15 +329,15 @@ const MonoLine = memo(function MonoLine({
           );
         }
 
-        const wordActive = isCurrent && cursorIndex >= grp.start && cursorIndex < grp.end;
+        const wordActive = cursorIndex >= grp.start && cursorIndex < grp.end;
         const wordGloss = hasAnyGloss
           ? (grp.items.find((p) => p.token.gloss)?.token.gloss ?? '')
           : '';
         const wordChars = grp.items.map((pt) =>
           Array.from(pt.token.keys).map((expectedCh, kOffset) => {
             const absIdx = pt.start + kOffset;
-            const st = isCurrent ? (charStates[absIdx] ?? 'pending') : 'pending';
-            const isActive = isCurrent && cursorIndex === absIdx;
+            const st = charStates[absIdx] ?? 'pending';
+            const isActive = cursorIndex === absIdx;
             const wrongBadge =
               st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
 
@@ -393,13 +377,13 @@ const MonoLine = memo(function MonoLine({
   );
 });
 
-export function TypingCanvas({
+export const TypingCanvas = memo(function TypingCanvas({
   items,
   currentIndex,
   charStates,
   typedChars,
   cursorIndex,
-  mode,
+  layout,
   showPinyin,
   showGloss = true,
   errorShakeSeq,
@@ -407,13 +391,17 @@ export function TypingCanvas({
   onStageClick
 }: TypingCanvasProps) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
-  // Render current line + 1 complete preview line so Line 2 is never sliced at the container bottom.
-  const visibleSlice = items.slice(currentIndex, currentIndex + 2);
-  const currentUseStackedZh =
-    visibleSlice.length > 0 && (mode === 'zh' || visibleSlice[0].hanziCount > 0);
+  const item = items[currentIndex];
+  const next = items[currentIndex + 1];
+  const isZh = layout === 'hanzi' || layout === 'mixed';
+  const length = item?.targetText.length ?? 0;
+  const density = length > 62 ? 'dense' : length <= 24 ? 'short' : 'normal';
 
   const caretRef = useRef<HTMLSpanElement>(null);
+  const placeCursor = useRef<(() => void) | null>(null);
+  const hasItems = Boolean(item);
   useLayoutEffect(() => {
+    placeCursor.current = null;
     const el = canvasRef.current;
     const caret = caretRef.current;
     if (!el || !caret) return;
@@ -428,19 +416,28 @@ export function TypingCanvas({
         y += node.offsetTop;
       }
       const bottom = y + cursor.offsetHeight;
+      const top = y - (cursor.closest('.st-zh-col') ? 38 : cursor.closest('.st-en-col') ? 22 : 6);
       if (cursorIndex === 0) el.scrollTop = 0;
       else if (bottom > el.scrollTop + el.clientHeight - 22) el.scrollTop = bottom - el.clientHeight + 22;
-      else if (y < el.scrollTop + 8) el.scrollTop = y - 8;
+      else if (top < el.scrollTop) el.scrollTop = Math.max(0, top);
       caret.style.width = Math.max(5, cursor.offsetWidth - 2) + 'px';
       caret.style.transform = 'translate3d(' + (x + 1) + 'px,' + (bottom - 3) + 'px,0)';
     };
+    placeCursor.current = place;
     place();
-    const observer = new ResizeObserver(place);
-    observer.observe(el);
-    return () => observer.disconnect();
   }, [currentIndex, cursorIndex, items, showPinyin, showGloss, paused]);
 
-  if (visibleSlice.length === 0) {
+  useLayoutEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => placeCursor.current?.());
+    observer.observe(el);
+    const lines = el.querySelector('.st-canvas-lines');
+    if (lines) observer.observe(lines);
+    return () => observer.disconnect();
+  }, [hasItems]);
+
+  if (!item) {
     return (
       <div className="st-canvas" onClick={onStageClick} role="region" aria-label="练习文本区域">
         <div className="st-canvas-empty">当前词库暂无练习内容</div>
@@ -448,49 +445,21 @@ export function TypingCanvas({
     );
   }
 
+  const lineProps = { item, charStates, typedChars, cursorIndex, errorShakeSeq };
   return (
-    <div
-      ref={canvasRef}
-      className={`st-canvas${paused ? ' is-paused' : ''}${currentUseStackedZh ? ' mode-zh' : ' mode-mono'}`}
-      onClick={onStageClick}
-      role="region"
-      aria-label="练习文本区域"
-    >
-      <span className="typing-caret" ref={caretRef} aria-hidden="true"/>
-      <div className="st-canvas-lines">
-        {visibleSlice.map((item, relIdx) => {
-          const absIndex = currentIndex + relIdx;
-          const isCurrent = relIdx === 0;
-          const depth = Math.min(2, relIdx) as 0 | 1 | 2;
-          const lineUseStackedZh = mode === 'zh' || item.hanziCount > 0;
-          return lineUseStackedZh ? (
-            <ZhStackedLine
-              key={`${absIndex}-${item.targetText.slice(0, 12)}`}
-              item={item}
-              isCurrent={isCurrent}
-              charStates={isCurrent ? charStates : EMPTY_CHAR_STATES}
-              typedChars={isCurrent ? typedChars : undefined}
-              cursorIndex={isCurrent ? cursorIndex : -1}
-              showPinyin={showPinyin}
-              errorShakeSeq={isCurrent ? errorShakeSeq : 0}
-              depth={depth}
-            />
-          ) : (
-            <MonoLine
-              key={`${absIndex}-${item.targetText.slice(0, 12)}`}
-              item={item}
-              isCurrent={isCurrent}
-              charStates={isCurrent ? charStates : EMPTY_CHAR_STATES}
-              typedChars={isCurrent ? typedChars : undefined}
-              cursorIndex={isCurrent ? cursorIndex : -1}
-              showGloss={showGloss}
-              errorShakeSeq={isCurrent ? errorShakeSeq : 0}
-              depth={depth}
-            />
-          );
-        })}
+    <div className="st-prompt" data-layout={layout} data-density={density} onClick={onStageClick}>
+      <div ref={canvasRef} className={`st-canvas${paused ? ' is-paused' : ''}`}
+        role="region" aria-label="练习文本区域">
+        <span className="typing-caret" ref={caretRef} aria-hidden="true"/>
+        <div className="st-canvas-lines">
+          {isZh
+            ? <ZhStackedLine key={currentIndex} {...lineProps} showPinyin={showPinyin}/>
+            : <MonoLine key={currentIndex} {...lineProps} showGloss={showGloss}/>}
+        </div>
       </div>
-
+      {next && <div className="st-next" aria-label="下一题">
+        <span>下一题</span><b>{next.promptText}</b>
+      </div>}
       {paused && (
         <div className="st-canvas-pause-cue">
           <span>点击此处继续输入 · Esc 暂停</span>
@@ -498,4 +467,4 @@ export function TypingCanvas({
       )}
     </div>
   );
-}
+});

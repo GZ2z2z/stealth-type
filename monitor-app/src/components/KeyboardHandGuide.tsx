@@ -1,5 +1,7 @@
+import { playSwitch } from '../typing/mixer';
 import {
   Component,
+  memo,
   Suspense,
   lazy,
   useCallback,
@@ -210,7 +212,7 @@ function normalizeKeyEffect(id: string | undefined): KeyEffectId {
   return 'none';
 }
 
-export function KeyboardHandGuide({
+export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   expectedChar,
   lastPressed = null,
   heldKeyIds = EMPTY_HELD_SET,
@@ -429,7 +431,6 @@ export function KeyboardHandGuide({
 
   // Build synchronized 3D keycap + top-layer legend nodes (preserving legend clarity above 3D hands).
   const keys = KEYBOARD_KEYS.map((def) => {
-    const rect = KEY_RECT_MAP.get(def.id)!;
     const tap = recentTaps[def.id];
     const isTarget = activeTargetKeyId === def.id;
     const isShiftTarget = activeShiftKeyId === def.id;
@@ -446,211 +447,11 @@ export function KeyboardHandGuide({
       !showBackspacePrompt && isTarget && fingerInfo?.shifted && def.shiftLabel
     );
 
-    const classes = ['st-kbd-key'];
-    if (def.isModifier) classes.push('is-mod');
-    if (isBackspaceTarget) {
-      classes.push('is-backspace-target');
-    } else if (isErrorFlash) {
-      classes.push(tap!.seq % 2 === 0 ? 'is-error-a' : 'is-error-b');
-    } else if (isTarget) {
-      classes.push('is-active');
-    } else if (isShiftTarget) {
-      classes.push('is-shift-active');
-    } else if (isCapsActive) {
-      classes.push('is-caps-on');
-    }
-
-    if (isDepressed) {
-      classes.push('is-depressed');
-    } else if (isHovered) {
-      classes.push('is-hovered');
-    }
-
-    // Choose 3D PBR-inspired gradient pair for skirt + dished crown face
-    let skirtGrad = def.isModifier ? 'modSkirt' : 'alphaSkirt';
-    let faceGrad = def.isModifier ? 'modFace' : 'alphaFace';
-    let glowTone: 'ember' | 'teal' | 'crimson' | 'amber' | null = null;
-
-    if (isBackspaceTarget || isErrorFlash) {
-      skirtGrad = 'errorSkirt';
-      faceGrad = 'errorFace';
-      glowTone = 'crimson';
-    } else if (isTarget) {
-      skirtGrad = 'activeSkirt';
-      faceGrad = 'activeFace';
-      glowTone = 'ember';
-    } else if (isShiftTarget) {
-      skirtGrad = 'shiftSkirt';
-      faceGrad = 'shiftFace';
-      glowTone = 'teal';
-    } else if (isCapsActive) {
-      skirtGrad = 'capsSkirt';
-      faceGrad = 'capsFace';
-      glowTone = 'amber';
-    } else if (isDepressed) {
-      glowTone = def.id === 'shift-left' || def.id === 'shift-right' ? 'teal' : 'ember';
-    }
-
-    // Sculpted 3D crown geometry: inset 2.6px L/R, 1.5px top, revealing ~5.6px physical bottom skirt wall
-    const fx = rect.x + 2.6;
-    const fy = rect.y + 1.5;
-    const fw = rect.w - 5.2;
-    const fh = rect.h - 7.4;
-    const faceCy = fy + fh / 2;
-
-    const textX =
-      def.align === 'left'
-        ? fx + 6.5
-        : def.align === 'right'
-          ? fx + fw - 6.5
-          : rect.cx;
-    const textAnchor =
-      def.align === 'left' ? 'start' : def.align === 'right' ? 'end' : 'middle';
-
-    const renderedLabel =
-      displayUppercaseAlpha && isAlphaKey(def) ? def.label.toUpperCase() : def.label;
-
-    const specPath = `M ${fx + 2.2} ${fy + 6.5} Q ${fx + 2.6} ${fy + 1.2} ${fx + 7.2} ${fy + 1.2} H ${fx + fw - 7.2} Q ${fx + fw - 2.6} ${fy + 1.2} ${fx + fw - 2.2} ${fy + 6.5}`;
-    const bottomRimPath = `M ${fx + 6} ${fy + fh - 1.2} H ${fx + fw - 6}`;
-
     return {
-      cap: (
-        <g
-          key={def.id}
-          className={classes.join(' ')}
-          style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
-          onPointerEnter={() => setHoveredKeyId(def.id)}
-          onPointerLeave={() => {
-            setHoveredKeyId((curr) => (curr === def.id ? null : curr));
-            setPointerKeyId((curr) => (curr === def.id ? null : curr));
-          }}
-          onPointerDown={(e) => {
-            e.preventDefault();
-            setPointerKeyId(def.id);
-            triggerKeyEffect(
-              def.id,
-              def.id === 'shift-left' || def.id === 'shift-right' ? 'teal' : 'accent'
-            );
-          }}
-          onPointerUp={() => setPointerKeyId((curr) => (curr === def.id ? null : curr))}
-        >
-          {/* Static recessed switch socket well (revealed behind top lip when depressed) */}
-          <rect
-            x={rect.x - 0.6}
-            y={rect.y - 0.8}
-            width={rect.w + 1.2}
-            height={rect.h + 5.8}
-            rx={7.5}
-            className="st-key-well"
-          />
-
-          {/* Conditional under-key switch LED aura (glows brighter when depressed) */}
-          {glowTone && (
-            <rect
-              x={rect.x - 2}
-              y={rect.y + 0.5}
-              width={rect.w + 4}
-              height={rect.h + 3.5}
-              rx={9.5}
-              filter={`url(#${gId('key-glow')})`}
-              className={`st-key-glow tone-${glowTone}${isDepressed ? ' is-lit' : ''}`}
-            />
-          )}
-
-          {/* Static lower skirt footprint seated on switch plate (plunger collapses into this!) */}
-          <rect
-            x={rect.x}
-            y={rect.y + 4.4}
-            width={rect.w}
-            height={rect.h - 1.4}
-            rx={7}
-            className="st-key-base"
-          />
-
-          {/* Moving sculpted 3D PBT keycap plunger (translates down 3.8px on press) */}
-          <g className="st-key-plunger">
-            {/* Tapered 3D keycap skirt wall */}
-            <rect
-              x={rect.x}
-              y={rect.y}
-              width={rect.w}
-              height={rect.h - 0.6}
-              rx={7}
-              fill={`url(#${gId(skirtGrad)})`}
-              className="st-key-skirt"
-            />
-
-            {/* Sculpted concave dished top face */}
-            <rect
-              x={fx}
-              y={fy}
-              width={fw}
-              height={fh}
-              rx={5.2}
-              fill={`url(#${gId(faceGrad)})`}
-              className="st-key-face"
-            />
-
-            {/* Top-edge machined specular catchlight curve (KeySculpture craft) */}
-            <path d={specPath} className="st-key-specular" />
-
-            {/* Subtle lower dish lip reflection */}
-            <path d={bottomRimPath} className="st-key-dish-rim" />
-          </g>
-        </g>
-      ),
-      legend: (
-        <g
-          key={def.id}
-          className={classes.join(' ')}
-          style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
-        >
-          <g className="st-key-plunger">
-            {def.shiftLabel ? (
-              <>
-                <text
-                  x={rect.cx}
-                  y={fy + 12.2}
-                  textAnchor="middle"
-                  className={`st-kbd-legend-sub${shiftLegendFocused ? ' focused' : ''}`}
-                >
-                  {def.shiftLabel}
-                </text>
-                <text
-                  x={rect.cx}
-                  y={fy + 26.8}
-                  textAnchor="middle"
-                  className={`st-kbd-legend-main${
-                    !showBackspacePrompt && isTarget && !fingerInfo?.shifted ? ' focused' : ''
-                  }`}
-                >
-                  {def.label}
-                </text>
-              </>
-            ) : (
-              <text
-                x={textX}
-                y={def.isModifier ? faceCy + 3.4 : faceCy + 5.2}
-                textAnchor={textAnchor}
-                className={def.isModifier ? 'st-kbd-legend-mod' : 'st-kbd-legend-alpha'}
-              >
-                {renderedLabel}
-              </text>
-            )}
-
-            {def.homeBump && (
-              <rect
-                x={rect.cx - 6}
-                y={fy + fh - 4.6}
-                width={12}
-                height={1.9}
-                rx={0.95}
-                className={`st-kbd-home-bump${def.id === 'f' ? ' is-left-home' : ' is-right-home'}`}
-              />
-            )}
-          </g>
-        </g>
-      )
+      def, uid, tap, isTarget, isShiftTarget, isBackspaceTarget, isCapsActive,
+      isErrorFlash, isDepressed, isHovered, shiftLegendFocused, displayUppercaseAlpha,
+      mainFocused: !showBackspacePrompt && isTarget && !fingerInfo?.shifted,
+      setHoveredKeyId, setPointerKeyId, triggerKeyEffect
     };
   });
 
@@ -780,7 +581,7 @@ export function KeyboardHandGuide({
           <path d={`M 14 247.2 H ${SVG_W - 14}`} className="st-kbd-plate-lip" />
 
           {/* Sculpted 3D Mechanical Keycaps */}
-          <g className="st-kbd-keys-layer">{keys.map((key) => key.cap)}</g>
+          <g className="st-kbd-keys-layer">{keys.map((key) => <KeyPart key={key.def.id} layer="cap" {...key}/>)}</g>
         </svg>
 
         {handsVisible && hand3dMountReady && (
@@ -808,7 +609,7 @@ export function KeyboardHandGuide({
 
         {/* Top-layer synchronized legends — stay razor-sharp in front of translucent 3D hands */}
         <svg className="st-kbd-legends" viewBox={`0 0 ${SVG_W} ${svgH}`} aria-hidden="true">
-          {keys.map((key) => key.legend)}
+          {keys.map((key) => <KeyPart key={key.def.id} layer="legend" {...key}/>)}
         </svg>
       </div>
 
@@ -845,4 +646,239 @@ export function KeyboardHandGuide({
       </div>
     </div>
   );
-}
+});
+
+// Both layers stay in their original stacking order around the 3D hands.
+// Passing per-key flags lets React skip all unaffected keys during a press.
+type SelectKey = React.Dispatch<React.SetStateAction<string | null>>;
+const KeyPart = memo(function KeyPart({
+  layer, def, uid, tap, isTarget, isShiftTarget, isBackspaceTarget, isCapsActive,
+  isErrorFlash, isDepressed, isHovered, shiftLegendFocused, displayUppercaseAlpha,
+  mainFocused, setHoveredKeyId, setPointerKeyId, triggerKeyEffect
+}: {
+  layer: 'cap' | 'legend';
+  def: KeyDef;
+  uid: string;
+  tap?: { correct: boolean; seq: number };
+  isTarget: boolean;
+  isShiftTarget: boolean;
+  isBackspaceTarget: boolean;
+  isCapsActive: boolean;
+  isErrorFlash: boolean;
+  isDepressed: boolean;
+  isHovered: boolean;
+  shiftLegendFocused: boolean;
+  displayUppercaseAlpha: boolean;
+  mainFocused: boolean;
+  setHoveredKeyId: SelectKey;
+  setPointerKeyId: SelectKey;
+  triggerKeyEffect: (id: string, tone: KeyEffectTone) => void;
+}) {
+    const gId = (name: string) => `${uid}-${name}`;
+    const rect = KEY_RECT_MAP.get(def.id)!;
+    const classes = ['st-kbd-key'];
+    if (def.isModifier) classes.push('is-mod');
+    if (isBackspaceTarget) {
+      classes.push('is-backspace-target');
+    } else if (isErrorFlash) {
+      classes.push(tap!.seq % 2 === 0 ? 'is-error-a' : 'is-error-b');
+    } else if (isTarget) {
+      classes.push('is-active');
+    } else if (isShiftTarget) {
+      classes.push('is-shift-active');
+    } else if (isCapsActive) {
+      classes.push('is-caps-on');
+    }
+
+    if (isDepressed) {
+      classes.push('is-depressed');
+    } else if (isHovered) {
+      classes.push('is-hovered');
+    }
+
+    // Choose 3D PBR-inspired gradient pair for skirt + dished crown face
+    let skirtGrad = def.isModifier ? 'modSkirt' : 'alphaSkirt';
+    let faceGrad = def.isModifier ? 'modFace' : 'alphaFace';
+    let glowTone: 'ember' | 'teal' | 'crimson' | 'amber' | null = null;
+
+    if (isBackspaceTarget || isErrorFlash) {
+      skirtGrad = 'errorSkirt';
+      faceGrad = 'errorFace';
+      glowTone = 'crimson';
+    } else if (isTarget) {
+      skirtGrad = 'activeSkirt';
+      faceGrad = 'activeFace';
+      glowTone = 'ember';
+    } else if (isShiftTarget) {
+      skirtGrad = 'shiftSkirt';
+      faceGrad = 'shiftFace';
+      glowTone = 'teal';
+    } else if (isCapsActive) {
+      skirtGrad = 'capsSkirt';
+      faceGrad = 'capsFace';
+      glowTone = 'amber';
+    } else if (isDepressed) {
+      glowTone = def.id === 'shift-left' || def.id === 'shift-right' ? 'teal' : 'ember';
+    }
+
+    // Sculpted 3D crown geometry: inset 2.6px L/R, 1.5px top, revealing ~5.6px physical bottom skirt wall
+    const fx = rect.x + 2.6;
+    const fy = rect.y + 1.5;
+    const fw = rect.w - 5.2;
+    const fh = rect.h - 7.4;
+    const faceCy = fy + fh / 2;
+
+    const textX =
+      def.align === 'left'
+        ? fx + 6.5
+        : def.align === 'right'
+          ? fx + fw - 6.5
+          : rect.cx;
+    const textAnchor =
+      def.align === 'left' ? 'start' : def.align === 'right' ? 'end' : 'middle';
+
+    const renderedLabel =
+      displayUppercaseAlpha && isAlphaKey(def) ? def.label.toUpperCase() : def.label;
+
+    const specPath = `M ${fx + 2.2} ${fy + 6.5} Q ${fx + 2.6} ${fy + 1.2} ${fx + 7.2} ${fy + 1.2} H ${fx + fw - 7.2} Q ${fx + fw - 2.6} ${fy + 1.2} ${fx + fw - 2.2} ${fy + 6.5}`;
+    const bottomRimPath = `M ${fx + 6} ${fy + fh - 1.2} H ${fx + fw - 6}`;
+
+    return layer === 'cap' ? (
+        <g
+          key={def.id}
+          className={classes.join(' ')}
+          style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
+          onPointerEnter={() => setHoveredKeyId(def.id)}
+          onPointerLeave={() => {
+            setHoveredKeyId((curr) => (curr === def.id ? null : curr));
+            setPointerKeyId((curr) => (curr === def.id ? null : curr));
+          }}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            setPointerKeyId(def.id);
+            playSwitch(def.id === ' ' ? 'Space' : def.id === 'enter' ? 'Enter' :
+              def.id === 'backspace' ? 'Backspace' : def.id);
+            triggerKeyEffect(
+              def.id,
+              def.id === 'shift-left' || def.id === 'shift-right' ? 'teal' : 'accent'
+            );
+          }}
+          onPointerUp={() => setPointerKeyId((curr) => (curr === def.id ? null : curr))}
+        >
+          {/* Static recessed switch socket well (revealed behind top lip when depressed) */}
+          <rect
+            x={rect.x - 0.6}
+            y={rect.y - 0.8}
+            width={rect.w + 1.2}
+            height={rect.h + 5.8}
+            rx={7.5}
+            className="st-key-well"
+          />
+
+          {/* Conditional under-key switch LED aura (glows brighter when depressed) */}
+          {glowTone && (
+            <rect
+              x={rect.x - 2}
+              y={rect.y + 0.5}
+              width={rect.w + 4}
+              height={rect.h + 3.5}
+              rx={9.5}
+              filter={`url(#${gId('key-glow')})`}
+              className={`st-key-glow tone-${glowTone}${isDepressed ? ' is-lit' : ''}`}
+            />
+          )}
+
+          {/* Static lower skirt footprint seated on switch plate (plunger collapses into this!) */}
+          <rect
+            x={rect.x}
+            y={rect.y + 4.4}
+            width={rect.w}
+            height={rect.h - 1.4}
+            rx={7}
+            className="st-key-base"
+          />
+
+          {/* Moving sculpted 3D PBT keycap plunger (translates down 3.8px on press) */}
+          <g className="st-key-plunger">
+            {/* Tapered 3D keycap skirt wall */}
+            <rect
+              x={rect.x}
+              y={rect.y}
+              width={rect.w}
+              height={rect.h - 0.6}
+              rx={7}
+              fill={`url(#${gId(skirtGrad)})`}
+              className="st-key-skirt"
+            />
+
+            {/* Sculpted concave dished top face */}
+            <rect
+              x={fx}
+              y={fy}
+              width={fw}
+              height={fh}
+              rx={5.2}
+              fill={`url(#${gId(faceGrad)})`}
+              className="st-key-face"
+            />
+
+            {/* Top-edge machined specular catchlight curve (KeySculpture craft) */}
+            <path d={specPath} className="st-key-specular" />
+
+            {/* Subtle lower dish lip reflection */}
+            <path d={bottomRimPath} className="st-key-dish-rim" />
+          </g>
+        </g>
+      ) : (
+        <g
+          key={def.id}
+          className={classes.join(' ')}
+          style={{ transformOrigin: `${rect.cx}px ${rect.cy}px` }}
+        >
+          <g className="st-key-plunger">
+            {def.shiftLabel ? (
+              <>
+                <text
+                  x={rect.cx}
+                  y={fy + 12.2}
+                  textAnchor="middle"
+                  className={`st-kbd-legend-sub${shiftLegendFocused ? ' focused' : ''}`}
+                >
+                  {def.shiftLabel}
+                </text>
+                <text
+                  x={rect.cx}
+                  y={fy + 26.8}
+                  textAnchor="middle"
+                  className={`st-kbd-legend-main${
+                    mainFocused ? ' focused' : ''
+                  }`}
+                >
+                  {def.label}
+                </text>
+              </>
+            ) : (
+              <text
+                x={textX}
+                y={def.isModifier ? faceCy + 3.4 : faceCy + 5.2}
+                textAnchor={textAnchor}
+                className={def.isModifier ? 'st-kbd-legend-mod' : 'st-kbd-legend-alpha'}
+              >
+                {renderedLabel}
+              </text>
+            )}
+
+            {def.homeBump && (
+              <rect
+                x={rect.cx - 6}
+                y={fy + fh - 4.6}
+                width={12}
+                height={1.9}
+                rx={0.95}
+                className={`st-kbd-home-bump${def.id === 'f' ? ' is-left-home' : ' is-right-home'}`}
+              />
+            )}
+          </g>
+        </g>
+    );
+});

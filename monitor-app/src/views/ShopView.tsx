@@ -171,8 +171,8 @@ export function ShopView({
     };
   }, []);
 
-  const triggerKeyBurst = useCallback((code: string, tone: KeyEffectTone = 'accent') => {
-    playSwitch(code === 'Enter');
+  const triggerKeyBurst = useCallback((code: string, tone: KeyEffectTone = 'accent', physicalCode?: string) => {
+    playSwitch(physicalCode ?? code, Boolean(physicalCode));
     const arena = arenaRef.current;
     const btn = keyRefs.current[code];
     if (arena && btn) {
@@ -229,7 +229,7 @@ export function ShopView({
       const mapped = e.code === 'NumpadEnter' ? 'Enter' : e.code;
       const hit = PREVIEW_KEYS.find((k) => k.code === mapped);
       if (!hit) return;
-      triggerKeyBurst(hit.code, hit.tone);
+      triggerKeyBurst(hit.code, hit.tone, e.code);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

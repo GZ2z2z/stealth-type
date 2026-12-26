@@ -1,3 +1,4 @@
+import { layoutNames, promptLayout } from '../typing/promptLayout';
 import { RankTrim } from '../components/RelicFrame';
 import { Sparks } from '../components/CollectionArt';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -34,7 +35,7 @@ import {
   resolveReleaseKeyIds
 } from '../typing/fingerMap';
 import { SessionEngine, type SessionSnapshot, type SessionSummary } from '../typing/sessionEngine';
-import { useMix, updateMix, playSwitch, playErase } from '../typing/mixer';
+import { useMix, updateMix, playSwitch } from '../typing/mixer';
 import { ALL_SOUND_PROFILES, SOUND_NAMES, sharedSoundEngine } from '../typing/soundEngine';
 import type {
   AdaptiveCoachPlan,
@@ -382,6 +383,7 @@ export function PracticeView({
   }, [onNavigate, onNavigateOverview]);
 
   const clearHeldKeys = useCallback(() => {
+    sharedSoundEngine.clearKeys();
     heldShiftRef.current = null;
     setHeldShiftKeyId(null);
     if (heldKeysRef.current.size > 0) {
@@ -1296,6 +1298,7 @@ export function PracticeView({
 
       // Track live Left/Right Shift press for visual feedback & wrong-hand Shift ergonomics coaching
       if (e.key === 'Shift') {
+        if (!e.repeat && !pausedRef.current) playSwitch(e.code || e.key, true);
         const shiftId: 'shift-left' | 'shift-right' = e.code === 'ShiftRight' ? 'shift-right' : 'shift-left';
         heldShiftRef.current = shiftId;
         setHeldShiftKeyId(shiftId);
@@ -1341,13 +1344,15 @@ export function PracticeView({
         return;
       }
 
-      if (e.key === 'Tab') {
+      if (['Tab', 'CapsLock', 'Enter'].includes(e.key)) {
+        if (!e.repeat) playSwitch(e.code || e.key, true);
         return;
       }
 
       const engine = engineRef.current;
 
       if (e.key === 'Backspace') {
+        if (!e.repeat) playSwitch(e.code || e.key, true);
         const prevSnap = engine.getSnapshot();
         const hadErrors = prevSnap.hasUnfixedErrors;
         const snap = engine.handleBackspace();
@@ -1360,7 +1365,6 @@ export function PracticeView({
             seq: pressSeqRef.current
           });
           setSnapshot(snap);
-          playErase();
           setLastWasError(hadErrors || snap.hasUnfixedErrors);
           resetSmartTimer();
         }
@@ -1408,6 +1412,7 @@ export function PracticeView({
         correct: outcome.accepted,
         seq: pressSeqRef.current
       });
+      playSwitch(e.code || e.key, true);
       setSnapshot(outcome.snapshot);
 
       if (outcome.event) {
@@ -1543,7 +1548,6 @@ export function PracticeView({
             });
           }
         } else {
-          playSwitch(e.key === ' ');
           resetSmartTimer();
         }
       } else {
@@ -1597,11 +1601,10 @@ export function PracticeView({
     return { pinnedBanks: pinned, regularBanks: regular };
   }, [bankMetas]);
 
-  const bankMode = activeBank?.mode ?? 'en';
-  const showPinyinToggle = bankMode === 'zh' || bankMode === 'mixed';
-  const showGlossToggle =
-    bankMode === 'en' ||
-    sessionItems.some((it) => it.tokens.some((t) => Boolean(t.gloss)));
+  const prompt = sessionItems[currentIndex];
+  const layout = useMemo(() => prompt && promptLayout(prompt, activeBank?.id), [prompt, activeBank?.id]);
+  const showPinyinToggle = layout === 'hanzi' || layout === 'mixed';
+  const showGlossToggle = layout === 'vocabulary';
 
   useEffect(() => {
     if (!prefs.autoMode || activeExam) return;
@@ -2095,8 +2098,11 @@ export function PracticeView({
               </span>
             )}
           </span>
-          <span className="tabular pv-line-count">
-            {sessionItems.length > 0 ? `${currentIndex + 1} / ${sessionItems.length}` : ''}
+          <span className="pv-prompt-info">
+            {layout && <span className="pv-layout-label">{layoutNames[layout]}</span>}
+            <span className="tabular pv-line-count">
+              {sessionItems.length > 0 ? `${currentIndex + 1} / ${sessionItems.length}` : ''}
+            </span>
           </span>
         </div>
 
@@ -2172,7 +2178,7 @@ export function PracticeView({
               charStates={snapshot?.charStates ?? []}
               typedChars={snapshot?.typedChars ?? []}
               cursorIndex={snapshot?.cursorIndex ?? 0}
-              mode={bankMode}
+              layout={layout ?? 'english'}
               showPinyin={prefs.showPinyin}
               showGloss={prefs.showGloss !== false}
               errorShakeSeq={errorShakeSeq}

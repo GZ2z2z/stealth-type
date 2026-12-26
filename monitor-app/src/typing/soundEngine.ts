@@ -1,24 +1,11 @@
 import type { NavTab, SoundProfile } from '../types';
 export type { SoundProfile };
 
-// Housing resonance, final frequency, decay (ms), switch ping, hammer level,
-// hammer filter (Hz), rebound delay (ms). No streaming or decoding on keydown.
-type Switch = readonly [number, number, number, number, number, number, number];
-const switches: Record<SoundProfile, Switch> = {
-  thock:      [300, 110, 76,  580, .48, 1500, 26],
-  click:      [670, 270, 35, 3180, .83, 4600, 17],
-  soft:       [235, 145, 45,  390, .17,  710,  0],
-  marble:     [880, 396, 52, 1460, .39, 2120, 21],
-  tactile:    [455, 180, 47, 1780, .71, 2800, 12],
-  typewriter: [420, 142, 72, 2350, .94, 3900, 38],
-  creamy:     [255, 152, 84,  510, .24, 1050, 31],
-  crystal:    [640, 480, 88, 2490, .23, 3520, 21],
-  bamboo:     [580, 421, 61, 1120, .48, 1750, 34],
-  bubble:     [310, 970, 69,  840, .08,  620, 44],
-  copper:     [375, 189, 58, 1930, .63, 3240, 25],
-  prism:      [410, 617, 96, 1560, .16, 2020, 42]
-};
-export const ALL_SOUND_PROFILES = Object.keys(switches) as readonly SoundProfile[];
+// Index order matches the banks in public/keys.wav.
+export const ALL_SOUND_PROFILES: readonly SoundProfile[] = [
+  'thock', 'click', 'soft', 'marble', 'tactile', 'typewriter',
+  'creamy', 'crystal', 'bamboo', 'bubble', 'copper', 'prism'
+];
 export const SOUND_NAMES: Record<SoundProfile,string> = {
   thock: '厚轴', click: '青轴', soft: '轻柔', marble: '麻将音', tactile: '茶轴',
   typewriter: '打字机', creamy: '麻薯', crystal: '冰晶', bamboo: '竹林',
@@ -49,11 +36,7 @@ export function normalizeSoundProfile(p: unknown): SoundProfile {
   return 'thock';
 }
 
-/**
- * Subtle synthesized Web Audio feedback for tactile keystrokes.
- * Zero external audio assets; uses a shared master gain + soft dynamics limiter,
- * smooth 1.5ms attack ramps and one channel gain for each mixer control.
- */
+// Recorded keystrokes and synthesized interface cues share a limiter and mixer.
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -187,6 +170,7 @@ export class SoundEngine {
 
   /** Suspends the underlying audio stream while muted, hidden, or inactive. */
   public suspend(): void {
+    this.clearKeys();
     if (this.ctx && this.ctx.state === 'running') {
       void this.ctx.suspend().catch(() => {});
     }
@@ -270,42 +254,87 @@ export class SoundEngine {
     noise.start(at);
   }
 
-  private key(ctx: AudioContext, out: GainNode, profile: SoundProfile, space: boolean, delay: number) {
-    const [hz,end,ms,ping,noise,filter,rebound] = switches[profile];
-    const at = ctx.currentTime + delay;
-    const scale = (space ? .73 : 1) * (.97 + Math.random() * .06);
-    const level = profile === 'soft' ? .075 : .22;
-    const metal = profile === 'typewriter' || profile === 'copper';
-    this.strike(ctx,out,at,filter*scale,noise);
-    this.impact(ctx,out,at,hz*scale,end*scale,ms,level,metal ? 'triangle' : 'sine');
-    this.impact(ctx,out,at+.002,ping*scale,ping*scale*.96,metal ? 115 : ms*.83,level*.38);
-    if (rebound) {
-      const t = at + rebound * .001;
-      this.strike(ctx,out,t,filter*1.22,noise*.48);
-      if (metal || space || profile === 'prism' || profile === 'bubble') {
-        this.impact(ctx,out,t,ping*.63,ping*.81,ms*1.25,.057);
-      }
+  private keyboard: AudioBuffer | null = null;
+  private held = new Map<string, { bank: number; pitch: number; time: number }>();
+  private lastSlot = -1;
+  private audition: AudioBufferSourceNode[] = [];
+
+  /** Each bank contains 16 independent 100 ms slots, including silent tails. */
+  public setKeyboardSamples(buffer: AudioBuffer) {
+    if (Math.abs(buffer.duration - ALL_SOUND_PROFILES.length * 1.6) > .001) {
+      throw new Error('Unexpected keyboard recording length');
     }
+    this.keyboard = buffer;
   }
 
-  public playKeyClick(space = false) {
-    this.play('keys',(ctx,out) => this.key(ctx,out,this.profile,space,0));
+  private sample(ctx: AudioContext, out: GainNode, bank: number, slot: number,
+                 pitch: number, at: number, preview = false) {
+    if (!this.keyboard) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.keyboard;
+    src.playbackRate.value = pitch;
+    src.connect(out);
+    src.start(at, (bank * 16 + slot) / 10, .1);
+    if (preview) this.audition.push(src);
   }
+
+  private stroke(ctx: AudioContext, out: GainNode, code: string, profile: SoundProfile,
+                 hold: boolean, delay = 0, preview = false) {
+    if (!this.keyboard) return;
+    const bank = ALL_SOUND_PROFILES.indexOf(profile);
+    const first = code === 'Space' ? 6 : code === 'Backspace' ? 8 :
+      code === 'Enter' || code === 'NumpadEnter' ? 10 : 0;
+    const count = first ? 2 : 6;
+    let slot = first + Math.floor(Math.random() * count);
+    if (slot === this.lastSlot) slot = first + (slot - first + 1) % count;
+    this.lastSlot = slot;
+    // A key keeps a small individual pitch bias even as its sample changes.
+    const bias = ((code.charCodeAt(code.length - 1) || 0) % 9 - 4) * .009;
+    const pitch = (code.startsWith('Shift') ? .91 : 1) + bias + (Math.random() - .5) * .024;
+    const time = ctx.currentTime + delay;
+    this.sample(ctx, out, bank, slot, pitch, time, preview);
+    if (hold) this.held.set(code, { bank, pitch, time });
+    else this.sample(ctx, out, bank, 12 + slot % 4, pitch, time + .056 + Math.random() * .038, preview);
+  }
+
+  public playKeyClick(code = 'KeyA', hold = false) {
+    this.play('keys', (ctx, out) => this.stroke(ctx, out, code, this.profile, hold));
+  }
+
+  public releaseKey(code: string) {
+    const press = this.held.get(code);
+    if (!press) return;
+    this.held.delete(code);
+    this.play('keys', (ctx, out) => {
+      const slot = 12 + Math.floor(Math.random() * 4);
+      this.sample(ctx, out, press.bank, slot, press.pitch, Math.max(ctx.currentTime, press.time + .024));
+    });
+  }
+
+  public clearKeys() {
+    this.held.clear();
+    this.stopPreview();
+  }
+
+  private stopPreview() {
+    for (const src of this.audition) src.stop();
+    this.audition = [];
+  }
+
   public preview(profile: string) {
-    this.play('keys',(ctx,out) => {
-      for (const t of [0,.105,.245]) this.key(ctx,out,normalizeSoundProfile(profile),t > .2,t);
+    this.stopPreview();
+    this.play('keys', (ctx, out) => {
+      const pack = normalizeSoundProfile(profile);
+      ['KeyF', 'KeyJ', 'KeyD', 'Space', 'Backspace', 'Enter'].forEach((code, i) => {
+        this.stroke(ctx, out, code, pack, false, [0, .128, .221, .372, .566, .75][i], true);
+      });
     });
   }
-  public playBackspace() {
-    this.play('keys',(c,o) => {
-      this.strike(c,o,c.currentTime,1240,.4);
-      this.impact(c,o,c.currentTime,580,138,72,.18,'triangle');
-    });
-  }
+
   public playErrorThud() {
     this.play('feedback',(c,o) => {
-      this.impact(c,o,c.currentTime,158,76,115,.26,'triangle');
-      this.impact(c,o,c.currentTime+.026,102,88,96,.13);
+      this.strike(c,o,c.currentTime,480,.21);
+      this.impact(c,o,c.currentTime,134,88,74,.085);
     });
   }
   public playLineComplete() {
@@ -357,6 +386,8 @@ export class SoundEngine {
     });
   }
   public dispose(): void {
+    this.clearKeys();
+    this.keyboard = null;
     if (this.masterGain) {
       try {
         this.masterGain.disconnect();

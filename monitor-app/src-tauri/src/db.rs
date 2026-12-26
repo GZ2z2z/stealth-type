@@ -268,6 +268,9 @@ impl AppDb {
                 ON keystrokes(finger, correct);
             CREATE INDEX IF NOT EXISTS idx_keystrokes_session
                 ON keystrokes(session_id);
+            -- Cover the correlated lookup for lines that need bigram reconstruction.
+            CREATE INDEX IF NOT EXISTS idx_keystrokes_legacy_pairs
+                ON keystrokes(session_id, line_id, ts) WHERE bigram IS NULL AND idx > 0;
 
             CREATE INDEX IF NOT EXISTS idx_lines_ts
                 ON lines(ts);

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="dark" viewBox="0 0 360 180" preserveAspectRatio="none">
+  <style>:root{--face:rgb(255, 255, 255);--shade:rgb(248, 249, 251)}:root:target{--face:rgb(26, 30, 38);--shade:rgb(35, 40, 51)}</style>
+  <defs>
+    <linearGradient id="frame-commonm" x2="30%" y2="100%">
+      <stop stop-color="#fff"/>
+      <stop offset=".12" stop-color="#9bb1c9"/>
+      <stop offset=".3" stop-color="#566780"/>
+      <stop offset=".49" stop-color="#fff"/>
+      <stop offset=".56" stop-color="#9bb1c9"/>
+      <stop offset=".78" stop-color="#566780"/>
+      <stop offset=".94" stop-color="#fff"/>
+      <stop offset="1" stop-color="#9bb1c9"/>
+    </linearGradient>
+    <linearGradient id="frame-commonj" x2="85%" y2="85%">
+      <stop stop-color="white"/>
+      <stop offset=".36" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="frame-commonf" x2="100%" y2="75%">
+      <stop stop-color="var(--shade)"/>
+      <stop offset=".58" stop-color="var(--face)"/>
+      <stop offset="1" stop-color="var(--shade)"/>
+    </linearGradient>
+  </defs>
+  <path d="M13 4H347L356 13V167L347 176H13L4 167V13Z" stroke="#566780" stroke-width="5" fill="url(#frame-commonf)"/>
+  <path d="M13 4H347L356 13V167L347 176H13L4 167V13Z" stroke="url(#frame-commonm)" stroke-width="3" fill="none"/>
+  <path d="M13 4H347L356 13V167L347 176H13L4 167V13Z" stroke="#fff" opacity=".6" stroke-width=".8" fill="none" transform="translate(5.4 5.4) scale(.97 .94)"/>
+  <g transform="" stroke-linejoin="round" stroke="#566780" stroke-width=".8" fill="url(#frame-commonm)">
+    <path d="M1 27V11L11 1H40L32 7H15L7 15V31Z"/>
+    <circle cx="12" cy="12" r="2.4" fill="#fff"/>
+  </g>
+  <g transform="translate(360 0) scale(-1 1)" stroke-linejoin="round" stroke="#566780" stroke-width=".8" fill="url(#frame-commonm)">
+    <path d="M1 27V11L11 1H40L32 7H15L7 15V31Z"/>
+    <circle cx="12" cy="12" r="2.4" fill="#fff"/>
+  </g>
+  <g transform="translate(0 180) scale(1 -1)" stroke-linejoin="round" stroke="#566780" stroke-width=".8" fill="url(#frame-commonm)">
+    <path d="M1 27V11L11 1H40L32 7H15L7 15V31Z"/>
+    <circle cx="12" cy="12" r="2.4" fill="#fff"/>
+  </g>
+  <g transform="translate(360 180) scale(-1 -1)" stroke-linejoin="round" stroke="#566780" stroke-width=".8" fill="url(#frame-commonm)">
+    <path d="M1 27V11L11 1H40L32 7H15L7 15V31Z"/>
+    <circle cx="12" cy="12" r="2.4" fill="#fff"/>
+  </g>
+</svg>

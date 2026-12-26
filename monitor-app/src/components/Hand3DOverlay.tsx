@@ -1557,7 +1557,6 @@ export function Hand3DOverlay({
     }
 
     renderer.setClearColor(0x000000, 0);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
 
@@ -1732,6 +1731,7 @@ export function Hand3DOverlay({
       scheduleFrame();
     };
 
+    let width = 0, height = 0, pixelRatio = 0;
     const resize = () => {
       if (disposed || !renderer) return;
       const rect = container.getBoundingClientRect();
@@ -1743,9 +1743,13 @@ export function Hand3DOverlay({
       hasValidSize = true;
       const w = Math.round(rect.width);
       const h = Math.round(rect.height);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(w, h, false);
-      renderOnce();
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      if (w === width && h === height && ratio === pixelRatio) return;
+      width = w;
+      height = h;
+      pixelRatio = ratio;
+      renderer.setDrawingBufferSize(w, h, ratio);
+      scheduleFrame();
     };
 
     const syncActive = (isActive: boolean) => {

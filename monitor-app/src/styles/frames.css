@@ -1,16 +1,20 @@
 /* Metal, gemstone and enamel are separate layers of each silhouette. */
 .rarity-common {
+  --frame:url("/frames/common.svg"); --etch:url("/frames/common-etch.svg");
   --foil:#fff; --edge:#9bb1c9; --shadow-metal:#566780; --face:var(--bg-card); --shade:var(--bg-elevated);
 }
 .rarity-rare {
+  --frame:url("/frames/rare.svg"); --etch:url("/frames/rare-etch.svg");
   --foil:#e5ffff; --edge:#429eff; --shadow-metal:#1556a4; --stone:#39efff; --deep:#143ac4;
   --face:var(--bg-card); --shade:color-mix(in srgb,#3ab9ff 19%,var(--face));
 }
 .rarity-epic {
+  --frame:url("/frames/epic.svg"); --etch:url("/frames/epic-etch.svg");
   --foil:#ffe6ff; --edge:#be81ff; --shadow-metal:#5e249c; --stone:#fb6eff; --deep:#4b13cc;
   --face:#21163d; --shade:#513184;
 }
 .rarity-legendary {
+  --frame:url("/frames/legendary.svg"); --etch:url("/frames/legendary-etch.svg");
   --foil:#fff5ba; --edge:#ffbe36; --shadow-metal:#914308; --stone:#ff7024; --deep:#a51d10;
   --face:#25171b; --shade:#623424;
 }
@@ -18,7 +22,6 @@
   isolation:isolate; position:relative; overflow:hidden; background:transparent;
   border:0; box-shadow:none; border-radius:0; opacity:1;
   --tint:color-mix(in srgb,var(--edge) 17%,transparent);
-  filter:drop-shadow(0 4px 3px #11142b19);
   transition:transform .26s var(--ease),filter .32s;
 }
 :is(.achv-card,.shopv-item,.ach-toast,.milestone-tile):is(.rarity-epic,.rarity-legendary) {
@@ -28,8 +31,10 @@
   --bg-segment:#ffffff21; --ink:var(--foil); --green-soft:#35dead22; --amber-soft:#ffb71b25;
   color:var(--text-primary);
 }
-.relic-frame { width:100%; height:100%; position:absolute; inset:0; z-index:-3; pointer-events:none; }
-.engraving { clip-path:inset(23% 34% 9% 0); z-index:-2; mask-image:linear-gradient(to left,transparent 28%,black 54%); opacity:.2; }
+[data-theme="dark"] .rarity-common { --frame:url("/frames/common.svg#dark"); }
+[data-theme="dark"] .rarity-rare { --frame:url("/frames/rare.svg#dark"); }
+.relic-frame { background:var(--frame) center/100% 100% no-repeat; width:100%; height:100%; position:absolute; inset:0; z-index:-3; pointer-events:none; }
+.engraving { background:var(--etch) center/contain no-repeat; clip-path:inset(23% 34% 9% 0); z-index:-2; mask-image:linear-gradient(to left,transparent 28%,black 54%); opacity:.2; }
 .achv-grid .achv-card,.shopv-grid .shopv-item { padding:27px 24px 24px; }
 :is(.achv-grid .achv-card,.shopv-grid .shopv-item):is(.rarity-epic,.rarity-legendary) { padding-block:32px 26px; }
 .achv-grid .achv-card { contain-intrinsic-size:0 168px; }
@@ -132,8 +137,10 @@
   :is(.achv-card,.shopv-item,.milestone-tile,.ach-toast):hover .rim-trace { animation:orbitRim 1.7s ease both; }
   .rarity-rare:hover .rim-trace { stroke-dasharray:2 2 1 45; stroke:var(--stone); }
   .rarity-epic:hover .rim-trace { stroke-dasharray:9 41; stroke:#ff98ff; }
-  .rarity-legendary .rim-trace,.is-claimable .rim-trace,.is-equipped .rim-trace,.ach-toast .rim-trace { animation:orbitRim 4.6s linear infinite; }
-  .gem-flash { animation:jewelPulse 4s ease-in-out infinite; }
+  .is-claimable .rim-trace,.is-equipped .rim-trace,.ach-toast .rim-trace { animation:orbitRim 4.6s linear infinite; }
+  :is(:hover,.is-equipped,.is-claimable,:nth-child(-n+6)) > .relic-frame .gem-flash {
+    animation:jewelPulse 4s ease-in-out infinite;
+  }
   :nth-child(3n+2) > .relic-frame :is(.gem-flash,.rim-trace) { animation-delay:-1.4s; }
   :nth-child(3n+3) > .relic-frame :is(.gem-flash,.rim-trace) { animation-delay:-2.8s; }
   .is-current .rank-trim,.rank-hero > .rank-trim b,.exam-card.is-eligible .rank-trim b { animation:trimShine 3.5s ease-in-out infinite; }
@@ -162,4 +169,15 @@
   }
   .mix-strip:focus-within { box-shadow:0 0 0 2px var(--accent); }
   .mix-strip:hover button svg,.shopv-item:hover .shopv-swatch svg { animation:tapBounce .38s ease; }
+}
+
+.main-scroll.is-scrolling :is(.gem-flash,.rim-trace,.insignia i,.rank-trim,.rank-trim b),
+.main-scroll.is-scrolling .achv-pulse-dot::after {
+  animation:none !important;
+}
+
+/* Limit staggered entrances to the first rows of each grid. */
+:is(.achv-card,.shopv-item):nth-child(n+7),
+.achv-card:nth-child(n+7) :is(.achv-prog-fill,.achv-claimed-tag,.achv-claimed-tag svg) {
+  animation:none;
 }

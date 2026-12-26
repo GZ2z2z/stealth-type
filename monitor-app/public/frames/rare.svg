@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="dark" viewBox="0 0 360 180" preserveAspectRatio="none">
+  <style>:root{--face:rgb(255, 255, 255);--shade:color(srgb 0.853216 0.947843 1)}:root:target{--face:rgb(26, 30, 38);--shade:color(srgb 0.125804 0.233137 0.310706)}</style>
+  <defs>
+    <linearGradient id="frame-rarem" x2="30%" y2="100%">
+      <stop stop-color="#e5ffff"/>
+      <stop offset=".12" stop-color="#429eff"/>
+      <stop offset=".3" stop-color="#1556a4"/>
+      <stop offset=".49" stop-color="#e5ffff"/>
+      <stop offset=".56" stop-color="#429eff"/>
+      <stop offset=".78" stop-color="#1556a4"/>
+      <stop offset=".94" stop-color="#e5ffff"/>
+      <stop offset="1" stop-color="#429eff"/>
+    </linearGradient>
+    <linearGradient id="frame-rarej" x2="85%" y2="85%">
+      <stop stop-color="white"/>
+      <stop offset=".36" stop-color="#39efff"/>
+      <stop offset="1" stop-color="#143ac4"/>
+    </linearGradient>
+    <linearGradient id="frame-raref" x2="100%" y2="75%">
+      <stop stop-color="var(--shade)"/>
+      <stop offset=".58" stop-color="var(--face)"/>
+      <stop offset="1" stop-color="var(--shade)"/>
+    </linearGradient>
+  </defs>
+  <path d="M26 6H92L100 10H260L268 6H334L354 26V65L350 73V107L354 115V154L334 174H268L260 170H100L92 174H26L6 154V115L10 107V73L6 65V26Z" stroke="#1556a4" stroke-width="5" fill="url(#frame-raref)"/>
+  <path d="M26 6H92L100 10H260L268 6H334L354 26V65L350 73V107L354 115V154L334 174H268L260 170H100L92 174H26L6 154V115L10 107V73L6 65V26Z" stroke="url(#frame-rarem)" stroke-width="3" fill="none"/>
+  <path d="M26 6H92L100 10H260L268 6H334L354 26V65L350 73V107L354 115V154L334 174H268L260 170H100L92 174H26L6 154V115L10 107V73L6 65V26Z" stroke="#e5ffff" opacity=".6" stroke-width=".8" fill="none" transform="translate(5.4 5.4) scale(.97 .94)"/>
+  <g transform="" stroke-linejoin="round" stroke="#1556a4" stroke-width=".8" fill="url(#frame-rarem)">
+    <path d="M2 53V23L23 2H81L71 11H29L11 29V44Z"/>
+    <path d="M4 24L23 5H47L30 10L10 30L4 43Z" fill="url(#frame-rarej)"/>
+    <path d="M44 4L39 10M53 4L48 10M62 4L57 10" stroke="#e5ffff" stroke-width="2.4"/>
+    <path d="M7 57V68" stroke="#39efff" stroke-width="3"/>
+  </g>
+  <g transform="translate(360 0) scale(-1 1)" stroke-linejoin="round" stroke="#1556a4" stroke-width=".8" fill="url(#frame-rarem)">
+    <path d="M2 53V23L23 2H81L71 11H29L11 29V44Z"/>
+    <path d="M4 24L23 5H47L30 10L10 30L4 43Z" fill="url(#frame-rarej)"/>
+    <path d="M44 4L39 10M53 4L48 10M62 4L57 10" stroke="#e5ffff" stroke-width="2.4"/>
+    <path d="M7 57V68" stroke="#39efff" stroke-width="3"/>
+  </g>
+  <g transform="translate(0 180) scale(1 -1)" stroke-linejoin="round" stroke="#1556a4" stroke-width=".8" fill="url(#frame-rarem)">
+    <path d="M2 53V23L23 2H81L71 11H29L11 29V44Z"/>
+    <path d="M4 24L23 5H47L30 10L10 30L4 43Z" fill="url(#frame-rarej)"/>
+    <path d="M44 4L39 10M53 4L48 10M62 4L57 10" stroke="#e5ffff" stroke-width="2.4"/>
+    <path d="M7 57V68" stroke="#39efff" stroke-width="3"/>
+  </g>
+  <g transform="translate(360 180) scale(-1 -1)" stroke-linejoin="round" stroke="#1556a4" stroke-width=".8" fill="url(#frame-rarem)">
+    <path d="M2 53V23L23 2H81L71 11H29L11 29V44Z"/>
+    <path d="M4 24L23 5H47L30 10L10 30L4 43Z" fill="url(#frame-rarej)"/>
+    <path d="M44 4L39 10M53 4L48 10M62 4L57 10" stroke="#e5ffff" stroke-width="2.4"/>
+    <path d="M7 57V68" stroke="#39efff" stroke-width="3"/>
+  </g>
+  <path d="M127 6H233L224 14H136Z" fill="url(#frame-rarej)" stroke="url(#frame-rarem)"/>
+</svg>

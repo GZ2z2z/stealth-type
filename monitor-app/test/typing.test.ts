@@ -1,3 +1,4 @@
+import { promptLayout } from '../src/typing/promptLayout';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
@@ -36,6 +37,26 @@ function makeItem(text: string): WordbankItem {
     hanziCount: 0
   };
 }
+
+describe('Wordbank prompt layout', () => {
+  it('selects a layout per question, including custom and mixed-bank prompts', () => {
+    const zh = makeItem('ma');
+    zh.tokens = [{ display: '马', keys: 'ma', kind: 'zh', pinyin: 'mǎ' }];
+    zh.hanziCount = 1;
+    assert.equal(promptLayout(zh, 'full-benchmark'), 'hanzi');
+    zh.tokens.push({ display: 'API', keys: 'API', kind: 'en' });
+    assert.equal(promptLayout(zh, 'full-benchmark'), 'mixed');
+    const vocab = makeItem('word');
+    vocab.tokens[0].gloss = '单词';
+    assert.equal(promptLayout(vocab), 'vocabulary');
+    assert.equal(promptLayout(makeItem('a story; a poem')), 'english');
+    assert.equal(promptLayout(makeItem('let value = f(3);')), 'code');
+    assert.equal(promptLayout(makeItem('123 456')), 'numbers');
+    assert.equal(promptLayout(makeItem('f4 j5 ;0'), 'num-ladder'), 'numbers');
+    assert.equal(promptLayout(makeItem('[]{}!?')), 'symbols');
+    assert.equal(promptLayout(makeItem('AA ZZ'), 'right-shift'), 'shift');
+  });
+});
 
 describe('SessionEngine', () => {
   it('tracks clean line completion, lineId parity, combo streak, and speed', () => {
@@ -351,8 +372,8 @@ describe('SoundEngine', () => {
 
     // Safe no-op in headless Node without window (throws fail the test)
     engine.unlock();
-    engine.playKeyClick(false);
-    engine.playBackspace();
+    engine.playKeyClick('KeyA');
+    engine.playKeyClick('Backspace');
     engine.playErrorThud();
     engine.playLineComplete();
     engine.dispose();
@@ -362,6 +383,7 @@ describe('SoundEngine', () => {
     let suspendCalls = 0;
     let closeCalls = 0;
     let oscStarts = 0;
+    const offsets: number[] = [];
     let ctxState: AudioContextState = 'suspended';
 
     const makeParam = () => ({
@@ -397,7 +419,10 @@ describe('SoundEngine', () => {
         return { getChannelData: () => arr };
       }
       public createBufferSource() {
-        return { buffer: null, connect() {}, start() {}, stop() {} };
+        return { buffer: null, playbackRate: { value: 1 }, connect() {}, stop() {},
+          start(_at: number, offset?: number) {
+            if (offset !== undefined) offsets.push(Math.round(offset * 10));
+          } };
       }
       public createBiquadFilter() {
         return { type: 'bandpass', frequency: makeParam(), Q: makeParam(), connect() {} };
@@ -433,14 +458,16 @@ describe('SoundEngine', () => {
     (globalThis as unknown as { window: unknown }).window = { AudioContext: MockAudioContext };
     try {
       const mockEngine = new SoundEngine(false, 0.8, 'thock');
+      mockEngine.setKeyboardSamples({ duration: 19.2 } as AudioBuffer);
       mockEngine.setEnabled(true);
       assert.equal(resumeCalls, 1);
 
       // While suspended, playKeyClick must NOT schedule into frozen timeline
-      mockEngine.playKeyClick(false);
+      mockEngine.playKeyClick('KeyA');
       assert.equal(oscStarts, 0);
 
-      // Once running, synthesis fires cleanly across all profiles
+      assert.equal(offsets.length, 0);
+      // Physical releases follow keyup, previews use timed releases.
       ctxState = 'running';
       assert.deepEqual(ALL_SOUND_PROFILES, [
         'thock',
@@ -459,22 +486,38 @@ describe('SoundEngine', () => {
       assert.equal(normalizeSoundProfile('crystal'), 'crystal');
       assert.equal(normalizeSoundProfile('unknown-pack'), 'thock');
 
-      for (const profile of ALL_SOUND_PROFILES) {
-        const before = oscStarts;
+      for (const [bank, profile] of ALL_SOUND_PROFILES.entries()) {
+        offsets.length = 0;
         mockEngine.setProfile(profile);
-        mockEngine.playKeyClick(false);
-        mockEngine.playKeyClick(true);
-        assert.ok(oscStarts >= before + 4);
+        mockEngine.playKeyClick('KeyA', true);
+        assert.equal(offsets.length, 1);
+        mockEngine.releaseKey('KeyA');
+        mockEngine.releaseKey('KeyA');
+        mockEngine.playKeyClick('Space');
+        mockEngine.playKeyClick('Backspace');
+        mockEngine.playKeyClick('Enter');
+        assert.equal(offsets.length, 8);
+        const local = offsets.map(n => n - 16 * bank);
+        assert.ok(local[0] >= 0 && local[0] < 6);
+        assert.ok([6, 7].includes(local[2]));
+        assert.ok([8, 9].includes(local[4]));
+        assert.ok([10, 11].includes(local[6]));
+        assert.ok([1, 3, 5, 7].every(i => local[i] >= 12 && local[i] < 16));
+        mockEngine.preview(profile);
+        assert.equal(offsets.length, 20);
       }
+      assert.equal(oscStarts, 0);
+      offsets.length = 0;
       mockEngine.setMix({ keys: 0, ui: 0, feedback: 0, reward: 0 });
       const muted = oscStarts;
-      mockEngine.playBackspace();
+      mockEngine.playKeyClick('Backspace');
       mockEngine.playLineComplete();
       mockEngine.page('shop');
       mockEngine.award('legendary');
       assert.equal(oscStarts, muted);
       mockEngine.setMix({ keys: 0, ui: .3, feedback: .5, reward: .6 });
       mockEngine.preview('bamboo');
+      assert.equal(offsets.length, 0);
       assert.equal(oscStarts, muted);
       mockEngine.page('history');
       mockEngine.playErrorThud();

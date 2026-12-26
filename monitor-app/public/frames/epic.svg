@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="dark" viewBox="0 0 360 180" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="frame-epicm" x2="30%" y2="100%">
+      <stop stop-color="#ffe6ff"/>
+      <stop offset=".12" stop-color="#be81ff"/>
+      <stop offset=".3" stop-color="#5e249c"/>
+      <stop offset=".49" stop-color="#ffe6ff"/>
+      <stop offset=".56" stop-color="#be81ff"/>
+      <stop offset=".78" stop-color="#5e249c"/>
+      <stop offset=".94" stop-color="#ffe6ff"/>
+      <stop offset="1" stop-color="#be81ff"/>
+    </linearGradient>
+    <linearGradient id="frame-epicj" x2="85%" y2="85%">
+      <stop stop-color="white"/>
+      <stop offset=".36" stop-color="#fb6eff"/>
+      <stop offset="1" stop-color="#4b13cc"/>
+    </linearGradient>
+    <linearGradient id="frame-epicf" x2="100%" y2="75%">
+      <stop stop-color="#513184"/>
+      <stop offset=".58" stop-color="#21163d"/>
+      <stop offset="1" stop-color="#513184"/>
+    </linearGradient>
+  </defs>
+  <path d="M10 12L43 7L65 12H136L152 7L180 14L208 7L224 12H295L317 7L350 12L346 30L354 45V75L346 90L354 105V135L346 150L350 168L317 173L295 168H224L210 173H150L136 168H65L43 173L10 168L14 150L6 135V105L14 90L6 75V45L14 30Z" stroke="#5e249c" stroke-width="7" fill="url(#frame-epicf)"/>
+  <path d="M10 12L43 7L65 12H136L152 7L180 14L208 7L224 12H295L317 7L350 12L346 30L354 45V75L346 90L354 105V135L346 150L350 168L317 173L295 168H224L210 173H150L136 168H65L43 173L10 168L14 150L6 135V105L14 90L6 75V45L14 30Z" stroke="url(#frame-epicm)" stroke-width="4.5" fill="none"/>
+  <path d="M10 12L43 7L65 12H136L152 7L180 14L208 7L224 12H295L317 7L350 12L346 30L354 45V75L346 90L354 105V135L346 150L350 168L317 173L295 168H224L210 173H150L136 168H65L43 173L10 168L14 150L6 135V105L14 90L6 75V45L14 30Z" stroke="#ffe6ff" opacity=".6" stroke-width=".8" fill="none" transform="translate(5.4 5.4) scale(.97 .94)"/>
+  <g transform="" stroke-linejoin="round" stroke="#5e249c" stroke-width=".8" fill="url(#frame-epicm)">
+    <path d="M6 59L1 27L12 15L37 1L73 12L40 14L17 23Z"/>
+    <path d="M4 3L37 13L19 20L11 40Z" fill="url(#frame-epicj)"/>
+    <path d="M4 3L19 20L12 30Z" fill="white" opacity=".65"/>
+    <path d="M24 17L47 7L76 13L47 14Z" fill="url(#frame-epicm)"/>
+    <path d="M9 66L16 40L7 51Z" fill="url(#frame-epicj)"/>
+  </g>
+  <g transform="translate(360 0) scale(-1 1)" stroke-linejoin="round" stroke="#5e249c" stroke-width=".8" fill="url(#frame-epicm)">
+    <path d="M6 59L1 27L12 15L37 1L73 12L40 14L17 23Z"/>
+    <path d="M4 3L37 13L19 20L11 40Z" fill="url(#frame-epicj)"/>
+    <path d="M4 3L19 20L12 30Z" fill="white" opacity=".65"/>
+    <path d="M24 17L47 7L76 13L47 14Z" fill="url(#frame-epicm)"/>
+    <path d="M9 66L16 40L7 51Z" fill="url(#frame-epicj)"/>
+  </g>
+  <g transform="translate(0 180) scale(1 -1)" stroke-linejoin="round" stroke="#5e249c" stroke-width=".8" fill="url(#frame-epicm)">
+    <path d="M6 59L1 27L12 15L37 1L73 12L40 14L17 23Z"/>
+    <path d="M4 3L37 13L19 20L11 40Z" fill="url(#frame-epicj)"/>
+    <path d="M4 3L19 20L12 30Z" fill="white" opacity=".65"/>
+    <path d="M24 17L47 7L76 13L47 14Z" fill="url(#frame-epicm)"/>
+    <path d="M9 66L16 40L7 51Z" fill="url(#frame-epicj)"/>
+  </g>
+  <g transform="translate(360 180) scale(-1 -1)" stroke-linejoin="round" stroke="#5e249c" stroke-width=".8" fill="url(#frame-epicm)">
+    <path d="M6 59L1 27L12 15L37 1L73 12L40 14L17 23Z"/>
+    <path d="M4 3L37 13L19 20L11 40Z" fill="url(#frame-epicj)"/>
+    <path d="M4 3L19 20L12 30Z" fill="white" opacity=".65"/>
+    <path d="M24 17L47 7L76 13L47 14Z" fill="url(#frame-epicm)"/>
+    <path d="M9 66L16 40L7 51Z" fill="url(#frame-epicj)"/>
+  </g>
+  <g transform="">
+    <path d="M9 68L17 90L9 112L1 90Z" fill="url(#frame-epicm)"/>
+    <path d="M9 78L13 90L9 102L5 90Z" fill="url(#frame-epicj)"/>
+    <path d="M180 175L141 176L110 166L150 170Z" fill="url(#frame-epicm)"/>
+  </g>
+  <g transform="translate(360 0) scale(-1 1)">
+    <path d="M9 68L17 90L9 112L1 90Z" fill="url(#frame-epicm)"/>
+    <path d="M9 78L13 90L9 102L5 90Z" fill="url(#frame-epicj)"/>
+    <path d="M180 175L141 176L110 166L150 170Z" fill="url(#frame-epicm)"/>
+  </g>
+  <g fill="url(#frame-epicm)" stroke="#5e249c" stroke-width=".6">
+    <path d="M180 17L137 2L145 10L105 8L151 18L166 16L180 23L194 16L209 18L255 8L215 10L223 2Z"/>
+    <path d="M180 1L194 12L180 26L166 12Z" fill="url(#frame-epicj)" stroke="url(#frame-epicm)" stroke-width="2"/>
+    <path d="M180 3L184 12L180 22L176 12Z" fill="white" opacity=".7"/>
+  </g>
+</svg>

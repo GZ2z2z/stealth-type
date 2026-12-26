@@ -475,6 +475,30 @@ async fn update_ssh_tunnel_config(
     .map_err(|e| e.to_string())?
 }
 
+// The webview sets its small title-bar icon. Windows also asks for ICON_BIG
+// when building large task switcher tiles. Load the shared Tauri EXE resource.
+#[cfg(windows)]
+fn set_large_window_icon(app: &AppHandle) {
+    use windows_sys::Win32::{
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{LoadImageW, SendMessageW, ICON_BIG, IMAGE_ICON, LR_SHARED, WM_SETICON},
+    };
+    let Some(window) = app.get_webview_window("main") else { return };
+    let Ok(hwnd) = window.hwnd() else { return };
+    // SAFETY: hwnd belongs to the live main window. LR_SHARED keeps the icon
+    // valid for the lifetime of the module without manual handle destruction.
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        if module.is_null() {
+            return;
+        }
+        let icon = LoadImageW(module, 32512usize as *const u16, IMAGE_ICON, 64, 64, LR_SHARED);
+        if !icon.is_null() {
+            SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, icon as isize);
+        }
+    }
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -548,6 +572,8 @@ pub fn run() {
                 pools::warm_all_pools();
             });
 
+            #[cfg(windows)]
+            set_large_window_icon(&handle);
             show_main_window(&handle);
             Ok(())
         })

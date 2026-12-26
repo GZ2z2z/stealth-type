@@ -165,11 +165,12 @@ export function SettingsView({
     if (isPreview) return;
     let cancelled = false;
     const poll = () => {
+      if (document.hidden) return;
       void api
         .getSshTunnelStatus()
         .then((st) => {
           if (cancelled) return;
-          setSshStatus(st);
+          setSshStatus(prev => JSON.stringify(prev) === JSON.stringify(st) ? prev : st);
           if (!sshSyncedOnceRef.current) {
             sshSyncedOnceRef.current = true;
             setSshDraft(st.config);

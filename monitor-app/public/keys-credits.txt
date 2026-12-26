@@ -1,0 +1,25 @@
+StealthType keyboard samples
+All source recordings below were released under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+grcekh - WhiteFox with Hako Violet switches
+https://freesound.org/people/grcekh/sounds/546167/
+majod - Cherry MX Brown
+https://freesound.org/people/majod/sounds/400167/
+zrrion - LANE telecommunications 700 System, PC-1600 XT and Xerox Memorywriter 6016
+https://freesound.org/people/zrrion/sounds/469014/
+https://freesound.org/people/zrrion/sounds/618596/
+https://freesound.org/people/zrrion/sounds/548358/
+eclectic-kitty - Ducky x Varmilo Miya
+https://freesound.org/people/eclectic-kitty/sounds/757638/
+DarcyConroy - Kinesis Advantage keyboard
+https://freesound.org/people/DarcyConroy/sounds/249889/
+yottasounds - individual space bar recordings
+https://freesound.org/people/yottasounds/sounds/380143/
+https://freesound.org/people/yottasounds/sounds/380144/
+
+The 12 sound profiles are creative treatments, not claims of matching
+specific switch models. Sources were trimmed, layered, filtered, retuned,
+levelled, faded and converted into one 32 kHz mono PCM bank. Each profile
+contains six keystrokes, two variants each of space, backspace and return,
+and four releases. The bank order is defined in src/typing/soundEngine.ts.

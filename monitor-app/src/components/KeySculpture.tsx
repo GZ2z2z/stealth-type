@@ -82,8 +82,8 @@ export const KeySculpture = memo(function KeySculpture({
     effectApi.trigger(px, py, tone);
   }, []);
 
-  const triggerTapHold = useCallback((label: CapLabel) => {
-    playSwitch(label === '↵');
+  const triggerTapHold = useCallback((label: CapLabel, code?: string) => {
+    playSwitch(code ?? (label === '↵' ? 'Enter' : label), Boolean(code));
     setTapLabels((prev) => {
       if (prev.has(label)) return prev;
       const next = new Set(prev);
@@ -143,7 +143,7 @@ export const KeySculpture = memo(function KeySculpture({
         return next;
       });
       if (!e.repeat) {
-        triggerTapHold(label);
+        triggerTapHold(label, e.code);
         fireEffectForCap(label);
       }
     };

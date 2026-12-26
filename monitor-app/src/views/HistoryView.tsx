@@ -97,21 +97,30 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
     }
   };
 
+  const detailVersion = useRef(new Map<string, number>());
   const fetchSessionDetail = useCallback(async (sessionId: string) => {
+    if (detailVersion.current.get(sessionId) === statsVersion) return;
+    detailVersion.current.set(sessionId, statsVersion);
     setDetailLoading((prev) => ({ ...prev, [sessionId]: true }));
     setDetailError((prev) => ({ ...prev, [sessionId]: null }));
     try {
       const rows = await api.getSessionDetail(sessionId);
+      if (detailVersion.current.get(sessionId) !== statsVersion) return;
       setDetails((prev) => ({ ...prev, [sessionId]: rows }));
     } catch (err) {
+      if (detailVersion.current.get(sessionId) !== statsVersion) return;
+      detailVersion.current.delete(sessionId);
       setDetailError((prev) => ({
         ...prev,
         [sessionId]: err instanceof Error ? err.message : String(err)
       }));
     } finally {
-      setDetailLoading((prev) => ({ ...prev, [sessionId]: false }));
+      const pending = detailVersion.current.get(sessionId);
+      if (pending === undefined || pending === statsVersion) {
+        setDetailLoading((prev) => ({ ...prev, [sessionId]: false }));
+      }
     }
-  }, []);
+  }, [statsVersion]);
 
   // Refresh currently expanded session whenever stats update
   useEffect(() => {
