@@ -1,3 +1,4 @@
+import { boards as workshopBoards } from '../atelier';
 import type { ItemRarity, KeyboardStyleFamily, KeyboardStyleId } from '../types';
 
 export interface KeyboardPalette {
@@ -91,6 +92,27 @@ function makeStyle(
     dark,
     ...defaults,
     ...overrides
+  };
+}
+
+// Mix each board's pigments with paper or graphite while keeping the
+// legends at full contrast. Highlight, face and skirt get independent stops.
+function workshopPalette(a: string, b: string, dark: boolean): KeyboardPalette {
+  const tint = (hex: string, value: number, amount: number) => {
+    const rgb = [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * amount + value * (1 - amount)));
+    return 'rgb(' + rgb.join(',') + ')';
+  };
+  const stops = (color: string, base: number, ratio: number): KeyboardPalette['face'] =>
+    [tint(color,base+12,ratio), tint(color,base,ratio), tint(color,base-6,ratio), tint(color,base-16,ratio)];
+  const deck = dark ? 18 : 203;
+  return {
+    caseWall:[tint(b,deck,.4),tint(a,deck,.38),tint(b,deck-16,.34)],
+    caseDeck:[tint(a,deck,.36),tint(a,deck-12,.25),tint(b,deck-16,.38)],
+    plate:[tint(b,dark?9:105,.14),tint(a,dark?6:132,.22)],
+    skirt:stops(a,dark?23:165,.28), modSkirt:stops(b,dark?22:140,.34),
+    face:stops(a,dark?34:242,dark?.16:.11), modFace:stops(b,dark?27:234,dark?.26:.32),
+    legend:dark?'#fffefa':'#131c29', modLegend:dark?'#fffdfa':'#102035',
+    trim:a, glow:b, keyBorder:tint(a,dark?90:62,.36)
   };
 }
 
@@ -296,7 +318,13 @@ export const KEYBOARD_STYLES: readonly KeyboardStyleSpec[] = [
     { caseWall: ['#27272a','#18181b','#09090b'], caseDeck: ['#141417','#101013','#09090b'], plate: ['#facc15','#a16207'], skirt: ['#3f3f46','#27272a','#18181b','#09090b'], face: ['#27272a','#202024','#18181b','#111114'], modSkirt: ['#eab308','#ca8a04','#854d0e','#422006'], modFace: ['#18181b','#141417','#101013','#09090b'], accentEsc: '#facc15', accentEnter: '#eab308', legend: '#fef9c3', modLegend: '#facc15', trim: '#facc15', glow: 'rgba(250,204,21,0.52)', keyBorder: '#ca8a04' },
     { caseWall: ['#18181b','#09090b','#000000'], caseDeck: ['#0c0c0f','#09090b','#050507'], plate: ['#fde047','#b45309'], skirt: ['#3f3f46','#27272a','#18181b','#09090b'], face: ['#1f1f23','#19191d','#131316','#0c0c0e'], modSkirt: ['#fde047','#eab308','#a16207','#422006'], modFace: ['#121215','#0e0e11','#0a0a0c','#060608'], accentEsc: '#fde047', accentEnter: '#facc15', legend: '#fef9c3', modLegend: '#fde047', trim: '#fde047', glow: 'rgba(253,224,71,0.58)', keyBorder: '#eab308' },
     { caseStrokeWidth: 2.2 }
-  )
+  ),
+  ...workshopBoards.map(({ id, seriesTag, name, description, costCoins, rarity, a, b }, i) =>
+    makeStyle(id, seriesTag, name, description, rarity, costCoins,
+      (['ink','holo','gasket','silicone','brushed'] as const)[Math.floor(i/6)],
+      (['none','amber','white','teal','rose','gold'] as const)[i%6],
+      'linear-gradient(120deg,'+a+', '+b+')', workshopPalette(a,b,false), workshopPalette(a,b,true),
+      { pressTravelPx: ([100,350,400,120,320][Math.floor(i/6)] + i%6*18)/100, keyGapDelta: .2 + (i%3)*.4 }))
 ];
 
 export const KEYBOARD_STYLE_IDS: readonly KeyboardStyleId[] = KEYBOARD_STYLES.map((s) => s.id);

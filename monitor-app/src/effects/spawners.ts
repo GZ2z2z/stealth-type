@@ -1,3 +1,4 @@
+import { newItems } from '../atelier';
 import type { KeyEffectId } from '../types';
 import { type FxParticle, type KeyEffectTone, pick, rand } from './primitives';
 
@@ -34,6 +35,14 @@ export function spawnEffect(
 ): FxParticle[] {
   const dark = theme === 'dark';
   const out: FxParticle[] = [];
+
+  const design = newItems.get(effect);
+  if (design?.category === 'key_effect') {
+    const [color, color2] = tone === 'error' ? tonePalette(tone, dark, design.a, design.b) : [design.a, design.b];
+    return [{ kind: 'motif', motif: design.id, x, y, vx: 0, vy: -6, age: 0,
+      life: design.rarity === 'common' ? .52 : .76, size: .95, sizeEnd: 1.15,
+      color, color2, alpha: 1 }];
+  }
 
   switch (effect) {
     case 'none':
@@ -308,4 +317,5 @@ export function spawnEffect(
       return out;
     }
   }
+  return out;
 }

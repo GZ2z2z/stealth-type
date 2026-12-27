@@ -1,3 +1,5 @@
+import { DeskArt } from '../components/DeskArt';
+import { newItems } from '../atelier';
 import { layoutNames, promptLayout } from '../typing/promptLayout';
 import { RankTrim } from '../components/RelicFrame';
 import { Sparks } from '../components/CollectionArt';
@@ -185,6 +187,7 @@ interface ReplayStageContext {
 
 function normalizeDeskTheme(id: string | undefined): DeskThemeId {
   if (
+    (id && newItems.get(id)?.category === 'desk_theme') ||
     id === 'matcha' ||
     id === 'graphite' ||
     id === 'sunset' ||
@@ -193,13 +196,14 @@ function normalizeDeskTheme(id: string | undefined): DeskThemeId {
     id === 'sakura' ||
     id === 'porcelain'
   ) {
-    return id;
+    return id as DeskThemeId;
   }
   return 'porcelain';
 }
 
 function normalizeHandMaterial(id: string | undefined): HandMaterialId {
   if (
+    (id && newItems.get(id)?.category === 'hand_material') ||
     id === 'aurora' ||
     id === 'ember' ||
     id === 'obsidian_gold' ||
@@ -208,7 +212,7 @@ function normalizeHandMaterial(id: string | undefined): HandMaterialId {
     id === 'cobalt_neon' ||
     id === 'frost'
   ) {
-    return id;
+    return id as HandMaterialId;
   }
   return 'frost';
 }
@@ -3307,6 +3311,7 @@ export function PracticeView({
       </div>
 
       <div className="pv-lower" data-desk={deskTheme} onMouseDown={releaseControlFocus}>
+        <DeskArt id={deskTheme}/>
         <KeyboardHandGuide
           expectedChar={paused || completedSet || examResult ? null : (snapshot?.expectedChar ?? null)}
           lastPressed={lastPressed}

@@ -588,7 +588,7 @@ describe('SoundEngine', () => {
     (globalThis as unknown as { window: unknown }).window = { AudioContext: MockAudioContext };
     try {
       const mockEngine = new SoundEngine(false, 0.8, 'thock');
-      mockEngine.setKeyboardSamples({ duration: 19.2 } as AudioBuffer);
+      mockEngine.setKeyboardSamples({ duration: 38.4 } as AudioBuffer);
       mockEngine.setEnabled(true);
       assert.equal(resumeCalls, 1);
 
@@ -607,7 +607,8 @@ describe('SoundEngine', () => {
         'tactile',
         'typewriter',
         'creamy',
-        'crystal', 'bamboo', 'bubble', 'copper', 'prism'
+        'crystal', 'bamboo', 'bubble', 'copper', 'prism',
+        'felt', 'sand', 'paper', 'camera_snap', 'soda', 'paw_pad', 'spring', 'arcade', 'sonar', 'porcelain_tap', 'clockwork', 'teleport'
       ]);
       assert.equal(normalizeSoundProfile('marble'), 'marble');
       assert.equal(normalizeSoundProfile('tactile'), 'tactile');
@@ -676,7 +677,7 @@ describe('SoundEngine', () => {
 });
 
 describe('Keyboard workshop geometry', () => {
-  it('maps all 30 designs to distinct switch profiles with finite paths for every key', () => {
+  it('maps all 60 designs to distinct switch profiles with finite paths for every key', () => {
     const profiles = new Set<string>();
     for (const style of KEYBOARD_STYLES) {
       const board = boards[style.id];
@@ -688,6 +689,6 @@ describe('Keyboard workshop geometry', () => {
         assert.ok(d.startsWith('M') && d.endsWith('Z') && !/NaN|undefined|Infinity/.test(d));
       }
     }
-    assert.equal(profiles.size, 30);
+    assert.equal(profiles.size, 60);
   });
 });

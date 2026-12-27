@@ -27,6 +27,7 @@ export interface Hand3DOverlayProps {
   theme: 'light' | 'dark';
   /** Equipped translucent glass material preset from Rewards Vault. */
   handMaterial?: HandMaterialId | string;
+  previewMaterial?: boolean;
   /** When false (e.g. inactive tab), pauses rAF loop without destroying WebGL context. */
   active?: boolean;
   activeHandOnly?: boolean;
@@ -1061,13 +1062,14 @@ export function Hand3DOverlay({
   lastPressed = null,
   theme,
   handMaterial: equipped = 'frost',
+  previewMaterial = false,
   active = true,
   activeHandOnly = false,
   keyCrownOffset = 0,
   onUnavailable
 }: Hand3DOverlayProps) {
   const { hands: finish, opacity } = useVisuals();
-  const handMaterial = (finish==='natural'||(finish==='auto'&&equipped==='frost'))?'natural':equipped;
+  const handMaterial = !previewMaterial && (finish==='natural'||(finish==='auto'&&equipped==='frost'))?'natural':equipped;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [ready, setReady] = useState(false);
   const [unavailable, setUnavailable] = useState(false);

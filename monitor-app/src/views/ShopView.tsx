@@ -1,3 +1,5 @@
+import { kitContents, newItems } from '../atelier';
+import { DeskArt } from '../components/DeskArt';
 import { FrameSwitch, HandSettings, LightSelector, setVisuals } from '../components/VisualControls';
 import { KeySample } from '../keyboard/Construction';
 import { RankEmblem } from '../components/RankEmblem';
@@ -57,8 +59,8 @@ export interface ShopViewProps {
 
 const SHOP_CATEGORIES: Array<{ id: 'all' | RewardCategory; label: string }> = [
   { id: 'all', label: '全部' },
-  { id: 'keyboard_style', label: '键盘样式 (30)' },
-  { id: 'key_effect', label: '按键特效 (30)' },
+  { id: 'keyboard_style', label: '键盘样式' },
+  { id: 'key_effect', label: '按键特效' },
   { id: 'hand_material', label: '3D 手部材质' },
   { id: 'sound_pack', label: '键盘音色' },
   { id: 'desk_theme', label: '桌面主题' },
@@ -173,6 +175,8 @@ const BASE_SWATCH_STYLES: Record<string, { bg: string; ring: string }> = {
 };
 
 function getSwatch(id: string): { bg: string; ring: string } {
+  const design = newItems.get(id);
+  if (design) return { bg: 'linear-gradient(135deg,'+design.a+','+design.b+')', ring: design.a+'77' };
   if (BASE_SWATCH_STYLES[id]) return BASE_SWATCH_STYLES[id]!;
   const fxOpt = KEY_EFFECT_OPTIONS.find((o) => o.id === id);
   if (fxOpt) {
@@ -219,6 +223,8 @@ export function ShopView({
   onEquip
 }: ShopViewProps) {
   const [activeCategory, setActiveCategory] = useState<'all' | RewardCategory>('all');
+  const [onlyNew, setOnlyNew] = useState(false);
+  const [tryOn, setTryOn] = useState<Partial<Record<RewardCategory,string>>>({});
   const [activeRarity, setActiveRarity] = useState<'all' | RarityTierKey>('all');
   const [kbdFamily, setKbdFamily] = useState<'all' | KeyboardStyleFamily>('all');
   const [previewFrame, setPreviewFrame] = useState<string | null>(null);
@@ -340,13 +346,14 @@ export function ShopView({
   const filteredFxOptions = useMemo(() => {
     const q = fxQuery.trim().toLowerCase();
     return KEY_EFFECT_OPTIONS.filter((o) => {
+      if (onlyNew && !newItems.has(o.id)) return false;
       if (activeRarity !== 'all' && o.rarity !== activeRarity) return false;
       if (q && !o.name.toLowerCase().includes(q) && !o.tagline.toLowerCase().includes(q) && !o.series.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [activeRarity, fxQuery]);
+  }, [activeRarity, fxQuery, onlyNew]);
 
   const handleSelectPreview = useCallback(
     (id: KeyEffectId) => {
@@ -401,6 +408,16 @@ export function ShopView({
     }
   };
 
+  const counts = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const item of rewards) {
+      if (onlyNew && !newItems.has(item.id)) continue;
+      totals.set(item.category, (totals.get(item.category) ?? 0) + 1);
+      totals.set('all', (totals.get('all') ?? 0) + 1);
+    }
+    return totals;
+  }, [rewards, onlyNew]);
+
   const groupedSections = useMemo(() => {
     const cats: RewardCategory[] =
       activeCategory === 'all'
@@ -412,15 +429,15 @@ export function ShopView({
         label: CATEGORY_LABEL[cat],
         items: rewards
           .filter((r) => {
-            if (r.category !== cat) return false;
+            if (r.category !== cat || (onlyNew && !newItems.has(r.id))) return false;
             if (activeRarity !== 'all' && normalizeRarity(r.rarity) !== activeRarity) return false;
-            if (cat === 'keyboard_style' && kbdFamily !== 'all' && r.seriesTag !== kbdFamily) return false;
+            if (activeCategory === 'keyboard_style' && cat === 'keyboard_style' && kbdFamily !== 'all' && r.seriesTag !== kbdFamily) return false;
             return true;
           })
           .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999))
       }))
       .filter((sec) => sec.items.length > 0);
-  }, [activeCategory, activeRarity, kbdFamily, rewards]);
+  }, [activeCategory, activeRarity, kbdFamily, rewards, onlyNew]);
 
   if (loading && !progression) {
     return (
@@ -449,7 +466,12 @@ export function ShopView({
   const previewMeta = KEY_EFFECT_OPTIONS.find((o) => o.id === previewEffect) ?? KEY_EFFECT_OPTIONS[2]!;
   const previewItem = itemById.get(previewEffect);
   const previewKbdSpec = resolveKeyboardStyle(previewKeyboard);
-  const frames = rewards.filter(item => item.category === 'rank_frame');
+  const trialCategory = activeCategory === 'hand_material' || activeCategory === 'desk_theme' ||
+    activeCategory === 'sound_pack' ? activeCategory : null;
+  const trials = trialCategory ? groupedSections[0]?.items ?? [] : [];
+  const trial = trialCategory && (trials.find(r => r.id === tryOn[trialCategory]) ??
+    trials.find(r => r.equipped) ?? trials[0]);
+  const frames = rewards.filter(item => item.category === 'rank_frame' && (!onlyNew || newItems.has(item.id)));
   const selectedFrame = frames.find(item => item.id === (previewFrame ?? eq.rankFrame)) ?? frames[0];
   const selectedTier = previewTier ?? progression.rank.tierId;
   const previewKbdItem = itemById.get(previewKeyboard);
@@ -459,6 +481,11 @@ export function ShopView({
     const canAfford = progression.coins >= item.costCoins;
 
     if (item.category === 'consumable') {
+      const parts = kitContents[item.id];
+      if (parts?.some(id => itemById.get(id)?.unlocked)) {
+        return <span className="shopv-equipped-tag">{parts.every(id => itemById.get(id)?.unlocked)
+          ? '套装已集齐' : '已拥有其中一件'}</span>;
+      }
       return (
         <button
           type="button"
@@ -557,7 +584,7 @@ export function ShopView({
             <div>
               <h1 className="shopv-title">键力兑换商店</h1>
               <p className="shopv-subtitle">
-                30 把 2D/3D/机械/薄膜/铝合金键盘样式、30 种按键粒子特效、12 套轴音与 3D 琉璃手部
+                共 {rewards.length} 件商品 · 60 把键盘 · 60 种击键特效 · 24 套键盘音色
               </p>
             </div>
           </div>
@@ -598,39 +625,56 @@ export function ShopView({
       </section>
 
       {/* Category Tabs + Rarity Tiers */}
-      <nav className="shopv-tabs" role="tablist" aria-label="商店分类">
-        {SHOP_CATEGORIES.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            role="tab"
-            aria-selected={activeCategory === cat.id}
-            className={`shopv-tab ${activeCategory === cat.id ? 'active' : ''}`}
-            onClick={() => setActiveCategory(cat.id)}
-          >
-            {cat.label}
+      <nav className="shopv-tabs" aria-label="商店">
+        <div className="shopv-categories" role="tablist" aria-label="商店分类">
+          {SHOP_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={activeCategory === cat.id}
+              className={`shopv-tab ${activeCategory === cat.id ? 'active' : ''}`}
+              onClick={() => setActiveCategory(cat.id)}
+            >
+              {cat.label} <small className="tabular">{counts.get(cat.id) ?? 0}</small>
+            </button>
+          ))}
+        </div>
+        <div className="shopv-filters" role="group" aria-label="商品筛选">
+          <button type="button" className={'achv-pill'+(onlyNew?' active':'')} aria-pressed={onlyNew}
+            onClick={() => {
+              setOnlyNew(!onlyNew);
+              setFxQuery('');
+              setActiveRarity('all');
+              if (!onlyNew) {
+                setPreviewKeyboard('kbd_jellycat');
+                setPreviewEffect('paw');
+                setKbdFamily('all');
+              }
+            }}>
+            <Sparkles size={13}/> 只看新品
           </button>
-        ))}
-        <span className="shopv-tabs-sep" aria-hidden="true" />
-        <button
-          type="button"
-          className={`achv-pill ${activeRarity === 'all' ? 'active' : ''}`}
-          onClick={() => setActiveRarity('all')}
-        >
-          全部级别
-        </button>
-        {RARITY_ORDER.map((rar) => (
+          <span className="shopv-tabs-sep" aria-hidden="true" />
           <button
-            key={rar}
             type="button"
-            className={`achv-pill rarity-${rar} ${activeRarity === rar ? 'active' : ''}`}
-            title={RARITY_META[rar].priceHint}
-            onClick={() => setActiveRarity(rar)}
+            className={`achv-pill ${activeRarity === 'all' ? 'active' : ''}`}
+            onClick={() => setActiveRarity('all')}
           >
-            <span className={`rarity-dot rarity-${rar}`} aria-hidden="true" />
-            {RARITY_META[rar].label}
+            全部级别
           </button>
-        ))}
+          {RARITY_ORDER.map((rar) => (
+            <button
+              key={rar}
+              type="button"
+              className={`achv-pill rarity-${rar} ${activeRarity === rar ? 'active' : ''}`}
+              title={RARITY_META[rar].priceHint}
+              onClick={() => setActiveRarity(rar)}
+            >
+              <span className={`rarity-dot rarity-${rar}`} aria-hidden="true" />
+              {RARITY_META[rar].label}
+            </button>
+          ))}
+        </div>
       </nav>
 
       {activeCategory === 'rank_frame' && selectedFrame && (
@@ -659,6 +703,37 @@ export function ShopView({
         </section>
       )}
 
+      {trial && trialCategory && (
+        <section className="kbd-workshop" ref={workshopRef} aria-label="实物试用">
+          <div className="kbd-workshop-head">
+            <div className="kbd-workshop-meta">
+              <div className="shopv-stage-eyebrow">{trialCategory === 'sound_pack'
+                ? '敲击键盘试听 · 试试空格、退格和回车' : '敲击键盘试用 · 不改变当前装备'}</div>
+              <h2 className="kbd-workshop-title">{trial.name}</h2>
+              <p className="kbd-workshop-desc">{trial.description}</p>
+            </div>
+            <div className="kbd-workshop-controls">
+              <select className="pv-select" aria-label="选择试用商品" value={trial.id}
+                onChange={e=>setTryOn({...tryOn,[trialCategory]:e.target.value})}>
+                {trials.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+              {trialCategory === 'sound_pack' && <div className="trial-audio"><Audition id={trial.id} name={trial.name}/></div>}
+              {renderActionControl(trial)}
+            </div>
+          </div>
+          <div className={'kbd-workshop-stage pv-lower is-'+theme} style={{position:'relative',overflow:'hidden',background:'var(--st-desk-bg)'}}
+            data-desk={trialCategory==='desk_theme'?trial.id:eq.deskTheme}>
+            <DeskArt id={trialCategory==='desk_theme'?trial.id:eq.deskTheme}/>
+            <KeyboardBench expectedChar={null} showHands={trialCategory==='hand_material'}
+              previewMaterial activeHandOnly={false} showFingerHint={false} hintMode="off"
+              handMaterial={trialCategory==='hand_material'?trial.id:eq.handMaterial}
+              trySound={trialCategory==='sound_pack'?trial.id:undefined}
+              keyboardStyle={eq.keyboardStyle} keyEffect={eq.keyEffect} theme={theme}/>
+          </div>
+        </section>
+      )}
+      {!groupedSections.length && <p role="status">当前筛选下没有商品，请切换稀有度或分类。</p>}
+
       {/* Live Keyboard Style Workshop Preview Bench */}
       {showKeyboardWorkshop && (
         <section ref={workshopRef} className="kbd-workshop" aria-label="实时键盘工坊预览台">
@@ -674,13 +749,13 @@ export function ShopView({
                 <span className={`achv-rarity rarity-${previewKbdSpec.rarity}`}>{RARITY_META[previewKbdSpec.rarity].label}</span>
               </h2>
               <p className="kbd-workshop-desc">
-                {previewKbdSpec.tagline} · 按压行程 {previewKbdSpec.pressTravelPx}px · {boards[previewKbdSpec.id].label} · 俯角 {boards[previewKbdSpec.id].pitch}°
+                {previewKbdSpec.tagline} · 按压行程 {previewKbdSpec.pressTravelPx}px · 俯角 {boards[previewKbdSpec.id].pitch}°
               </p>
             </div>
             <div className="kbd-workshop-controls">
               <select aria-label="快速试用键盘" className="pv-select" value={previewKbdSpec.id}
                 onChange={e => setPreviewKeyboard(e.target.value as KeyboardStyleId)}>
-                {KEYBOARD_STYLES.map(spec => <option key={spec.id} value={spec.id}>{spec.name}</option>)}
+                {KEYBOARD_STYLES.filter(s => !onlyNew || newItems.has(s.id)).map(spec => <option key={spec.id} value={spec.id}>{spec.name}</option>)}
               </select>
               <LightSelector/>
               <button
@@ -710,7 +785,7 @@ export function ShopView({
               className={`achv-pill ${kbdFamily === 'all' ? 'active' : ''}`}
               onClick={() => setKbdFamily('all')}
             >
-              全部样式 (30)
+              全部样式 ({KEYBOARD_STYLES.filter(s => !onlyNew || newItems.has(s.id)).length})
             </button>
             {KEYBOARD_FAMILY_ORDER.map((fam) => (
               <button
@@ -719,7 +794,7 @@ export function ShopView({
                 className={`achv-pill ${kbdFamily === fam ? 'active' : ''}`}
                 onClick={() => setKbdFamily(fam)}
               >
-                {KEYBOARD_FAMILY_META[fam].label} (6)
+                {KEYBOARD_FAMILY_META[fam].label} ({KEYBOARD_STYLES.filter(s => s.family === fam && (!onlyNew || newItems.has(s.id))).length})
               </button>
             ))}
           </div>
@@ -749,7 +824,7 @@ export function ShopView({
             <div>
               <div className="shopv-stage-eyebrow">
                 <Sparkles size={13} aria-hidden="true" />
-                按键特效试玩台（30 款）
+                按键特效试玩台（{counts.get('key_effect')} 款）
               </div>
               <h2 className="shopv-stage-title">{previewMeta.name}</h2>
               <p className="shopv-stage-desc">
@@ -840,8 +915,10 @@ export function ShopView({
               const isKeyEffect = item.category === 'key_effect';
               const isKbdStyle = item.category === 'keyboard_style';
               const isFrame = item.category === 'rank_frame';
+              const canTry = item.category === 'desk_theme' || item.category === 'hand_material' || item.category === 'sound_pack';
               const isPreviewable = isKeyEffect || isKbdStyle || isFrame;
               const isPreviewing =
+                (canTry && trial?.id === item.id) ||
                 (isFrame && item.id === selectedFrame?.id) ||
                 (isKeyEffect && previewEffect === item.id) ||
                 (isKbdStyle && previewKeyboard === item.id);
@@ -857,7 +934,10 @@ export function ShopView({
                   className={`shopv-item rarity-${rarity} ${item.equipped ? 'is-equipped' : ''} ${isPreviewable ? 'is-previewable' : ''} ${isPreviewing ? 'is-previewing' : ''}`}
                   onClick={
                     isKeyEffect
-                      ? () => handleSelectPreview(item.id as KeyEffectId)
+                      ? () => {
+                          arenaRef.current?.scrollIntoView({block:'nearest'});
+                          handleSelectPreview(item.id as KeyEffectId);
+                        }
                       : isKbdStyle
                         ? () => {
                             setPreviewKeyboard(item.id as KeyboardStyleId);
@@ -923,7 +1003,14 @@ export function ShopView({
                     </div>
                   </div>
 
-                  {item.category === 'sound_pack' && <Audition id={item.id} name={item.name} />}
+                  {canTry && <div className="trial-buttons"><button className="achv-pill" type="button" aria-label={'试用'+item.name}
+                    onClick={() => {
+                      setTryOn({...tryOn,[item.category]:item.id});
+                      setActiveCategory(sec.category);
+                      window.requestAnimationFrame(()=>workshopRef.current?.scrollIntoView({block:'nearest'}));
+                    }}>{trial?.id===item.id?'正在试用':item.category==='sound_pack'?'上键盘试打':'上手预览'}</button>
+                    {item.category === 'sound_pack' && <Audition id={item.id} name={item.name}/>}
+                  </div>}
                   <div className="shopv-item-foot tabular">
                     {item.costCoins === 0 ? (
                       <span className="shopv-price-meta is-free">默认免费解锁</span>
@@ -947,7 +1034,7 @@ export function ShopView({
 
 // Keep high-frequency keyboard input inside the preview instead of reconciling
 // the catalog on every keydown.
-function KeyboardBench(props: React.ComponentProps<typeof KeyboardHandGuide>) {
+function KeyboardBench({trySound,...props}: React.ComponentProps<typeof KeyboardHandGuide> & {trySound?: string}) {
   const [workshopPressed, setWorkshopPressed] = useState<{ key: string; code?: string; correct: boolean; seq: number } | null>(null);
   useEffect(() => {
     let seq = 0;
@@ -956,11 +1043,12 @@ function KeyboardBench(props: React.ComponentProps<typeof KeyboardHandGuide>) {
       if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true]')) return;
       if (e.target instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
       if (e.key === ' ') e.preventDefault();
-      playSwitch(e.code || e.key, true);
+      if (trySound) fx.trySwitch(trySound, e.code || e.key);
+      else playSwitch(e.code || e.key, true);
       setWorkshopPressed({ key: e.key, code: e.code, correct: true, seq: ++seq });
     };
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);
-  }, []);
+  }, [trySound]);
   return <KeyboardHandGuide {...props} lastPressed={workshopPressed}/>;
 }

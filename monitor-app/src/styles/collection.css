@@ -48,6 +48,17 @@
 .achv-card .achv-claim-btn,.shopv-item .shopv-btn-buy:not(:disabled) {
   color:white; border:0; background:linear-gradient(115deg,color-mix(in srgb,var(--metal) 72%,#09142c),color-mix(in srgb,var(--metal) 80%,#23122a));
 }
+.shopv-categories { display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
+.shopv-tabs .shopv-tab { padding-inline:10px; }
+.shopv-tabs .shopv-tab small { opacity:.78; font-size:11px; }
+.shopv-filters {
+  flex:1 0 100%; display:flex; flex-wrap:wrap; align-items:center; gap:7px;
+  border-top:1px solid var(--border-hairline); padding-top:8px; margin-top:2px;
+}
+.trial-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.trial-buttons .audition { flex:1; min-width:125px; }
+.trial-audio .audition { width:154px; color:var(--text-primary); background:var(--bg-subtle); border:1px solid var(--border); }
+.kbd-workshop-stage .st-kbd-stage { position:relative; }
 .audition {
   display:flex; align-items:center; gap:8px; border:1px solid var(--tint);
   color:var(--ink); background:var(--tint); font-size:12px; padding:7px 12px; border-radius:9px;

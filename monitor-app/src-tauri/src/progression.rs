@@ -279,7 +279,7 @@ fn exam_bank_label(bank_id: &str) -> &'static str {
     }
 }
 
-// Reward catalog lives in `crate::catalog::REWARD_CATALOG` (94 items across 7 categories).
+// Reward catalog lives in `crate::catalog::REWARD_CATALOG` (188 items across 7 categories).
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -3440,7 +3440,35 @@ pub fn purchase_reward_item(db: &AppDb, item_id: &str) -> Result<ProgressionOver
         let ctx = evaluate_progression_in_conn(&conn, settings.daily_goal_chars, now)?;
         let current_coins = ctx.overview.coins;
 
-        if entry.repeatable {
+        // Each voucher is consumed immediately. Store the two discounted purchases
+        // in the normal ledger so ownership and spending sync like individual items.
+        let kit = match entry.id {
+            "field_kit" => Some(["sand", "paper"]),
+            "voyage_kit" => Some(["starmap", "saturn"]),
+            _ => None,
+        };
+        if let Some(parts) = kit {
+            if current_coins < entry.cost_coins {
+                return Err(format!("键力积分不足（需要 {}，当前 {}）", entry.cost_coins, current_coins));
+            }
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            let mut remaining = entry.cost_coins;
+            for (idx, id) in parts.iter().enumerate() {
+                let part = ctx.overview.rewards.iter().find(|r| r.id == *id)
+                    .ok_or_else(|| "套装商品不存在".to_string())?;
+                if part.unlocked {
+                    return Err("已拥有套装中的商品，无法重复兑换".into());
+                }
+                check_unlock_requirement(part.unlock_requirement.as_deref(), &ctx.overview.rank.tier_id)?;
+                let price = if idx == 0 { part.cost_coins * 4 / 5 } else { remaining };
+                tx.execute(
+                    "INSERT INTO unlocked_items (item_id, category, cost_coins, unlocked_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![id, part.category, price, now_ms],
+                ).map_err(|e| e.to_string())?;
+                remaining -= price;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if entry.repeatable {
             if current_coins < entry.cost_coins {
                 return Err(format!(
                     "键力积分不足（需要 {}，当前 {}）",
@@ -4192,11 +4220,14 @@ mod tests {
             p0.achievements.iter().map(|a| a.id.as_str()).collect::<HashSet<_>>().len(),
             108
         );
-        assert_eq!(p0.rewards.len(), 94);
-        assert_eq!(p0.rewards.iter().map(|r| &r.id).collect::<HashSet<_>>().len(), 94);
-        assert_eq!(p0.rewards.iter().filter(|r| r.category == "key_effect").count(), 30);
-        assert_eq!(p0.rewards.iter().filter(|r| r.category == "keyboard_style").count(), 30);
-        assert_eq!(p0.rewards.iter().filter(|r| r.category == "sound_pack").count(), 12);
+        assert_eq!(p0.rewards.len(), 188);
+        assert_eq!(p0.rewards.iter().map(|r| &r.id).collect::<HashSet<_>>().len(), 188);
+        assert_eq!(p0.rewards.iter().filter(|r| r.category == "key_effect").count(), 60);
+        assert_eq!(p0.rewards.iter().filter(|r| r.category == "keyboard_style").count(), 60);
+        assert_eq!(p0.rewards.iter().filter(|r| r.category == "sound_pack").count(), 24);
+        for (category, count) in [("hand_material",14),("desk_theme",14),("rank_frame",12),("consumable",4)] {
+            assert_eq!(p0.rewards.iter().filter(|r| r.category == category).count(), count);
+        }
         assert_eq!(p0.equipped.key_effect, "none");
         assert_eq!(p0.equipped.keyboard_style, "kbd_3d_studio");
         assert_eq!(p0.unclaimed_quest_count, 6);
@@ -5005,6 +5036,27 @@ mod tests {
         assert_eq!(repeat_pass.progression.total_xp, auth_res.progression.total_xp);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workshop_kits_charge_once_and_never_duplicate_owned_parts() {
+        let db = AppDb::open_memory().unwrap();
+        assert!(purchase_reward_item(&db, "field_kit").is_err());
+        db.set_meta("growth_coin_credit", "10000").unwrap();
+        let before = get_progression(&db).unwrap();
+        let after = purchase_reward_item(&db, "field_kit").unwrap();
+        assert_eq!(after.coins, before.coins - 460);
+        assert_eq!(after.streak_shields, before.streak_shields);
+        for id in ["sand", "paper"] {
+            assert!(after.rewards.iter().any(|r| r.id == id && r.unlocked));
+            assert_eq!(equip_reward_item(&db, id, None).unwrap().equipped.sound_pack, id);
+        }
+        assert!(purchase_reward_item(&db, "field_kit").is_err());
+        let partial = purchase_reward_item(&db, "saturn").unwrap();
+        assert!(purchase_reward_item(&db, "voyage_kit").is_err());
+        let rollback = get_progression(&db).unwrap();
+        assert_eq!(partial.coins, rollback.coins);
+        assert!(!rollback.rewards.iter().any(|r| r.id == "starmap" && r.unlocked));
     }
 
     #[test]

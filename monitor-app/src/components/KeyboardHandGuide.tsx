@@ -77,6 +77,7 @@ export interface KeyboardHandGuideProps {
   capsLockOn?: boolean;
   heldShiftKeyId?: 'shift-left' | 'shift-right' | null;
   handMaterial?: HandMaterialId | string;
+  previewMaterial?: boolean;
   deskTheme?: DeskThemeId | string;
   keyEffect?: KeyEffectId | string;
   keyboardStyle?: string;
@@ -238,6 +239,7 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   capsLockOn = false,
   heldShiftKeyId = null,
   handMaterial = 'frost',
+  previewMaterial = false,
   deskTheme = 'porcelain',
   keyEffect = 'none',
   keyboardStyle = 'kbd_3d_studio',
@@ -687,6 +689,7 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
                   lastPressed={handLastPressed}
                   theme={theme}
                   handMaterial={handMaterial}
+                  previewMaterial={previewMaterial}
                   keyCrownOffset={homeCrownOffset}
                   active={active}
                   onUnavailable={handle3dUnavailable}
@@ -851,6 +854,7 @@ const KeyPart = memo(function KeyPart({
     const edge = outline(profile, fw, fh, def.row);
     const footprint = layer === 'cap' ? outline(profile, rect.w, rect.h, def.row) : undefined;
     const corner = legend === 'corner' && !def.isModifier;
+    const twoLegends = profile === 'viaduct' || profile === 'cassette' || profile === 'visor' || profile === 'stingray';
     const textX = corner ? fx + 8 : rect.cx;
     const textY = corner ? fy + 16 : faceCy + (legend === 'front' ? 10 : def.isModifier ? 3.4 : 5.2);
     const renderedLabel = (displayUppercaseAlpha || legend === 'stencil' || legend === 'type') && isAlphaKey(def)
@@ -907,7 +911,7 @@ const KeyPart = memo(function KeyPart({
               <>
                 <text
                   x={rect.cx}
-                  y={fy + fh*.40}
+                  y={fy + fh*(twoLegends ? .36 : profile==='jellycat' || profile==='bowtie' ? .46 : .40)}
                   textAnchor="middle"
                   className={`st-kbd-legend-sub${shiftLegendFocused ? ' focused' : ''}`}
                 >
@@ -915,7 +919,7 @@ const KeyPart = memo(function KeyPart({
                 </text>
                 <text
                   x={rect.cx}
-                  y={fy + fh*.80}
+                  y={fy + fh*(twoLegends ? .71 : .80)}
                   textAnchor="middle"
                   className={`st-kbd-legend-main${
                     mainFocused ? ' focused' : ''

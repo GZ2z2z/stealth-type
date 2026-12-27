@@ -513,9 +513,13 @@ test('rank titles stay distinct and shortcut badges partition all unclaimed rewa
   assert.equal(p.achievements.length, 108);
   assert.equal(new Set(p.achievements.map((a) => a.id)).size, 108);
   assert.equal(p.achievements[p.achievements.length - 1]?.id, 'ach_rank_challenger');
-  assert.equal(p.rewards.length, 94);
-  assert.equal(p.rewards.filter((r) => r.category === 'key_effect').length, 30);
-  assert.equal(p.rewards.filter((r) => r.category === 'keyboard_style').length, 30);
+  assert.equal(p.rewards.length, 188);
+  assert.equal(new Set(p.rewards.map(item => item.id)).size, 188);
+  for (const [category, count] of Object.entries({
+    sound_pack:24, hand_material:14, desk_theme:14, rank_frame:12, consumable:4
+  })) assert.equal(p.rewards.filter(r=>r.category===category).length,count);
+  assert.equal(p.rewards.filter((r) => r.category === 'key_effect').length, 60);
+  assert.equal(p.rewards.filter((r) => r.category === 'keyboard_style').length, 60);
   assert.equal(new Set(p.rewards.filter((r) => r.category === 'keyboard_style').map((r) => r.seriesTag)).size, 5);
   for (const r of p.rewards) {
     assert.ok(['common', 'rare', 'epic', 'legendary'].includes(r.rarity ?? ''));
@@ -538,7 +542,7 @@ test('key effects require purchase and the selected one survives view reloads', 
   assert.equal(getPreviewProgression().equipped.keyEffect, 'spark_firework');
   assert.equal(purchasePreviewRewardItem('spark_firework').coins, before - 800);
   equipPreviewRewardItem('none');
-  // Keyboard styles: 5 families x 6, starters free, paid require purchase
+  // Keyboard styles: 5 families x 12, starters free, paid require purchase
   assert.throws(() => equipPreviewRewardItem('kbd_alu_obsidian_gold'));
   assert.equal(equipPreviewRewardItem('kbd_2d_paper').equipped.keyboardStyle, 'kbd_2d_paper');
   assert.equal(equipPreviewRewardItem('kbd_3d_studio').equipped.keyboardStyle, 'kbd_3d_studio');

@@ -23,3 +23,5 @@ specific switch models. Sources were trimmed, layered, filtered, retuned,
 levelled, faded and converted into one 32 kHz mono PCM bank. Each profile
 contains six keystrokes, two variants each of space, backspace and return,
 and four releases. The bank order is defined in src/typing/soundEngine.ts.
+
+Banks 13–24: original synthesized sound effects, rendered by scripts/build-foley.mjs. No external recordings used in these banks.

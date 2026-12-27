@@ -31,7 +31,7 @@ if (testFiles.length === 0) {
   process.exit(1);
 }
 
-execFileSync(process.execPath, ['--test', ...testFiles, join(root,'test','hand-rigs.test.mjs')], {
+execFileSync(process.execPath, ['--test', ...testFiles, join(root,'test','hand-rigs.test.mjs'), join(root,'test','atelier.test.mjs')], {
   cwd: root,
   stdio: 'inherit'
 });

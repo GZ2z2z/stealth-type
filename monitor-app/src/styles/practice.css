@@ -1495,6 +1495,16 @@
   transition: opacity 160ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
+.atelier-desk ~ .st-kbd-stage .st-kbd-caption {
+  border-radius: 12px;
+  padding: 0 12px;
+  background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+}
+.atelier-desk ~ .st-kbd-stage .st-kbd-caption-muted {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
 .st-kbd-caption-accent {
   color: var(--st-ember);
   font-weight: 600;

@@ -1,3 +1,4 @@
+import { effects } from '../atelier';
 import type { ItemRarity, KeyEffectId } from '../types';
 
 export interface KeyEffectOptionMeta {
@@ -44,7 +45,9 @@ export const KEY_EFFECT_OPTIONS: readonly KeyEffectOptionMeta[] = [
   { id: 'meteor_shower', name: '流星斜坠', tagline: '细长拖尾流星交叉划落', rarity: 'legendary', series: '星穹', previewAccent: '#60a5fa', previewSecondary: '#fde047' },
   { id: 'phoenix_ember', name: '凤凰羽火', tagline: '绯金双翼羽形焰屑炽烈升腾', rarity: 'legendary', series: '炽焰', previewAccent: '#ef4444', previewSecondary: '#facc15' },
   { id: 'frost_nova', name: '寒霜新星', tagline: '冰蓝辐射晶棘配合寒雾扩散', rarity: 'legendary', series: '冰霜', previewAccent: '#38bdf8', previewSecondary: '#e0f2fe' },
-  { id: 'void_vortex', name: '虚空星旋', tagline: '紫金螺旋星尘向心坍缩后微爆', rarity: 'legendary', series: '终极', previewAccent: '#7c3aed', previewSecondary: '#fbbf24' }
+  { id: 'void_vortex', name: '虚空星旋', tagline: '紫金螺旋星尘向心坍缩后微爆', rarity: 'legendary', series: '终极', previewAccent: '#7c3aed', previewSecondary: '#fbbf24' },
+  ...effects.map(o => ({ id: o.id, name: o.name, tagline: o.description, rarity: o.rarity,
+    series: '造物', previewAccent: o.a, previewSecondary: o.b }))
 ];
 
 export const KEY_EFFECT_IDS: readonly KeyEffectId[] = KEY_EFFECT_OPTIONS.map((o) => o.id);

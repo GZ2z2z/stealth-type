@@ -2,6 +2,12 @@ import { memo } from 'react';
 import type { RankFrameId } from '../types';
 
 const metal: Record<RankFrameId,string[]> = {
+  laurel:['#fff6d1','#eac55c','#29ae80','#191936'],
+  helm:['#fff6d1','#e1ae59','#317fc5','#191936'],
+  lotus:['#fff6d1','#f9ba83','#db629a','#191936'],
+  gear:['#fff6d1','#ffd56c','#b5753b','#191936'],
+  bat:['#fff6d1','#f76992','#763bbd','#191936'],
+  chronos:['#fff6d1','#4edde6','#5653c4','#191936'],
   default:['#fff8e1','#d6dfeb','#63748a','#192a40'],
   ember_ring:['#fff6ae','#ffab28','#f23c11','#751429'],
   teal_prism:['#d9fff7','#44f5cd','#068888','#072e59'],
@@ -67,6 +73,50 @@ export const FrameArt = memo(function FrameArt({frame,uid}: {frame:RankFrameId;u
         <stop stopColor={shine}/><stop offset=".48" stopColor={light}/><stop offset=".82" stopColor={mid}/><stop offset="1" stopColor={deep}/>
       </radialGradient>
     </defs>
+    {frame==='laurel' && <>
+      <circle cx="50" cy="50" r="34" fill={deep} stroke={gold} strokeWidth="4"/>
+      {[1,-1].map(s=><g key={s} transform={s===1?'':'translate(100 0) scale(-1 1)'}>
+        <path d="M61 94Q-18 66 30 14" fill="none" stroke={gold} strokeWidth="3"/>
+        {Array.from({length:9},(_,i)=><g key={i} transform={'rotate('+(i*15-66)+' 50 50)'}>
+          <path d="M11 57Q0 51 4 38Q15 47 11 57M12 57Q11 43 19 40Q21 52 12 57" fill={gold} stroke={deep} strokeWidth=".7"/>
+          <path className="regalia" style={{animationDelay:(i*.17)+'s'}} d="M11 56L5 41M12 56L18 43" stroke={shine}/>
+        </g>)}
+      </g>)}
+      <path d="M41 89L50 81 59 89 50 98Z" fill={gem}/>
+    </>}
+    {(frame==='helm'||frame==='gear'||frame==='chronos') && <>
+      <circle cx="50" cy="50" r="39" fill={deep} stroke={gold} strokeWidth="4"/>
+      <g className="ice-wheel">
+        {Array.from({length:frame==='helm'?8:12},(_,i)=>
+          <g key={i} transform={'rotate('+(i*(frame==='helm'?45:30))+' 50 50)'}>
+            {frame==='helm'?<path d="M47 20V10Q40 0 50 1Q60 0 53 10V20Z" fill={gold} stroke={deep}/>:
+              frame==='gear'?<path d="M42 12L44 3H56L58 12 55 17H45Z" fill={gold} stroke={deep}/>:
+              <path d="M49 5V12M52 5V12" stroke={light} strokeWidth="2"/>}
+          </g>)}
+        <circle cx="50" cy="50" r="36" fill="none" stroke={gold} strokeWidth="4"/>
+      </g>
+      {frame==='chronos'?<>
+        {['XII','III','VI','IX'].map((v,i)=><text key={v} x={[50,89,50,11][i]} y={[14,53,94,53][i]} fill={shine} fontFamily="Georgia" fontWeight="bold" textAnchor="middle" fontSize="9">{v}</text>)}
+        <g className="ice-wheel" style={{animationDuration:'9s'}}><path d="M48 20L50 2 52 20Z M80 48L94 50 80 52Z" fill={shine}/></g>
+      </>:<circle className="ice-wheel" style={{animationDirection:'reverse'}} cx="50" cy="50" r="32" stroke={light} fill="none" strokeWidth="3" strokeDasharray="3 9.57"/>}
+    </>}
+    {frame==='lotus' && <>
+      {[0,1].map(k=><g key={k} className="ice-wheel" style={{animationDirection:k?'reverse':'normal',animationDuration:k?'32s':'22s'}}>
+        {Array.from({length:10},(_,i)=><path key={i} transform={'rotate('+(i*36+k*18)+' 50 50)'}
+          d={k?'M50 8Q70 27 50 39Q30 27 50 8Z':'M50 1C63 15 70 26 50 42Q27 27 50 1Z'} fill={k?gem:gold} stroke={deep}/>)}
+      </g>)}
+      <circle cx="50" cy="50" r="30" fill={deep} stroke={gold} strokeWidth="3"/>
+    </>}
+    {frame==='bat' && <>
+      <path d="M24 22L36 3 50 21 64 3 76 22 83 62 50 96 17 62Z" fill={deep} stroke={gold} strokeWidth="3"/>
+      {[0,1].map(i=><g key={i} transform={i?'translate(100 0) scale(-1 1)':''}>
+        <g className="wing-plume">
+          <path d="M36 76Q17 63 7 82Q18 58 1 55Q17 39 2 15Q19 32 33 29Z" fill={gem} stroke={deep} strokeWidth="2"/>
+          <path d="M32 34L3 17M30 36Q17 38 4 54M31 37Q17 55 8 79" fill="none" stroke={gold} strokeWidth="2"/>
+        </g>
+      </g>)}
+      <path d="M40 84L50 76 60 84 50 95Z" fill={gem}/>
+    </>}
     {frame==='frost_halo' && <g className="ice-wheel">
       <circle cx="50" cy="49" r="38" stroke={mid} strokeWidth="6" fill={deep}/>
       <circle cx="50" cy="49" r="40" stroke={shine} strokeWidth="2"/>

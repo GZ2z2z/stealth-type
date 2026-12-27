@@ -1,6 +1,8 @@
+import { drawMotif, type Motif } from './motifs';
 export type KeyEffectTone = 'accent' | 'teal' | 'error';
 
 export type FxKind =
+  | 'motif'
   | 'flash'
   | 'ring'
   | 'spark'
@@ -18,6 +20,7 @@ export type FxKind =
 
 export interface FxParticle {
   kind: FxKind;
+  motif?: Motif;
   x: number;
   y: number;
   vx: number;
@@ -136,6 +139,14 @@ export function stepAndDrawParticle(ctx: CanvasRenderingContext2D, p: FxParticle
   ctx.globalAlpha = clamp01(alpha);
 
   switch (p.kind) {
+    case 'motif': {
+      if (p.motif) {
+        ctx.translate(p.x, p.y);
+        ctx.scale(sz, sz);
+        drawMotif(ctx, p.motif, t, p.color, p.color2 ?? p.color);
+      }
+      break;
+    }
     case 'flash': {
       const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, Math.max(1, sz));
       grad.addColorStop(0, p.color);

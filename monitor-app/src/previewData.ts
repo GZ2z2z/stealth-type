@@ -1,3 +1,4 @@
+import { atelier, kitContents } from './atelier';
 import type {
   ClaimResult,
   DailyPoint,
@@ -1058,7 +1059,13 @@ function createInitialPreviewProgression(): ProgressionOverview {
     unclaimedAchievementCount: 0,
     unclaimedAchievementStageCount: 0
   };
-  // Ensure preview mode includes all 30 key effects and all 30 keyboard styles cleanly
+  for (const { id, name, description, costCoins, category, rarity, seriesTag, sortOrder } of atelier) {
+    prog.rewards.push({
+      id, name, description, costCoins, category, rarity, seriesTag, sortOrder,
+      unlocked: costCoins === 0, equipped: false, repeatable: category === 'consumable',
+      previewToken: id, badgeText: '新品', isActive: true, isLimited: false
+    });
+  }
   const existingIds = new Set(prog.rewards.map((r) => r.id));
   const fxPrices: Record<string, number> = {
     soft_glow: 160, paper_puff: 200, chalk_tap: 240, mint_dot: 280, amber_pulse: 300,
@@ -1296,6 +1303,14 @@ export function purchasePreviewRewardItem(itemId: string): ProgressionOverview {
   }
   if (prog.coins < item.costCoins) {
     throw new Error(`键力积分不足（需要 ${item.costCoins}，当前 ${prog.coins}）`);
+  }
+  const kit = kitContents[item.id];
+  if (kit) {
+    const parts = kit.map(id => prog.rewards.find(r => r.id === id));
+    if (parts.some(r => !r || r.unlocked)) throw new Error('已拥有套装中的商品，无法重复兑换');
+    parts.forEach(part => { part!.unlocked = true; });
+    prog.coins -= item.costCoins;
+    return cloneProgression(prog);
   }
   prog.coins -= item.costCoins;
   if (item.id === 'streak_shield' || item.id === 'streak_shield_bundle') {

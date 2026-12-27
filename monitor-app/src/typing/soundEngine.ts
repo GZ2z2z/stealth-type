@@ -1,12 +1,26 @@
+import { sounds } from '../atelier';
 import type { NavTab, SoundProfile } from '../types';
 export type { SoundProfile };
 
 // Index order matches the banks in public/keys.wav.
 export const ALL_SOUND_PROFILES: readonly SoundProfile[] = [
   'thock', 'click', 'soft', 'marble', 'tactile', 'typewriter',
-  'creamy', 'crystal', 'bamboo', 'bubble', 'copper', 'prism'
+  'creamy', 'crystal', 'bamboo', 'bubble', 'copper', 'prism',
+  ...sounds.map(sound => sound.id)
 ];
 export const SOUND_NAMES: Record<SoundProfile,string> = {
+  felt: '毡垫木槌',
+  sand: '雪地脚步',
+  paper: '纸页翻角',
+  camera_snap: '胶片快门',
+  soda: '汽水开盖',
+  paw_pad: '猫爪软糖',
+  spring: '弹簧玩具',
+  arcade: '像素投币',
+  sonar: '潜艇声呐',
+  porcelain_tap: '茶盏碰瓷',
+  clockwork: '怀表擒纵',
+  teleport: '量子跃迁',
   thock: '厚轴', click: '青轴', soft: '轻柔', marble: '麻将音', tactile: '茶轴',
   typewriter: '打字机', creamy: '麻薯', crystal: '冰晶', bamboo: '竹林',
   bubble: '气泡', copper: '黄铜', prism: '极光'
@@ -281,6 +295,7 @@ export class SoundEngine {
   private keyboard: AudioBuffer | null = null;
   private held = new Map<string, { bank: number; pitch: number; time: number }>();
   private lastSlot = -1;
+  private lastBeam = -Infinity;
   private audition: AudioBufferSourceNode[] = [];
   private activeVoices: Array<{ src: AudioBufferSourceNode; gain: GainNode | null }> = [];
   private static readonly MAX_VOICES = 16;
@@ -353,13 +368,20 @@ export class SoundEngine {
       code === 'Enter' || code === 'NumpadEnter' ? 10 : 0;
     const count = first ? 2 : 6;
     let slot = first + Math.floor(Math.random() * count);
+    if (profile === 'clockwork' && !first) {
+      const left = /^Key[QWERTASDFGZXCVB]$|^Digit[1-5]$/.test(code);
+      slot = 2 * Math.floor(slot / 2) + (left ? 0 : 1);
+      if (slot === this.lastSlot) slot = (slot + 2) % count;
+    }
     if (slot === this.lastSlot) slot = first + (slot - first + 1) % count;
     this.lastSlot = slot;
     // A key keeps a small individual pitch bias even as its sample changes.
     const bias = ((code.charCodeAt(code.length - 1) || 0) % 9 - 4) * .009;
     const pitch = (code.startsWith('Shift') ? .91 : 1) + bias + flowLift + (Math.random() - .5) * .024;
     const time = baseAt + delay;
-    this.sample(ctx, out, bank, slot, pitch, time, preview);
+    const speed = profile === 'teleport' && time > this.lastBeam && time - this.lastBeam < .16 ? 1.16 : 1;
+    if (profile === 'teleport') this.lastBeam = time;
+    this.sample(ctx, out, bank, slot, pitch * speed, time, preview);
     if (hold) this.held.set(code, { bank, pitch, time });
     else this.sample(ctx, out, bank, 12 + slot % 4, pitch, time + .056 + Math.random() * .038, preview);
   }
@@ -392,6 +414,11 @@ export class SoundEngine {
         src.stop();
       } catch { /* Already stopped */ }
     }
+  }
+
+  public trySwitch(profile: string, code: string) {
+    this.stopPreview();
+    this.play('keys', (ctx, out, at) => this.stroke(ctx, out, code, normalizeSoundProfile(profile), true, at));
   }
 
   public preview(profile: string) {

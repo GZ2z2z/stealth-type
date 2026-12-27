@@ -1,20 +1,20 @@
 # StealthType 项目交接与全量上下文手册（Project Handover）
 
-> 桌面端 `v1.3.1` · 同步服务 `1.3.1` · VS Code 扩展 `0.6.2` · Windows x64。发布文件与校验值见 [GitHub Releases](https://github.com/GZ2z2z/stealth-type/releases/latest)。
+> 桌面端 `v1.4.0` · 同步服务 `1.4.0` · VS Code 扩展 `0.6.2` · Windows x64。发布文件与校验值见 [GitHub Releases](https://github.com/GZ2z2z/stealth-type/releases/latest)。
 
 ## 1. 项目全景与技术架构
 
 - **GitHub 远程仓库**：`https://github.com/GZ2z2z/stealth-type`（主分支 `main`）
 - **本地共享数据目录**：`%USERPROFILE%\.stealth-type\`（可通过环境变量 `STEALTH_TYPE_HOME` 覆盖），包含 `events.jsonl`（支持自动安全轮转）、`stats.db`（WAL）、`daemon.json`、`reset-epoch`、`wordbanks/*.json`、`exports/`、`backups/`。
-- **版本对齐策略**：桌面端（`monitor-app/package.json`、`monitor-app/src-tauri/Cargo.toml`、`monitor-app/src-tauri/tauri.conf.json`）为 **`v1.3.1`**，云同步服务端（`sync-server/Cargo.toml`）对齐为 **`1.3.1`**；可选 VS Code 扩展（`vscode-ext/package.json`）保持独立发布版本号 **`0.6.2`**，三端严格共享同一套本地事件与词库契约。
+- **版本对齐策略**：桌面端（`monitor-app/package.json`、`monitor-app/src-tauri/Cargo.toml`、`monitor-app/src-tauri/tauri.conf.json`）为 **`v1.4.0`**，云同步服务端（`sync-server/Cargo.toml`）对齐为 **`1.4.0`**；可选 VS Code 扩展（`vscode-ext/package.json`）保持独立发布版本号 **`0.6.2`**，三端严格共享同一套本地事件与词库契约。
 
 ### 核心模块
 
 | 目录 | 栈 | 责任 |
 | --- | --- | --- |
 | `vscode-ext/` | TypeScript、esbuild | 行内零修改练习、洗牌袋选题、逐键采集、防冲突 `type` 命令捕获、多窗口非阻塞输入法守护、启动监控。装饰池按十进制位宽排序，更新脏区时重绘尾部。 |
-| `monitor-app/` | Tauri 2、React、Three.js、Rust、SQLite | 独立练习室（Zen 专注模式、全局快捷键、限时冲刺、3 心精准生存、PB 影子/配速光标、英文朗读与默写、AutoCoach 2.0）、指法分析、成长、商店（94 件）、成就（108 组）、内置 SSH 加密隧道与历史。关闭窗口会退出进程，离线日志在下次运行时补录。 |
-| `sync-server/` | Rust、tiny_http、SQLite | 对齐版本 `1.3.1`，默认监听 `127.0.0.1:37890`，通过内置或独立 SSH 隧道同步，部署说明见 [Windows 部署](../sync-server/deploy/README.md)。 |
+| `monitor-app/` | Tauri 2、React、Three.js、Rust、SQLite | 独立练习室（Zen 专注模式、全局快捷键、限时冲刺、3 心精准生存、PB 影子/配速光标、英文朗读与默写、AutoCoach 2.0）、指法分析、成长、商店（188 件）、成就（108 组）、内置 SSH 加密隧道与历史。关闭窗口会退出进程，离线日志在下次运行时补录。 |
+| `sync-server/` | Rust、tiny_http、SQLite | 对齐版本 `1.4.0`，默认监听 `127.0.0.1:37890`，通过内置或独立 SSH 隧道同步，部署说明见 [Windows 部署](../sync-server/deploy/README.md)。 |
 | `monitor-app/scripts/sync_wordbanks.py` | uv、pypinyin | 以 `vscode-ext/wordbanks/` 为单源，为桌面词库添加带调拼音，校验 **16 套内置精选词库（7,080 条）**；桌面端额外集成 **25 套压缩扩展词池（118,822 条，合计 125,902 条）** 及自定义文本规范化导入。 |
 
 ### 跨进程数据流与核心契约（详见 [shared/contract.md](../shared/contract.md)）
@@ -33,7 +33,7 @@
 3. **练习页与总览页视觉交互硬性要求**：
    - **空格纯空白显示**：`TypingCanvas.tsx` 中待敲/当前/已敲空格一律渲染 `\u00a0` 纯空白，**严禁渲染 `·` 中点**；仅敲错时显示实际误敲红字。
    - **禁止截断第 2 行预览**：移除 `.st-canvas` 底部遮罩淡出（`mask-image`），保证第 1 行当前行与第 2 行预览行（汉字 + 声调拼音）100% 完整可见，不被底部切半。
-   - **真 3D 立体可按压键盘 + 商店 94 件可持久化装扮**：60% ANSI 键盘具备 CNC 金属框与 3D 立体 PBT 键帽，按下可见 `3.8px` 下压位移与松开弹簧回弹；商店共 **94 件商品**（**30 款按键特效** + **30 把键盘工坊** + **12 套实录音色** + **7 款手部材质** + **7 款桌面主题** + **6 款动态段位框** + **2 款连胜保护卡**），兑换装备后持久化入 SQLite 并同步云端。
+   - **真 3D 立体可按压键盘 + 商店 188 件商品**：60% ANSI 键盘具备 CNC 金属框与 3D 立体 PBT 键帽，按下可见 `3.8px` 下压位移与松开弹簧回弹；商店共 **188 件商品**（**60 款按键特效** + **60 把键盘工坊** + **24 套键盘音色** + **14 款手部材质** + **14 款桌面主题** + **12 款动态段位框** + **4 款道具**），兑换装备后持久化入 SQLite 并同步云端。
    - **练习新体验与全局快捷键**：支持 **Zen 专注模式**（`Ctrl+Shift+Z`）、全局快捷键（`Ctrl+1..6` 切换主视图、`Tab+Enter` 快速开练/重开、`Ctrl+M` 静音）、**限时冲刺**（15s/30s/60s）、**3 心精准生存**、**PB 影子/配速光标**、**英文朗读与默写模式**、**AutoCoach 2.0 自适应闭环**，以及动态强化弱项 / 混淆专练 / 全面测试。
    - **总览页 3D 键帽雕塑真实键盘互动**：位于 `总览` 页时，直接敲击物理键盘 `W / E / R / S / D / F / X / Enter` 触发对应 3D 键帽下压回弹并释放当前装备的按键特效。
 4. **8 大段位与多词库综合晋级考（双门槛规则，v1.3.0 重新校准）**：
@@ -55,7 +55,7 @@
    - 顶栏主导航 6 项（`Ctrl+1..6` 直达）：`总览` / `练习` / `成长` / `指法分析` / `词库` / `历史记录`；顶栏右侧提供 **`成就`**（带待领角标）与 **`商店`**（带键力积分余额）常驻快捷入口，以及云同步状态胶囊、主题切换与设置齿轮。
    - `成长`（`ProgressionView`）聚焦：8 大段位 Hero + 综合晋级考卡片 + 左右平衡双栏（左栏：7 天打卡 + 10 项生涯里程碑；右栏：4 项每日任务 + 3 项每周任务，彻底消除底部留白空洞）。
    - `成就`（`AchievementsView`）：独立全页，**108 组多阶段成就**（无限轮回阶段改为无通胀声望奖励），配套 MIT **Microsoft Fluent Emoji** 彩色 SVG（`monitor-app/public/icons/achievements/<id>.svg`），支持分类 × 稀有度筛选与一键领取。
-   - `商店`（`ShopView`）：独立全页，**94 件商品**（30 款按键特效 + 30 把键盘工坊 + 12 套实录音色 + 7 款手部材质 + 7 款桌面主题 + 6 款动态段位框 + 2 款连胜保护卡），内置交互式按键特效/音色实时预览舞台。
+   - `商店`（`ShopView`）：独立全页，**188 件商品**（60 款按键特效 + 60 把键盘工坊 + 24 套键盘音色 + 14 款手部材质 + 14 款桌面主题 + 12 款动态段位框 + 4 款道具），内置交互式按键特效/音色实时预览舞台。
 
 速度按每五个输入字符折算一词。钻石、大师、宗师、王者分别约为 46、58、72、90 WPM。设计依据见 [README](../README.md)。考试按整套题的速度和一次准确率判定，首次通过发奖。桌面端使用 `get_rank_exam` 和 `submit_rank_exam`（支持可选 `sessionId` 供后端校验会话记录防伪），通过记录写入 `rank_exams`，同步字段为 `passedExams`。
 
@@ -127,11 +127,11 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 
 # 推荐：本地极速一键签名发版（复用本机热缓存，约 30–90 秒；先同步更新 monitor-app 的 3 处版本号并提交）
-.\monitor-app\scripts\release.ps1 -Version 1.3.1 -DryRun
-.\monitor-app\scripts\release.ps1 -Version 1.3.1 -Notes "更新说明"
+.\monitor-app\scripts\release.ps1 -Version 1.4.0 -DryRun
+.\monitor-app\scripts\release.ps1 -Version 1.4.0 -Notes "更新说明"
 
 # 或推送 tag 走 GitHub Actions 自动构建（已排除 Defender 扫描并复用 --release 编译）
-#   git tag v1.3.1 && git push origin main && git push origin v1.3.1
+#   git tag v1.4.0 && git push origin main && git push origin v1.4.0
 # 注意：私钥仅存本机 %USERPROFILE%\.tauri\stealth-type.key 与 GitHub Secret TAURI_SIGNING_PRIVATE_KEY，绝不入库。
 ```
 

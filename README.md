@@ -13,7 +13,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/night.png">
     <img src="docs/images/practice.png" width="100%" alt="中文练习。两行汉字和带调拼音下方，立体键盘和半透明双手指向下一个键。">
   </picture>
-  <p><sub>16 套内置精选词库（7,080 条）+ 25 套压缩扩展词池（118,822 条，合计 125,902 条）　 /　 8 大段位　 /　 108 组多阶段成就　 /　 商店 94 件商品</sub></p>
+  <p><sub>16 套内置精选词库（7,080 条）+ 25 套压缩扩展词池（118,822 条，合计 125,902 条）　 /　 8 大段位　 /　 108 组多阶段成就　 /　 商店 188 件商品</sub></p>
 </div>
 
 ## 第一次练习
@@ -44,7 +44,7 @@
 
 ## 成长与个性化
 
-在「商店 → 键盘音色」试听 12 套实录音色。练习页的音色按钮可以轮换已解锁音色。「设置 → 声音与音量」提供总音量、键盘、练习、界面、奖励五项独立调节和静音。音量偏好保存在本机。
+在「商店 → 键盘音色」试听 24 套音色，含 12 套原有音色和 12 套合成拟音。练习页的音色按钮可以轮换已解锁音色。「设置 → 声音与音量」提供总音量、键盘、练习、界面、奖励五项独立调节和静音。音量偏好保存在本机。
 
 从 v1.3.0 起，段位与晋级门槛已重新校准，历史 XP 与已通过的晋级考试均予保留，补足 RP 后自动晋升。成就无限轮回阶段改为无通胀声望奖励；商店积分独立结算，兑换商品不会扣除 RP。
 
@@ -52,7 +52,7 @@
 <tr><td width="50%"><a href="docs/images/growth.png"><img src="docs/images/growth.png" alt="成长页展示晋级条件、任务和里程碑"></a></td><td width="50%"><a href="docs/images/exam.png"><img src="docs/images/exam.png" alt="钻石晋级考试包含多词库综合输入"></a></td></tr>
 <tr><td><strong>成长</strong>　从青铜 III 出发，练习、签到、完成任务和达成里程碑都能积累经验。</td><td><strong>晋级考试</strong>　达到段位分门槛后解锁专属试题，完成整套并同时达到速度与一次准确率要求才能晋级。</td></tr>
 <tr><td><a href="docs/images/achievements.png"><img src="docs/images/achievements.png" alt="成就页按分类和稀有度展示独立勋章"></a></td><td><a href="docs/images/shop.png"><img src="docs/images/shop.png" alt="商店里用立体键帽试玩特效"></a></td></tr>
-<tr><td><strong>成就</strong>　108 组多阶段成就记录速度、准确度与坚持（无限轮回阶段改为无通胀声望奖励）。按类别或稀有度查看下一项目标。</td><td><strong>商店</strong>　共 94 件商品：30 款按键特效、30 把键盘工坊、12 套实录音色、7 款手部材质、7 款桌面主题、6 款动态段位框与 2 款连胜保护卡。</td></tr>
+<tr><td><strong>成就</strong>　108 组多阶段成就记录速度、准确度与坚持（无限轮回阶段改为无通胀声望奖励）。按类别或稀有度查看下一项目标。</td><td><strong>商店</strong>　共 188 件商品，含 60 款按键特效、60 把键盘、24 套音色、14 款手部材质、14 款桌面主题、12 款动态段位框和 4 款道具。点击「只看新品」可筛选新增的 94 件商品。</td></tr>
 </table>
 
 <details>
@@ -76,11 +76,11 @@
 
 [![设置页的自建云同步、设备列表和偏好设置](docs/images/settings.png)](docs/images/settings.png)
 
-默认只在本机保存数据。需要在家和办公室接着练时，可以在自己的 Windows 服务器上运行 [stealth-type-server.exe](https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-server.exe)（与桌面端对齐至 `1.3.1`）。桌面端已内置 **SSH 加密隧道**，每台电脑通过 SSH 隧道连接自己的服务器，填入同一个服务令牌，并分别设置设备名称。
+默认只在本机保存数据。需要在家和办公室接着练时，可以在自己的 Windows 服务器上运行 [stealth-type-server.exe](https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-server.exe)（与桌面端对齐至 `1.4.0`）。桌面端已内置 **SSH 加密隧道**，每台电脑通过 SSH 隧道连接自己的服务器，填入同一个服务令牌，并分别设置设备名称。
 
 - **同步范围**　练习会话、逐键和完成行记录、签到、任务奖励、考试成绩、商品与装备。`sync_outbox` 仅在启用同步时入队，并在推送确认后自动清理；自定义词库文件需要另行复制。
 - **同步时机**　可以手动同步，也可以启用启动同步、完成练习同步和每分钟增量同步。桌面程序关闭后不再运行，离线练习记录会在下次同步时上传。
-- **隐私**　上传的练习事件包含题目、目标字符和实际输入。请只连接自己信任的服务器，妥善保管令牌和数据库备份。桌面客户端与服务端版本统一对齐为 `1.3.1`。
+- **隐私**　上传的练习事件包含题目、目标字符和实际输入。请只连接自己信任的服务器，妥善保管令牌和数据库备份。桌面客户端与服务端版本统一对齐为 `1.4.0`。
 
 [部署与连接指南 →](sync-server/deploy/README.md)　·　[事件格式与合并规则 →](shared/contract.md)
 
@@ -100,7 +100,7 @@
 
 ## 可选扩展 · 在 VS Code 里练习
 
-如果平时写代码，可以安装 [Windows x64 扩展](https://github.com/GZ2z2z/stealth-type/releases/download/v0.6.2/stealth-type-win32-x64-0.6.2.vsix)（当前扩展包版本 `0.6.2`，与桌面端 `v1.3.1` 共享本地数据目录与事件协议）。在扩展面板的「…」菜单选择「从 VSIX 安装」。Windows 安装包已包含桌面程序，点击状态栏的 **ST** 即可打开。手动指定路径时，将 `stealthType.monitorPath` 指向可执行文件。
+如果平时写代码，可以安装 [Windows x64 扩展](https://github.com/GZ2z2z/stealth-type/releases/download/v0.6.2/stealth-type-win32-x64-0.6.2.vsix)（当前扩展包版本 `0.6.2`，与桌面端 `v1.4.0` 共享本地数据目录与事件协议）。在扩展面板的「…」菜单选择「从 VSIX 安装」。Windows 安装包已包含桌面程序，点击状态栏的 **ST** 即可打开。手动指定路径时，将 `stealthType.monitorPath` 指向可执行文件。
 
 练习内容以两行注释样式显示，使用编辑器装饰绘制，不写入源文件，并采用洗牌袋轮换避免小词库连续重复。绿色表示一次正确，黄色表示纠正过，红色表示需要退格重打。若检测到 VSCodeVim / Neovim 等扩展占用了 `type` 命令，扩展会友好提示并安全清理状态而不会崩溃。练习结束后，桌面端会把这一组计入同一份历史。
 

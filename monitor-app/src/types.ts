@@ -206,6 +206,7 @@ export type HintMode = 'always' | 'smart' | 'off';
 export type SpeedUnit = 'cpm' | 'wpm';
 
 export type SoundProfile =
+  | (typeof import('./atelier').sounds)[number]['id']
   | 'thock'
   | 'click'
   | 'soft'
@@ -220,6 +221,7 @@ export type SoundProfile =
   | 'prism';
 
 export type KeyEffectId =
+  | (typeof import('./atelier').effects)[number]['id']
   | 'none'
   | 'soft_glow'
   | 'paper_puff'
@@ -254,6 +256,7 @@ export type KeyEffectId =
 export type KeyboardStyleFamily = '2d' | '3d' | 'mechanical' | 'membrane' | 'aluminum';
 
 export type KeyboardStyleId =
+  | (typeof import('./atelier').boards)[number]['id']
   // 2D (6)
   | 'kbd_2d_paper'
   | 'kbd_2d_blueprint'
@@ -299,6 +302,7 @@ export interface JumpIntent {
 }
 
 export type HandMaterialId =
+  | (typeof import('./atelier').hands)[number]['id']
   | 'frost'
   | 'aurora'
   | 'ember'
@@ -308,6 +312,7 @@ export type HandMaterialId =
   | 'cobalt_neon';
 
 export type DeskThemeId =
+  | (typeof import('./atelier').desks)[number]['id']
   | 'porcelain'
   | 'matcha'
   | 'graphite'
@@ -317,6 +322,7 @@ export type DeskThemeId =
   | 'sakura';
 
 export type RankFrameId =
+  | (typeof import('./atelier').frames)[number]['id']
   | 'default'
   | 'ember_ring'
   | 'teal_prism'
