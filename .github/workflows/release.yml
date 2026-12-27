@@ -76,13 +76,16 @@ jobs:
           if ($pkgVersion -ne $tagVersion -or $tauriVersion -ne $tagVersion -or $cargoVersion -ne $tagVersion) {
             throw "Version mismatch detected between Git tag ($tagVersion) and desktop manifests."
           }
+          $PSNativeCommandUseErrorActionPreference = $false
           gh release view "${{ github.ref_name }}" -R "${{ github.repository }}" --json assets --jq '.assets[].name' 2>$null | Out-File -FilePath "$env:RUNNER_TEMP\existing-assets.txt" -Encoding utf8
+          $global:LASTEXITCODE = 0
           if ((Test-Path "$env:RUNNER_TEMP\existing-assets.txt") -and (Select-String -Path "$env:RUNNER_TEMP\existing-assets.txt" -Pattern '^latest\.json$' -Quiet)) {
             Write-Host "Release already published (likely via local release.ps1); skipping duplicate CI build."
             "exists=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           } else {
             "exists=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
+          exit 0
 
       - name: Install frontend dependencies
         if: steps.check_release.outputs.exists != 'true'
