@@ -176,25 +176,6 @@ export class SoundEngine {
     }
   }
 
-  private ensureRunningContext(): AudioContext | null {
-    if (!this.enabled || this.volume <= 0) {
-      return null;
-    }
-    const ctx = this.createOrGetContext();
-    if (!ctx) return null;
-    if (ctx.state !== 'running') {
-      if (ctx.state === 'suspended' && !this.resuming) {
-        this.resuming = true;
-        void ctx.resume().catch(() => {}).finally(() => {
-          this.resuming = false;
-        });
-      }
-      // Do not schedule into a suspended timeline (prevents stale bursts on resume)
-      return null;
-    }
-    return ctx;
-  }
-
   private channelNodes = new Map<Channel, GainNode>();
   private mix = { keys: 1, feedback: 1, ui: 1, reward: 1 };
   private lastReward = -Infinity;
@@ -206,20 +187,63 @@ export class SoundEngine {
     }
   }
 
-  private play(ch: Channel, render: (ctx: AudioContext, out: GainNode) => void) {
+  private play(ch: Channel, render: (ctx: AudioContext, out: GainNode, at: number) => void) {
     if (!this.mix[ch] || (typeof document !== 'undefined' && document.hidden)) return;
-    const ctx = this.ensureRunningContext();
+    if (!this.enabled || this.volume <= 0) return;
+    const ctx = this.createOrGetContext();
     if (!ctx) return;
-    try {
+
+    const getBus = (runningCtx: AudioContext): GainNode => {
       let bus = this.channelNodes.get(ch);
       if (!bus) {
-        bus = ctx.createGain();
-        bus.gain.setValueAtTime(this.mix[ch], ctx.currentTime);
-        bus.connect(this.getOutputNode(ctx));
+        bus = runningCtx.createGain();
+        bus.gain.setValueAtTime(this.mix[ch], runningCtx.currentTime);
+        bus.connect(this.getOutputNode(runningCtx));
         this.channelNodes.set(ch, bus);
       }
-      render(ctx, bus);
-    } catch { /* Audio device changes must never interrupt input. */ }
+      return bus;
+    };
+
+    if (ctx.state === 'running') {
+      try {
+        render(ctx, getBus(ctx), ctx.currentTime);
+      } catch { /* Audio device changes must never interrupt input. */ }
+      return;
+    }
+
+    if (ctx.state === 'suspended') {
+      const requestedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const canResume = !this.resuming;
+      if (canResume) {
+        this.resuming = true;
+      }
+      // Schedule the very first keystroke cleanly once resume settles within 80ms
+      // so launch / Alt-Tab return never silently drops the first hit.
+      void ctx
+        .resume()
+        .then(() => {
+          const elapsed =
+            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - requestedAt;
+          if (
+            elapsed <= 80 &&
+            this.enabled &&
+            this.volume > 0 &&
+            this.mix[ch] > 0 &&
+            ctx.state === 'running' &&
+            (typeof document === 'undefined' || !document.hidden)
+          ) {
+            try {
+              render(ctx, getBus(ctx), ctx.currentTime + 0.005);
+            } catch { /* Ignore audio scheduling failures */ }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (canResume) {
+            this.resuming = false;
+          }
+        });
+    }
   }
 
   private impact(ctx: AudioContext, out: GainNode, at: number, hz: number, end: number,
@@ -258,6 +282,8 @@ export class SoundEngine {
   private held = new Map<string, { bank: number; pitch: number; time: number }>();
   private lastSlot = -1;
   private audition: AudioBufferSourceNode[] = [];
+  private activeVoices: Array<{ src: AudioBufferSourceNode; gain: GainNode | null }> = [];
+  private static readonly MAX_VOICES = 16;
 
   /** Each bank contains 16 independent 100 ms slots, including silent tails. */
   public setKeyboardSamples(buffer: AudioBuffer) {
@@ -270,16 +296,57 @@ export class SoundEngine {
   private sample(ctx: AudioContext, out: GainNode, bank: number, slot: number,
                  pitch: number, at: number, preview = false) {
     if (!this.keyboard) return;
+    // Cap concurrent sample voices so extreme bursts never clip or starve AudioContext.
+    while (this.activeVoices.length >= SoundEngine.MAX_VOICES) {
+      const oldest = this.activeVoices.shift();
+      if (!oldest) break;
+      try {
+        oldest.src.stop();
+      } catch { /* Already ended */ }
+      try {
+        oldest.gain?.disconnect();
+      } catch { /* Ignore */ }
+    }
+
     const src = ctx.createBufferSource();
     src.buffer = this.keyboard;
     src.playbackRate.value = pitch;
-    src.connect(out);
-    src.start(at, (bank * 16 + slot) / 10, .1);
+
+    const clipDur = 0.1;
+    const realDur = clipDur / Math.max(0.5, pitch);
+    const fadeStart = at + Math.max(0.01, realDur - 0.005);
+    let voiceGain: GainNode | null = null;
+    if (typeof ctx.createGain === 'function') {
+      voiceGain = ctx.createGain();
+      voiceGain.gain.setValueAtTime(1, at);
+      voiceGain.gain.setValueAtTime(1, fadeStart);
+      voiceGain.gain.linearRampToValueAtTime(0.0001, at + realDur);
+      src.connect(voiceGain);
+      voiceGain.connect(out);
+    } else {
+      src.connect(out);
+    }
+
+    const entry = { src, gain: voiceGain };
+    this.activeVoices.push(entry);
+    src.onended = () => {
+      const vIdx = this.activeVoices.indexOf(entry);
+      if (vIdx !== -1) this.activeVoices.splice(vIdx, 1);
+      if (preview) {
+        const aIdx = this.audition.indexOf(src);
+        if (aIdx !== -1) this.audition.splice(aIdx, 1);
+      }
+      try {
+        voiceGain?.disconnect();
+      } catch { /* Ignore */ }
+    };
+
+    src.start(at, (bank * 16 + slot) / 10, clipDur);
     if (preview) this.audition.push(src);
   }
 
   private stroke(ctx: AudioContext, out: GainNode, code: string, profile: SoundProfile,
-                 hold: boolean, delay = 0, preview = false) {
+                 hold: boolean, baseAt: number, delay = 0, preview = false, flowLift = 0) {
     if (!this.keyboard) return;
     const bank = ALL_SOUND_PROFILES.indexOf(profile);
     const first = code === 'Space' ? 6 : code === 'Backspace' ? 8 :
@@ -290,24 +357,25 @@ export class SoundEngine {
     this.lastSlot = slot;
     // A key keeps a small individual pitch bias even as its sample changes.
     const bias = ((code.charCodeAt(code.length - 1) || 0) % 9 - 4) * .009;
-    const pitch = (code.startsWith('Shift') ? .91 : 1) + bias + (Math.random() - .5) * .024;
-    const time = ctx.currentTime + delay;
+    const pitch = (code.startsWith('Shift') ? .91 : 1) + bias + flowLift + (Math.random() - .5) * .024;
+    const time = baseAt + delay;
     this.sample(ctx, out, bank, slot, pitch, time, preview);
     if (hold) this.held.set(code, { bank, pitch, time });
     else this.sample(ctx, out, bank, 12 + slot % 4, pitch, time + .056 + Math.random() * .038, preview);
   }
 
-  public playKeyClick(code = 'KeyA', hold = false) {
-    this.play('keys', (ctx, out) => this.stroke(ctx, out, code, this.profile, hold));
+  public playKeyClick(code = 'KeyA', hold = false, flowLevel = 0) {
+    const flowLift = Math.max(0, Math.min(3, flowLevel)) * 0.008;
+    this.play('keys', (ctx, out, at) => this.stroke(ctx, out, code, this.profile, hold, at, 0, false, flowLift));
   }
 
   public releaseKey(code: string) {
     const press = this.held.get(code);
     if (!press) return;
     this.held.delete(code);
-    this.play('keys', (ctx, out) => {
+    this.play('keys', (ctx, out, at) => {
       const slot = 12 + Math.floor(Math.random() * 4);
-      this.sample(ctx, out, press.bank, slot, press.pitch, Math.max(ctx.currentTime, press.time + .024));
+      this.sample(ctx, out, press.bank, slot, press.pitch, Math.max(at, press.time + .024));
     });
   }
 
@@ -317,44 +385,48 @@ export class SoundEngine {
   }
 
   private stopPreview() {
-    for (const src of this.audition) src.stop();
+    const prev = this.audition;
     this.audition = [];
+    for (const src of prev) {
+      try {
+        src.stop();
+      } catch { /* Already stopped */ }
+    }
   }
 
   public preview(profile: string) {
     this.stopPreview();
-    this.play('keys', (ctx, out) => {
+    this.play('keys', (ctx, out, at) => {
       const pack = normalizeSoundProfile(profile);
       ['KeyF', 'KeyJ', 'KeyD', 'Space', 'Backspace', 'Enter'].forEach((code, i) => {
-        this.stroke(ctx, out, code, pack, false, [0, .128, .221, .372, .566, .75][i], true);
+        this.stroke(ctx, out, code, pack, false, at, [0, .128, .221, .372, .566, .75][i], true);
       });
     });
   }
 
   public playErrorThud() {
-    this.play('feedback',(c,o) => {
-      this.strike(c,o,c.currentTime,480,.21);
-      this.impact(c,o,c.currentTime,134,88,74,.085);
+    this.play('feedback',(c,o,at) => {
+      this.strike(c,o,at,480,.21);
+      this.impact(c,o,at,134,88,74,.085);
     });
   }
   public playLineComplete() {
-    this.play('feedback',(c,o) => {
-      this.impact(c,o,c.currentTime,525,700,90,.15);
-      this.impact(c,o,c.currentTime+.046,1050,1060,164,.095);
+    this.play('feedback',(c,o,at) => {
+      this.impact(c,o,at,525,700,90,.15);
+      this.impact(c,o,at+.046,1050,1060,164,.095);
     });
   }
   public page(tab: NavTab) {
-    this.play('ui',(c,o) => {
+    this.play('ui',(c,o,at) => {
       const [a,b,delay] = pages[tab];
-      this.strike(c,o,c.currentTime,a*3,.19);
-      this.impact(c,o,c.currentTime,a,a*.77,67,.145,'triangle');
-      this.impact(c,o,c.currentTime+delay*.001,b,b*1.02,110,.095);
+      this.strike(c,o,at,a*3,.19);
+      this.impact(c,o,at,a,a*.77,67,.145,'triangle');
+      this.impact(c,o,at+delay*.001,b,b*1.02,110,.095);
     });
   }
   public award(quality: Quality) {
-    this.play('reward',(c,o) => {
+    this.play('reward',(c,o,at) => {
       const tier = qualityOrder.indexOf(quality);
-      const at = c.currentTime;
       this.impact(c,o,at,295,118,215,.21);
       this.strike(c,o,at,2680,.28);
       for (let i=0; i<=tier+1; i++) {
@@ -375,8 +447,7 @@ export class SoundEngine {
       equip:['reward',315,545,118,790]
     };
     const [ch,a,b,d,echo] = bank[id];
-    this.play(ch,(c,o) => {
-      const at = c.currentTime;
+    this.play(ch,(c,o,at) => {
       if (id==='claim' && at-this.lastReward < .22) return;
       if (id==='claim') this.lastReward = at;
       this.impact(c,o,at,a,b,d,id==='tap' ? .09 : .17,'triangle');

@@ -98,13 +98,17 @@ async fn get_wordbank_stats(state: State<'_, AppState>) -> Result<stats::Wordban
 #[tauri::command]
 async fn get_sessions(
     state: State<'_, AppState>,
-    limit: u32,
-    offset: u32,
+    limit: i64,
+    offset: i64,
+    source: Option<String>,
+    bank_id: Option<String>,
 ) -> Result<Vec<stats::SessionSummaryRow>, String> {
     let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || stats::get_sessions(&db, limit, offset))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        stats::get_sessions(&db, limit, offset, source.as_deref(), bank_id.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

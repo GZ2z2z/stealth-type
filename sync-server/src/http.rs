@@ -2,6 +2,7 @@ use crate::db::{PushOutcome, PushRequest, SyncDb};
 use crate::DailyLogger;
 use chrono::Utc;
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +18,76 @@ pub const MAX_EVENTS_PER_BATCH: usize = 10_000;
 pub const DEFAULT_PULL_LIMIT: usize = 2_000;
 pub const MIN_PULL_LIMIT: usize = 1;
 pub const MAX_PULL_LIMIT: usize = 5_000;
+const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(60);
+const AUTH_FAIL_BACKOFF_THRESHOLD: usize = 10;
+const AUTH_FAIL_LIMIT: usize = 20;
+
+struct AuthRateLimiter {
+    failures: Mutex<VecDeque<Instant>>,
+}
+
+impl AuthRateLimiter {
+    fn new() -> Self {
+        Self {
+            failures: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    fn prune(queue: &mut VecDeque<Instant>, now: Instant) {
+        while let Some(&front) = queue.front() {
+            if now.duration_since(front) >= AUTH_FAIL_WINDOW {
+                queue.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn is_limited(&self) -> Option<u64> {
+        let now = Instant::now();
+        let mut queue = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        Self::prune(&mut queue, now);
+        if queue.len() >= AUTH_FAIL_LIMIT {
+            let retry_after = queue
+                .front()
+                .map(|&oldest| AUTH_FAIL_WINDOW.saturating_sub(now.duration_since(oldest)).as_secs().max(1))
+                .unwrap_or(1);
+            Some(retry_after)
+        } else {
+            None
+        }
+    }
+
+    fn record_failure(&self) -> (usize, Option<u64>) {
+        let now = Instant::now();
+        let (count, retry_after) = {
+            let mut queue = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+            Self::prune(&mut queue, now);
+            queue.push_back(now);
+            let len = queue.len();
+            let retry = if len >= AUTH_FAIL_LIMIT {
+                queue
+                    .front()
+                    .map(|&oldest| AUTH_FAIL_WINDOW.saturating_sub(now.duration_since(oldest)).as_secs().max(1))
+                    .or(Some(1))
+            } else {
+                None
+            };
+            (len, retry)
+        };
+        if count > AUTH_FAIL_BACKOFF_THRESHOLD && retry_after.is_none() {
+            let excess = (count - AUTH_FAIL_BACKOFF_THRESHOLD) as u64;
+            let delay_ms = (excess * 50).min(500);
+            thread::sleep(Duration::from_millis(delay_ms));
+        }
+        (count, retry_after)
+    }
+
+    fn reset(&self) {
+        let mut queue = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        queue.clear();
+    }
+}
 
 pub struct ServerHandle {
     addr: SocketAddr,
@@ -86,6 +157,60 @@ fn check_bearer(headers: &[Header], expected_token: &str) -> bool {
         }
     }
     false
+}
+
+fn has_authorization_header(headers: &[Header]) -> bool {
+    headers
+        .iter()
+        .any(|h| h.field.equiv("Authorization") && !h.value.as_str().trim().is_empty())
+}
+
+fn respond_too_many_attempts(req: Request, retry_after_sec: u64) {
+    let mut resp = json_response(
+        429,
+        &json!({
+            "ok": false,
+            "error": "too_many_attempts",
+            "retryAfterSec": retry_after_sec
+        }),
+    );
+    if let Ok(hdr) = Header::from_bytes("Retry-After", retry_after_sec.to_string()) {
+        resp = resp.with_header(hdr);
+    }
+    let _ = req.respond(resp);
+}
+
+fn authorize_or_respond(
+    req: Request,
+    expected_token: &str,
+    auth_limiter: &AuthRateLimiter,
+    logger: &DailyLogger,
+    route_label: &str,
+) -> Option<Request> {
+    if let Some(retry_after) = auth_limiter.is_limited() {
+        logger.warn(&format!("429 rate limited on {}", route_label));
+        respond_too_many_attempts(req, retry_after);
+        return None;
+    }
+    if !check_bearer(req.headers(), expected_token) {
+        let (count, retry_after) = auth_limiter.record_failure();
+        if let Some(retry_after) = retry_after {
+            logger.warn(&format!(
+                "429 auth failure limit ({}) on {}",
+                count, route_label
+            ));
+            respond_too_many_attempts(req, retry_after);
+        } else {
+            logger.warn(&format!("401 unauthorized on {}", route_label));
+            let _ = req.respond(json_response(
+                401,
+                &json!({ "ok": false, "error": "unauthorized" }),
+            ));
+        }
+        return None;
+    }
+    auth_limiter.reset();
+    Some(req)
 }
 
 fn json_response(status: u16, body: &Value) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -195,6 +320,7 @@ pub fn start_server(
         .ok_or_else(|| "server address is not an IP socket".to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
     let started_at = Instant::now();
+    let auth_limiter = Arc::new(AuthRateLimiter::new());
 
     let mut workers = Vec::with_capacity(HTTP_WORKER_THREADS);
     for worker_idx in 0..HTTP_WORKER_THREADS {
@@ -203,6 +329,7 @@ pub fn start_server(
         let stop_bg = Arc::clone(&stop);
         let token_bg = token.clone();
         let logger_bg = Arc::clone(&logger);
+        let limiter_bg = Arc::clone(&auth_limiter);
 
         let handle = thread::Builder::new()
             .name(format!("sync-http-{}", worker_idx))
@@ -213,7 +340,7 @@ pub fn start_server(
                         Ok(None) => continue,
                         Err(_) => break,
                     };
-                    handle_request(req, &db_bg, &token_bg, started_at, &logger_bg);
+                    handle_request(req, &db_bg, &token_bg, started_at, &logger_bg, &limiter_bg);
                 }
             })
             .map_err(|e| format!("failed to spawn HTTP worker {}: {}", worker_idx, e))?;
@@ -234,6 +361,7 @@ fn handle_request(
     expected_token: &str,
     started_at: Instant,
     logger: &DailyLogger,
+    auth_limiter: &AuthRateLimiter,
 ) {
     if has_non_empty_origin(req.headers()) {
         logger.warn(&format!("403 forbidden origin on {} {}", req.method(), req.url()));
@@ -257,14 +385,43 @@ fn handle_request(
                 ));
                 return;
             }
-            let authenticated = check_bearer(req.headers(), expected_token);
+            let has_auth = has_authorization_header(req.headers());
+            let authenticated = if has_auth {
+                if auth_limiter.is_limited().is_some() {
+                    false
+                } else if check_bearer(req.headers(), expected_token) {
+                    auth_limiter.reset();
+                    true
+                } else {
+                    let _ = auth_limiter.record_failure();
+                    false
+                }
+            } else {
+                false
+            };
+
+            if !authenticated {
+                let body = json!({
+                    "ok": true,
+                    "version": SERVER_VERSION,
+                    "uptimeSec": started_at.elapsed().as_secs(),
+                    "authenticated": false,
+                    "totalEvents": 0,
+                    "devicesCount": 0,
+                    "resetEpoch": 0,
+                    "serverTimeMs": Utc::now().timestamp_millis()
+                });
+                let _ = req.respond(json_response(200, &body));
+                return;
+            }
+
             match db.health_stats() {
                 Ok(stats) => {
                     let body = json!({
                         "ok": true,
                         "version": SERVER_VERSION,
                         "uptimeSec": started_at.elapsed().as_secs(),
-                        "authenticated": authenticated,
+                        "authenticated": true,
                         "totalEvents": stats.total_events,
                         "devicesCount": stats.devices_count,
                         "resetEpoch": stats.reset_epoch,
@@ -289,14 +446,16 @@ fn handle_request(
                 ));
                 return;
             }
-            if !check_bearer(req.headers(), expected_token) {
-                logger.warn("401 unauthorized on POST /api/v1/sync/push");
-                let _ = req.respond(json_response(
-                    401,
-                    &json!({ "ok": false, "error": "unauthorized" }),
-                ));
-                return;
-            }
+            req = match authorize_or_respond(
+                req,
+                expected_token,
+                auth_limiter,
+                logger,
+                "POST /api/v1/sync/push",
+            ) {
+                Some(r) => r,
+                None => return,
+            };
             let body = match read_bounded_body(&mut req) {
                 Ok(b) => b,
                 Err((status, payload)) => {
@@ -339,7 +498,10 @@ fn handle_request(
 
             let now_ms = Utc::now().timestamp_millis();
             match db.push_sync(&push_req, now_ms) {
-                Ok(PushOutcome::EpochMismatch { server_reset_epoch }) => {
+                Ok(PushOutcome::EpochMismatch {
+                    server_reset_epoch,
+                    server_growth_started_at,
+                }) => {
                     logger.info(&format!(
                         "push epoch_mismatch device={} clientEpoch={} serverEpoch={}",
                         push_req.device_id.trim(),
@@ -351,7 +513,8 @@ fn handle_request(
                         &json!({
                             "ok": false,
                             "error": "epoch_mismatch",
-                            "serverResetEpoch": server_reset_epoch
+                            "serverResetEpoch": server_reset_epoch,
+                            "serverGrowthStartedAt": server_growth_started_at
                         }),
                     ));
                 }
@@ -393,14 +556,16 @@ fn handle_request(
                 ));
                 return;
             }
-            if !check_bearer(req.headers(), expected_token) {
-                logger.warn("401 unauthorized on GET /api/v1/sync/pull");
-                let _ = req.respond(json_response(
-                    401,
-                    &json!({ "ok": false, "error": "unauthorized" }),
-                ));
-                return;
-            }
+            req = match authorize_or_respond(
+                req,
+                expected_token,
+                auth_limiter,
+                logger,
+                "GET /api/v1/sync/pull",
+            ) {
+                Some(r) => r,
+                None => return,
+            };
             let (since, limit) = match parse_pull_query(query) {
                 Ok(v) => v,
                 Err(msg) => {
@@ -452,14 +617,16 @@ fn handle_request(
                 ));
                 return;
             }
-            if !check_bearer(req.headers(), expected_token) {
-                logger.warn("401 unauthorized on GET /api/v1/devices");
-                let _ = req.respond(json_response(
-                    401,
-                    &json!({ "ok": false, "error": "unauthorized" }),
-                ));
-                return;
-            }
+            req = match authorize_or_respond(
+                req,
+                expected_token,
+                auth_limiter,
+                logger,
+                "GET /api/v1/devices",
+            ) {
+                Some(r) => r,
+                None => return,
+            };
             match db.list_devices() {
                 Ok(devices) => {
                     let _ = req.respond(json_response(
@@ -484,14 +651,16 @@ fn handle_request(
                 ));
                 return;
             }
-            if !check_bearer(req.headers(), expected_token) {
-                logger.warn("401 unauthorized on POST /api/v1/reset");
-                let _ = req.respond(json_response(
-                    401,
-                    &json!({ "ok": false, "error": "unauthorized" }),
-                ));
-                return;
-            }
+            req = match authorize_or_respond(
+                req,
+                expected_token,
+                auth_limiter,
+                logger,
+                "POST /api/v1/reset",
+            ) {
+                Some(r) => r,
+                None => return,
+            };
             if let Err((status, payload)) = read_bounded_body(&mut req) {
                 let _ = req.respond(json_response(status, &payload));
                 return;
@@ -1087,6 +1256,7 @@ mod tests {
         assert_eq!(st, 409);
         assert_eq!(conflict["error"], "epoch_mismatch");
         assert_eq!(conflict["serverResetEpoch"], 3);
+        assert!(conflict["serverGrowthStartedAt"].as_i64().unwrap_or(0) > 0);
 
         // Verify rotating daily log file exists and NEVER contains the raw Bearer token
         let log_entries: Vec<_> = std::fs::read_dir(srv.temp_dir.join("logs"))
@@ -1244,5 +1414,63 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    #[test]
+    fn health_hides_counts_when_unauthenticated_and_auth_rate_limits_bruteforce() {
+        let srv = spawn_test_server();
+        let addr = srv.handle.addr();
+        let auth = auth_header(&srv.token);
+
+        // Push 1 event so DB is non-empty
+        let push = serde_json::to_vec(&json!({
+            "deviceId": "dev-secret",
+            "deviceName": "Private-PC",
+            "resetEpoch": 0,
+            "events": [make_event("e-priv", 0)]
+        }))
+        .unwrap();
+        let (st, _) = send_http(addr, "POST", "/api/v1/sync/push", &[("Authorization", &auth)], &push);
+        assert_eq!(st, 200);
+
+        // Unauthenticated health must zero sensitive counts
+        let (st, unauth_health) = send_http(addr, "GET", "/api/v1/health", &[], &[]);
+        assert_eq!(st, 200);
+        assert_eq!(unauth_health["authenticated"], false);
+        assert_eq!(unauth_health["totalEvents"], 0);
+        assert_eq!(unauth_health["devicesCount"], 0);
+        assert_eq!(unauth_health["resetEpoch"], 0);
+
+        // Authenticated health exposes real counts
+        let (st, auth_health) = send_http(
+            addr,
+            "GET",
+            "/api/v1/health",
+            &[("Authorization", &auth)],
+            &[],
+        );
+        assert_eq!(st, 200);
+        assert_eq!(auth_health["authenticated"], true);
+        assert_eq!(auth_health["totalEvents"], 1);
+        assert_eq!(auth_health["devicesCount"], 1);
+
+        // Rapid failed auth attempts trigger 429
+        let mut saw_429 = false;
+        for _ in 0..25 {
+            let (st, body) = send_http(
+                addr,
+                "GET",
+                "/api/v1/devices",
+                &[("Authorization", "Bearer bad-guess")],
+                &[],
+            );
+            if st == 429 {
+                assert_eq!(body["error"], "too_many_attempts");
+                saw_429 = true;
+                break;
+            }
+            assert_eq!(st, 401);
+        }
+        assert!(saw_429, "expected brute-force 401s to trigger 429 rate limit");
     }
 }

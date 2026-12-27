@@ -191,3 +191,53 @@ test('readRecentJsonlLines tails large UTF-8 JSONL safely and analyzeWeaknesses 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('SRS splits consecutive reduplicated single Hanzi tokens and enforces idx span continuity', () => {
+  const pushSyllable = (out: any[], lineId: string, startIdx: number, token: string, keys: string, missFirst = false) => {
+    for (let i = 0; i < keys.length; i++) {
+      if (i === 0 && missFirst) {
+        out.push({ type: 'keystroke', sessionId: 's1', lineId, idx: startIdx + i, expected: keys[i], correct: false, wasCorrected: false, finger: '左1', tokenText: token, latencyMs: 120 });
+        out.push({ type: 'keystroke', sessionId: 's1', lineId, idx: startIdx + i, expected: keys[i], correct: true, wasCorrected: true, finger: '左1', tokenText: token, latencyMs: 120 });
+      } else {
+        out.push({ type: 'keystroke', sessionId: 's1', lineId, idx: startIdx + i, expected: keys[i], correct: true, wasCorrected: false, finger: '左1', tokenText: token, latencyMs: 120 });
+      }
+    }
+  };
+
+  // 1) '轻' missed once, then clean '轻轻' counts as +2 clean occurrences (streak = 2, not 1!)
+  const qingEvents: any[] = [];
+  pushSyllable(qingEvents, 'l1', 0, '轻', 'qing', true);
+  qingEvents.push({ type: 'line_complete' });
+  pushSyllable(qingEvents, 'l2', 0, '轻', 'qing', false);
+  pushSyllable(qingEvents, 'l2', 4, '轻', 'qing', false);
+  qingEvents.push({ type: 'line_complete' });
+
+  const pq1 = analyzeWeaknessesFromEvents(qingEvents);
+  assert.equal(pq1.weakWords.find((w) => w.text === '轻')?.cleanStreak, 2);
+
+  // One more clean '轻' graduates it (total streak = 3)
+  pushSyllable(qingEvents, 'l3', 0, '轻', 'qing', false);
+  const pq2 = analyzeWeaknessesFromEvents(qingEvents);
+  assert.equal(pq2.graduatedCount, 1);
+  assert.equal(pq2.weakWords.some((w) => w.text === '轻'), false);
+
+  // 2) '慢慢' where first '慢' had an error and second '慢' was clean -> streak = 1
+  const manEvents: any[] = [];
+  pushSyllable(manEvents, 'l1', 0, '慢', 'man', true);
+  pushSyllable(manEvents, 'l1', 3, '慢', 'man', false);
+  const pm = analyzeWeaknessesFromEvents(manEvents);
+  assert.equal(pm.weakWords.find((w) => w.text === '慢')?.cleanStreak, 1);
+
+  // 3) Single '南' ('nan') has repeating initial 'n' internally -> must NOT falsely split
+  const nanEvents: any[] = [];
+  pushSyllable(nanEvents, 'l1', 0, '南', 'nan', true);
+  const pn = analyzeWeaknessesFromEvents(nanEvents);
+  assert.equal(pn.weakWords.find((w) => w.text === '南')?.cleanStreak, 0);
+
+  // 4) Non-contiguous identical tokens on the same line (idx 0..2 and idx 10..12) must NOT merge
+  const gapEvents: any[] = [];
+  pushSyllable(gapEvents, 'l1', 0, '南', 'nan', true);
+  pushSyllable(gapEvents, 'l1', 10, '南', 'nan', false);
+  const pg = analyzeWeaknessesFromEvents(gapEvents);
+  assert.equal(pg.weakWords.find((w) => w.text === '南')?.cleanStreak, 1);
+});

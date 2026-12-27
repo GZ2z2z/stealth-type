@@ -763,6 +763,15 @@ export type KeyHeatTier = 'empty' | 'good' | 'info' | 'warn' | 'bad' | 'severe';
 
 export type HeatmapMetric = 'errorRate' | 'latency' | 'drag';
 
+export function computeKeyDragScore(stat: {
+  errorRate: number;
+  relativeLatencyRatio?: number;
+}): number {
+  const errRate = Math.max(0, safeFinite(stat.errorRate, 0));
+  const ratio = Math.max(0, safeFinite(stat.relativeLatencyRatio ?? 0, 0));
+  return Math.round((140 * errRate + 80 * Math.max(0, ratio - 1)) * 10) / 10;
+}
+
 export function getKeyHeatTier(
   stat: MergedKeyStat,
   metric: HeatmapMetric
@@ -777,10 +786,14 @@ export function getKeyHeatTier(
     return 'severe';
   }
   if (metric === 'drag') {
-    if (!stat.hasLatency || stat.relRatio <= 0) return 'empty';
-    if (stat.relRatio <= 1.0) return 'good';
-    if (stat.relRatio <= 1.25) return 'info';
-    if (stat.relRatio <= 1.6) return 'warn';
+    if (!stat.hasLatency && stat.errRate <= 0) return 'empty';
+    const score = computeKeyDragScore({
+      errorRate: stat.errRate,
+      relativeLatencyRatio: stat.relRatio
+    });
+    if (score <= 0) return 'good';
+    if (score <= 12) return 'info';
+    if (score <= 25) return 'warn';
     return 'severe';
   }
   if (!stat.hasLatency) {

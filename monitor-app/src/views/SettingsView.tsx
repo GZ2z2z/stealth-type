@@ -398,7 +398,7 @@ export function SettingsView({
         <div>
           <h1 className="page-title">云端同步与设置</h1>
           <p className="page-sub">
-            通过 OpenSSH 隧道直连 Windows 自建 `stealth-type-server.exe`，多机增量同步打字与成长档案
+            通过 OpenSSH 隧道直连 Windows 自建 <code>stealth-type-server.exe</code>，多机增量同步打字与成长档案
           </p>
         </div>
         {notice && (
@@ -513,7 +513,7 @@ export function SettingsView({
               onBlur={() => void saveSyncDraft(syncDraft, true)}
             />
             <span className="sync-field-hint">
-              推荐复用 OpenSSH 本地转发 `ssh -N -L 37890:127.0.0.1:37890 user@host`，无需公网端口或域名
+              推荐复用 OpenSSH 本地转发 <code>ssh -N -L 37890:127.0.0.1:37890 user@host</code>，无需公网端口或域名
             </span>
           </div>
 
@@ -710,6 +710,7 @@ export function SettingsView({
             <label htmlFor={sshHostId}>SSH 服务器地址</label>
             <input
               id={sshHostId}
+              className="text-input mono"
               type="text"
               placeholder="例如 example.com 或公网 IP"
               value={sshDraft.host}
@@ -721,6 +722,7 @@ export function SettingsView({
             <label htmlFor={sshPortId}>SSH 端口</label>
             <input
               id={sshPortId}
+              className="text-input mono"
               type="number"
               min={1}
               max={65535}
@@ -735,6 +737,7 @@ export function SettingsView({
             <label htmlFor={sshUserId}>SSH 用户名</label>
             <input
               id={sshUserId}
+              className="text-input mono"
               type="text"
               placeholder="例如 sync"
               value={sshDraft.username}
@@ -746,6 +749,7 @@ export function SettingsView({
             <label htmlFor={sshKeyId}>私钥路径（可选，留空使用系统默认密钥 / ssh-agent）</label>
             <input
               id={sshKeyId}
+              className="text-input mono"
               type="text"
               placeholder="例如 C:\\Users\\你的用户名\\.ssh\\id_ed25519"
               value={sshDraft.identityFile}
@@ -757,6 +761,7 @@ export function SettingsView({
             <label htmlFor={sshLocalPortId}>本地监听端口</label>
             <input
               id={sshLocalPortId}
+              className="text-input mono"
               type="number"
               min={1}
               max={65535}
@@ -771,6 +776,7 @@ export function SettingsView({
             <label htmlFor={sshRemoteHostId}>远端目标主机</label>
             <input
               id={sshRemoteHostId}
+              className="text-input mono"
               type="text"
               value={sshDraft.remoteHost}
               disabled={isPreview}
@@ -781,6 +787,7 @@ export function SettingsView({
             <label htmlFor={sshRemotePortId}>远端目标端口</label>
             <input
               id={sshRemotePortId}
+              className="text-input mono"
               type="number"
               min={1}
               max={65535}
@@ -1127,26 +1134,45 @@ export function SettingsView({
           <div className="settings-row">
             <div className="settings-row-info">
               <div className="settings-row-label">清空历史数据</div>
-              <div className="settings-row-desc">同时清空 stats.db、events.jsonl 与自动强化进度，无法撤销</div>
+              <div className="settings-row-desc">
+                清空历史、会话、签到、任务、考试与 RP（保留已购外观），无法撤销
+              </div>
             </div>
             {confirmClear ? (
-              <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={busy === 'clear'}
-                  onClick={() => setConfirmClear(false)}
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="btn-danger btn-danger-solid"
-                  disabled={busy === 'clear'}
-                  onClick={() => void handleClear()}
-                >
-                  {busy === 'clear' ? '清空中…' : '确认清空'}
-                </button>
+              <div className="inline-alert is-error" role="alertdialog" aria-label="确认清空历史数据" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 10, maxWidth: 440, margin: 0 }}>
+                <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                  <strong>开启云同步时将同步影响所有已连接设备。</strong>
+                  <div>• 将删除：历史记录、会话明细、签到进度、任务进度、段位考试记录、段位分 RP（余额将清零）。</div>
+                  <div>• 将保留：已购外观与装备（新赚取的键力积分立即可用）。</div>
+                  <div style={{ marginTop: 2, opacity: 0.9 }}>建议在执行清空前先备份数据库。</div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={busy !== null}
+                    onClick={() => void handleBackup()}
+                  >
+                    <Database size={14} aria-hidden="true" />
+                    先备份数据库
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={busy === 'clear'}
+                    onClick={() => setConfirmClear(false)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-danger btn-danger-solid"
+                    disabled={busy === 'clear'}
+                    onClick={() => void handleClear()}
+                  >
+                    {busy === 'clear' ? '清空中…' : '确认清空'}
+                  </button>
+                </div>
               </div>
             ) : (
               <button

@@ -44,74 +44,108 @@ export function computeAnchorLines(
 }
 
 export function applyLineDelta(promptLine: number, changes: LineChangeSpan[]): AnchorDeltaResult {
-  const inputLine = promptLine + 1;
-  let totalDelta = 0;
+  const initialPrompt = promptLine;
+  const initialInput = promptLine + 1;
+  let currentPrompt = promptLine;
 
   for (const change of changes) {
+    const currentInput = currentPrompt + 1;
     const removedLines = change.endLine - change.startLine + 1;
     const delta = change.newLineCount - removedLines;
     const startsAtCol0 = change.startCharacter === undefined || change.startCharacter === 0;
     const endsAtCol0 = change.endCharacter === undefined || change.endCharacter === 0;
     const deletesWholeLinesAbovePrompt =
-      change.startLine < promptLine &&
-      change.endLine === promptLine &&
+      change.startLine < currentPrompt &&
+      change.endLine === currentPrompt &&
       change.endCharacter === 0 &&
       startsAtCol0;
     const insertsAtPromptCol0 =
-      change.startLine === promptLine &&
-      change.endLine === promptLine &&
+      change.startLine === currentPrompt &&
+      change.endLine === currentPrompt &&
       change.startCharacter === 0 &&
       endsAtCol0 &&
       delta > 0;
 
-    if (deletesWholeLinesAbovePrompt) {
-      totalDelta += delta;
-      continue;
-    }
-
-    if (insertsAtPromptCol0) {
-      totalDelta += delta;
-      continue;
-    }
-
-    const overlapsAnchor = change.startLine <= inputLine && change.endLine >= promptLine;
-    if (overlapsAnchor) {
-      // Any multi-line deletion/merge or line-splitting insertion across the 2-line anchor block invalidates it
-      if (removedLines > 1 || delta !== 0) {
+    if (deletesWholeLinesAbovePrompt || insertsAtPromptCol0) {
+      currentPrompt += delta;
+      if (currentPrompt < 0) {
         return {
-          promptLine,
-          inputLine,
+          promptLine: initialPrompt,
+          inputLine: initialInput,
           invalidated: true
         };
       }
       continue;
     }
 
-    if (change.endLine < promptLine) {
-      totalDelta += delta;
+    const overlapsAnchor = change.startLine <= currentInput && change.endLine >= currentPrompt;
+    if (overlapsAnchor) {
+      // Any multi-line deletion/merge or line-splitting insertion across the 2-line anchor block invalidates it
+      if (removedLines > 1 || delta !== 0) {
+        return {
+          promptLine: initialPrompt,
+          inputLine: initialInput,
+          invalidated: true
+        };
+      }
+      continue;
+    }
+
+    if (change.endLine < currentPrompt) {
+      currentPrompt += delta;
+      if (currentPrompt < 0) {
+        return {
+          promptLine: initialPrompt,
+          inputLine: initialInput,
+          invalidated: true
+        };
+      }
     }
   }
 
-  const nextPrompt = promptLine + totalDelta;
-  if (nextPrompt < 0) {
+  if (currentPrompt < 0) {
     return {
-      promptLine,
-      inputLine,
+      promptLine: initialPrompt,
+      inputLine: initialInput,
       invalidated: true
     };
   }
   return {
-    promptLine: nextPrompt,
-    inputLine: nextPrompt + 1,
+    promptLine: currentPrompt,
+    inputLine: currentPrompt + 1,
     invalidated: false
   };
 }
 
 export function affectsAnchorLineContent(promptLine: number, changes: LineChangeSpan[]): boolean {
-  const inputLine = promptLine + 1;
+  let currentPrompt = promptLine;
   for (const change of changes) {
-    if (change.startLine <= inputLine && change.endLine >= promptLine) {
+    const currentInput = currentPrompt + 1;
+    const removedLines = change.endLine - change.startLine + 1;
+    const delta = change.newLineCount - removedLines;
+    const startsAtCol0 = change.startCharacter === undefined || change.startCharacter === 0;
+    const endsAtCol0 = change.endCharacter === undefined || change.endCharacter === 0;
+    const deletesWholeLinesAbovePrompt =
+      change.startLine < currentPrompt &&
+      change.endLine === currentPrompt &&
+      change.endCharacter === 0 &&
+      startsAtCol0;
+    const insertsAtPromptCol0 =
+      change.startLine === currentPrompt &&
+      change.endLine === currentPrompt &&
+      change.startCharacter === 0 &&
+      endsAtCol0 &&
+      delta > 0;
+
+    if (deletesWholeLinesAbovePrompt || insertsAtPromptCol0) {
+      currentPrompt += delta;
+      continue;
+    }
+    if (change.startLine <= currentInput && change.endLine >= currentPrompt) {
       return true;
+    }
+    if (change.endLine < currentPrompt) {
+      currentPrompt += delta;
     }
   }
   return false;

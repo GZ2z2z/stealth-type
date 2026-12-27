@@ -2,14 +2,21 @@ import { layoutNames, promptLayout } from '../typing/promptLayout';
 import { RankTrim } from '../components/RelicFrame';
 import { Sparks } from '../components/CollectionArt';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVisuals, setVisuals } from '../components/VisualControls';
 import {
   Award,
   Check,
   Flame,
   Hand,
+  Heart,
   LogOut,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
   RotateCcw,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   Trophy,
   Volume2,
@@ -39,14 +46,24 @@ import {
   resolveReleaseKeyIds
 } from '../typing/fingerMap';
 import { SessionEngine, type SessionSnapshot, type SessionSummary } from '../typing/sessionEngine';
-import { useMix, updateMix, playSwitch } from '../typing/mixer';
+import { soundMixer, useMix, updateMix, playSwitch } from '../typing/mixer';
 import { ALL_SOUND_PROFILES, SOUND_NAMES, sharedSoundEngine } from '../typing/soundEngine';
+import { estimateLineScaledXp, estimateSessionXp } from '../utils/analytics';
+import {
+  findSlowestSegment,
+  getGhostCharIndex,
+  getGhostEntry,
+  saveGhostEntry,
+  type SlowestSegment
+} from '../utils/ghostReplay';
 import type {
   AdaptiveCoachPlan,
   DeskThemeId,
   HandMaterialId,
   HintMode,
   KeyEffectId,
+  PaceTarget,
+  PracticeMode,
   PracticePrefs,
   PracticeViewProps,
   RankExamResult,
@@ -64,7 +81,28 @@ const AUTO_OPTION_VALUE = '__auto__';
 const MANUAL_SET_SIZE = 6;
 const SMART_HINT_DELAY_MS = 900;
 const FLUSH_INTERVAL_MS = 5000;
+const IDLE_NOTIFY_DEBOUNCE_MS = 20_000;
 const WRONG_SHIFT_COOLDOWN_MS = 2200;
+const BLUR_RESUME_GUARD_MS = 150;
+const SURVIVAL_HISTORY_KEEP = 2;
+const SURVIVAL_UPCOMING_KEEP = 8;
+
+const PRACTICE_MODE_OPTIONS: ReadonlyArray<{ id: PracticeMode; label: string; seconds?: number }> = [
+  { id: 'standard', label: '标准组' },
+  { id: '15s', label: '15s', seconds: 15 },
+  { id: '30s', label: '30s', seconds: 30 },
+  { id: '60s', label: '60s', seconds: 60 },
+  { id: 'survival', label: '3心生存' }
+];
+
+const PACE_OPTIONS: ReadonlyArray<{ id: PaceTarget; label: string }> = [
+  { id: 'off', label: '配速: 关' },
+  { id: 'ghost', label: '配速: 同题影子' },
+  { id: '200', label: '配速: 200' },
+  { id: '300', label: '配速: 300' },
+  { id: '400', label: '配速: 400' },
+  { id: 'pb', label: '配速: 近期最高日均' }
+];
 
 const PINNED_BANK_IDS = new Set([
   'num-pure',
@@ -94,17 +132,47 @@ const DEFAULT_PREFS: PracticePrefs = {
   hintMode: 'always',
   autoMode: true,
   selectedBankId: 'zh-common',
-  speedUnit: 'cpm'
+  speedUnit: 'cpm',
+  autoCoachEngine: 'adaptive',
+  speakWord: false,
+  dictationMode: false,
+  paceTarget: 'off',
+  practiceMode: 'standard'
 };
+
+interface SurvivalMistake {
+  expected: string;
+  actual: string;
+  tokenText: string;
+}
+
+interface ActiveRunConfig {
+  requestBankId: string;
+  displayBankId: string;
+  stageId: string | null;
+  stageLabel: string | null;
+  mode: PracticeMode;
+  targetLineCount: number;
+  isAuto: boolean;
+  replayContext: ReplayStageContext | null;
+  items: WordbankData['items'];
+}
 
 interface CompletedSetState {
   summary: SessionSummary;
   bankName: string;
+  requestBankId: string;
   stageLabel: string | null;
   nextStageLabel: string | null;
   dailyRoundCompleted: boolean;
   isAuto: boolean;
+  isSprint: boolean;
+  isSurvival: boolean;
   earnedXp: number;
+  modeTitle?: string;
+  linesDone?: number;
+  slowestSegment?: SlowestSegment | null;
+  survivalMistakes?: SurvivalMistake[];
 }
 
 interface ReplayStageContext {
@@ -112,6 +180,7 @@ interface ReplayStageContext {
   bankName: string;
   targetLines: number;
   label: string;
+  stageId?: string | null;
 }
 
 function normalizeDeskTheme(id: string | undefined): DeskThemeId {
@@ -148,12 +217,19 @@ function normalizeKeyEffect(id: string | undefined): KeyEffectId {
   return normalizeAllKeyEffect(id);
 }
 
-function estimateSessionXp(
-  totalKeystrokes: number,
-  completedLines: number,
-  highPrecisionLines: number
-): number {
-  return Math.floor(Math.max(0, totalKeystrokes) / 20) + completedLines * 6 + highPrecisionLines * 12;
+function cancelSpeechSynthesis(): void {
+  if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Gracefully ignore synthesis cancel errors
+    }
+  }
+}
+
+function formatKeyGlyph(ch: string): string {
+  if (ch === ' ') return 'Space';
+  return ch;
 }
 
 function loadPrefs(): PracticePrefs {
@@ -170,6 +246,21 @@ function loadPrefs(): PracticePrefs {
       parsed.hintMode === 'smart' || parsed.hintMode === 'off' || parsed.hintMode === 'always'
         ? parsed.hintMode
         : DEFAULT_PREFS.hintMode;
+    const paceTarget: PaceTarget =
+      parsed.paceTarget === '200' ||
+      parsed.paceTarget === '300' ||
+      parsed.paceTarget === '400' ||
+      parsed.paceTarget === 'pb' ||
+      parsed.paceTarget === 'ghost'
+        ? parsed.paceTarget
+        : 'off';
+    const practiceMode: PracticeMode =
+      parsed.practiceMode === '15s' ||
+      parsed.practiceMode === '30s' ||
+      parsed.practiceMode === '60s' ||
+      parsed.practiceMode === 'survival'
+        ? parsed.practiceMode
+        : 'standard';
     return {
       activeHandOnly: parsed.activeHandOnly === true,
       showHands: typeof parsed.showHands === 'boolean' ? parsed.showHands : DEFAULT_PREFS.showHands,
@@ -181,7 +272,12 @@ function loadPrefs(): PracticePrefs {
         typeof parsed.selectedBankId === 'string' && parsed.selectedBankId.length > 0
           ? parsed.selectedBankId
           : DEFAULT_PREFS.selectedBankId,
-      speedUnit: parsed.speedUnit === 'wpm' ? 'wpm' : 'cpm'
+      speedUnit: parsed.speedUnit === 'wpm' ? 'wpm' : 'cpm',
+      autoCoachEngine: parsed.autoCoachEngine === 'classic' ? 'classic' : 'adaptive',
+      speakWord: parsed.speakWord === true,
+      dictationMode: parsed.dictationMode === true,
+      paceTarget,
+      practiceMode
     };
   } catch {
     return DEFAULT_PREFS;
@@ -256,6 +352,9 @@ export function PracticeView({
   active = true,
   equipped,
   rewards,
+  recentPbCpm = 0,
+  isZen = false,
+  onToggleZen,
   onSessionCompleted,
   onSessionSynced,
   examTierId = null,
@@ -263,8 +362,15 @@ export function PracticeView({
   onConsumeExam,
   onExamFinished
 }: PracticeViewProps) {
+  const visuals = useVisuals();
   const [prefs, setPrefs] = useState<PracticePrefs>(() => loadPrefs());
   const [adaptivePlan, setAdaptivePlan] = useState<AdaptiveCoachPlan | null>(null);
+  const [adaptiveStageIdx, setAdaptiveStageIdx] = useState(0);
+  const [adaptiveExpanded, setAdaptiveExpanded] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sprintSecondsLeft, setSprintSecondsLeft] = useState<number | null>(null);
+  const [heartsLeft, setHeartsLeft] = useState(3);
+  const [paceCharIndex, setPaceCharIndex] = useState<number | null>(null);
   const [bankMetas, setBankMetas] = useState<WordbankMeta[]>([]);
   const [bankMetasReady, setBankMetasReady] = useState(false);
   const [activeBank, setActiveBank] = useState<WordbankData | null>(null);
@@ -300,10 +406,11 @@ export function PracticeView({
   const [comboPopKey, setComboPopKey] = useState(0);
   const [lineCelebrateSeq, setLineCelebrateSeq] = useState(0);
   const [sessionLinesDone, setSessionLinesDone] = useState(0);
-  const [sessionHighPrecLines, setSessionHighPrecLines] = useState(0);
+  const [sessionLineScaledXp, setSessionLineScaledXp] = useState(0);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const modalPrimaryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const settingsWrapRef = useRef<HTMLDivElement | null>(null);
   const coachRef = useRef<AutoCoach>(AutoCoach.fromSnapshot(loadAutoCoachSnapshot()));
   const engineRef = useRef<SessionEngine | null>(null);
   const sessionStartEmittedRef = useRef(false);
@@ -318,16 +425,36 @@ export function PracticeView({
   const lastWrongShiftNoticeTsRef = useRef(0);
   const recentAccuraciesRef = useRef<number[]>([]);
   const smartTimerRef = useRef<number | null>(null);
+  const idleNotifyTimerRef = useRef<number | null>(null);
+  const hasUnnotifiedLinesRef = useRef(false);
   const bannerTimerRef = useRef<number | null>(null);
+  const pausedAtRef = useRef(0);
+  const adaptivePlanRef = useRef<AdaptiveCoachPlan | null>(null);
+  const adaptiveStageIdxRef = useRef(0);
+  const lineStartActiveMsRef = useRef(0);
+  const lineCharTimestampsRef = useRef<number[]>([]);
+  const lineHadErrorRef = useRef(false);
+  const slowestSegmentRef = useRef<SlowestSegment | null>(null);
+  const sprintStartedRef = useRef(false);
+  const sprintDurationLimitMsRef = useRef<number | null>(null);
+  const sprintRemainingRef = useRef<number | null>(null);
+  const sprintLastTickRef = useRef<number>(0);
+  const sprintSecRef = useRef<number | null>(null);
+  const heartsLeftRef = useRef(3);
+  const survivalMistakesRef = useRef<SurvivalMistake[]>([]);
+  const survivalPoolCursorRef = useRef(0);
+  const lastSpokenWordRef = useRef('');
+  const speechUnavailableNoticedRef = useRef(false);
   const batchCursorRef = useRef<Record<string, number>>({});
   const stageTargetRef = useRef(MANUAL_SET_SIZE);
   const replayStageRef = useRef<ReplayStageContext | null>(null);
+  const runConfigRef = useRef<ActiveRunConfig | null>(null);
   const lastConsumedBankReqRef = useRef<number>(-1);
   const lastConsumedExamReqRef = useRef<number>(-1);
   const prevActiveRef = useRef(active);
 
   const sessionLinesRef = useRef(0);
-  const sessionHighPrecRef = useRef(0);
+  const sessionLineScaledXpRef = useRef(0);
   const examLinesCompletedRef = useRef(0);
   const pendingExamSubmissionRef = useRef<RankExamSubmission | null>(null);
 
@@ -343,6 +470,7 @@ export function PracticeView({
   const activeExamRef = useRef<RankExamSession | null>(activeExam);
   const examResultRef = useRef<RankExamResult | null>(examResult);
   const examSubmittingRef = useRef(examSubmitting);
+  const settingsOpenRef = useRef(settingsOpen);
   const prevComboRef = useRef(0);
   const onSessionCompletedRef = useRef(onSessionCompleted ?? onSessionSynced);
   const onExamFinishedRef = useRef(onExamFinished);
@@ -359,6 +487,9 @@ export function PracticeView({
   activeExamRef.current = activeExam;
   examResultRef.current = examResult;
   examSubmittingRef.current = examSubmitting;
+  settingsOpenRef.current = settingsOpen;
+  adaptivePlanRef.current = adaptivePlan;
+  adaptiveStageIdxRef.current = adaptiveStageIdx;
   onSessionCompletedRef.current = onSessionCompleted ?? onSessionSynced;
   onExamFinishedRef.current = onExamFinished;
 
@@ -410,13 +541,34 @@ export function PracticeView({
   );
   const enqueueEvent = useCallback((event: TypingEventPayload) => queue.push(event), [queue]);
 
+  const cancelIdleNotify = useCallback(() => {
+    if (idleNotifyTimerRef.current !== null) {
+      window.clearTimeout(idleNotifyTimerRef.current);
+      idleNotifyTimerRef.current = null;
+    }
+  }, []);
+
   const notifySessionProgress = useCallback(() => {
+    cancelIdleNotify();
+    hasUnnotifiedLinesRef.current = false;
     void flushEvents().then(() => {
       if (!unmountedRef.current) {
         onSessionCompletedRef.current?.();
       }
     });
-  }, [flushEvents]);
+  }, [cancelIdleNotify, flushEvents]);
+
+  const flushMidSetQuietly = useCallback(() => {
+    hasUnnotifiedLinesRef.current = true;
+    void flushEvents();
+    cancelIdleNotify();
+    idleNotifyTimerRef.current = window.setTimeout(() => {
+      idleNotifyTimerRef.current = null;
+      if (hasUnnotifiedLinesRef.current && !unmountedRef.current) {
+        notifySessionProgress();
+      }
+    }, IDLE_NOTIFY_DEBOUNCE_MS);
+  }, [cancelIdleNotify, flushEvents, notifySessionProgress]);
 
   const ensureSessionStartEmitted = useCallback(() => {
     const eng = engineRef.current;
@@ -427,12 +579,12 @@ export function PracticeView({
     enqueueEvent(eng.createStartEvent('stealthtype-studio'));
   }, [enqueueEvent]);
 
-  const finalizeCurrentEngine = useCallback(() => {
+  const finalizeCurrentEngine = useCallback((options?: { fixedDurationMs?: number }) => {
     const eng = engineRef.current;
     if (!eng) {
       return null;
     }
-    const finished = eng.finishSession();
+    const finished = eng.finishSession(options);
     if (finished.summary.totalKeystrokes > 0) {
       ensureSessionStartEmitted();
       enqueueEvent(finished.endEvent);
@@ -494,6 +646,33 @@ export function PracticeView({
     return { label, tip: st.tip };
   }, []);
 
+  const refreshAdaptivePlanAfterFlush = useCallback(async (prevStageId: string | null) => {
+    if (!prefsRef.current.autoMode || prefsRef.current.autoCoachEngine === 'classic') {
+      return;
+    }
+    try {
+      await flushEvents();
+      const plan = await api.getAdaptiveCoachPlan();
+      if (unmountedRef.current || !plan || plan.stages.length === 0) return;
+      adaptivePlanRef.current = plan;
+      setAdaptivePlan(plan);
+      if (prevStageId) {
+        const foundIdx = plan.stages.findIndex((s) => s.id === prevStageId);
+        if (foundIdx >= 0) {
+          adaptiveStageIdxRef.current = foundIdx;
+          setAdaptiveStageIdx(foundIdx);
+          return;
+        }
+      }
+      if (adaptiveStageIdxRef.current >= plan.stages.length) {
+        adaptiveStageIdxRef.current = 0;
+        setAdaptiveStageIdx(0);
+      }
+    } catch {
+      // Keep existing plan on transient refresh errors
+    }
+  }, [flushEvents]);
+
   const startBankSession = useCallback(
     async (
       requestedBankId: string,
@@ -502,8 +681,12 @@ export function PracticeView({
         targetLines?: number;
         advanceCursor?: boolean;
         stageIndex?: number;
+        stageId?: string | null;
+        stageLabel?: string | null;
+        stageTip?: string | null;
         replayContext?: ReplayStageContext | null;
         metasOverride?: WordbankMeta[];
+        modeOverride?: PracticeMode;
       }
     ) => {
       loadSeqRef.current += 1;
@@ -520,12 +703,23 @@ export function PracticeView({
       pendingExamSubmissionRef.current = null;
       setLastWasError(false);
       setLastPressed(null);
+      cancelSpeechSynthesis();
       clearHeldKeys();
 
       finalizeCurrentEngine();
 
       const metas = options.metasOverride ?? bankMetasRef.current;
-      const bankId = resolveAvailableBankId(requestedBankId, metas, options.stageIndex);
+      const rawRequestId = requestedBankId;
+      const bankId = resolveAvailableBankId(rawRequestId, metas, options.stageIndex);
+
+      // Mode hygiene: full-benchmark always runs in standard mode with 20 lines
+      // unless an explicit adaptive probe stage specifies a smaller count (e.g. 4).
+      let pMode: PracticeMode = options.modeOverride ?? prefsRef.current.practiceMode ?? 'standard';
+      if (rawRequestId === 'full-benchmark' && pMode !== 'standard') {
+        pMode = 'standard';
+        prefsRef.current = { ...prefsRef.current, practiceMode: 'standard' };
+        setPrefs((p) => (p.practiceMode === 'standard' ? p : { ...p, practiceMode: 'standard' }));
+      }
 
       try {
         // Ensure recent keystrokes hit SQLite before building a fresh weak-drill set.
@@ -538,9 +732,19 @@ export function PracticeView({
 
         let bank: WordbankData;
         if (bankId.startsWith('confusion:')) {
-          const parts = bankId.split(':');
-          const exp = parts[1] || 'o';
-          const act = parts[2] || 'p';
+          const rest = bankId.slice('confusion:'.length);
+          const sep = rest.indexOf(':');
+          const rawExp = sep === -1 ? rest : rest.slice(0, sep);
+          const rawAct = sep === -1 ? '' : rest.slice(sep + 1);
+          const safeDecode = (v: string, fb: string) => {
+            try {
+              return decodeURIComponent(v) || fb;
+            } catch {
+              return v || fb;
+            }
+          };
+          const exp = safeDecode(rawExp, 'o');
+          const act = safeDecode(rawAct, 'p');
           bank = await api.getConfusionDrill(exp, act, 14);
         } else {
           bank = await api.getWordbankItems(bankId);
@@ -564,18 +768,76 @@ export function PracticeView({
           return;
         }
 
-        const targetCount = options.targetLines ?? Math.min(bank.items.length, MANUAL_SET_SIZE);
+        const sprintOpt = PRACTICE_MODE_OPTIONS.find((m) => m.id === pMode);
+        sprintStartedRef.current = false;
+        if (sprintOpt?.seconds) {
+          const ms = sprintOpt.seconds * 1000;
+          sprintDurationLimitMsRef.current = ms;
+          sprintRemainingRef.current = ms;
+          sprintSecRef.current = sprintOpt.seconds;
+          setSprintSecondsLeft(sprintOpt.seconds);
+        } else {
+          sprintDurationLimitMsRef.current = null;
+          sprintRemainingRef.current = null;
+          sprintSecRef.current = null;
+          setSprintSecondsLeft(null);
+        }
+        heartsLeftRef.current = 3;
+        setHeartsLeft(3);
+        survivalMistakesRef.current = [];
+        lineStartActiveMsRef.current = 0;
+        lineCharTimestampsRef.current = [];
+        lineHadErrorRef.current = false;
+        slowestSegmentRef.current = null;
+        lastSpokenWordRef.current = '';
+        setPaceCharIndex(null);
+
+        const isAdaptiveQuickProbe =
+          rawRequestId === 'full-benchmark' &&
+          options.isAuto &&
+          typeof options.targetLines === 'number' &&
+          options.targetLines > 0 &&
+          options.targetLines < 20;
+
+        const targetCount =
+          rawRequestId === 'full-benchmark'
+            ? isAdaptiveQuickProbe
+              ? options.targetLines!
+              : 20
+            : pMode === 'survival'
+              ? Math.min(bank.items.length, SURVIVAL_UPCOMING_KEEP + 1)
+              : (options.targetLines ?? Math.min(bank.items.length, MANUAL_SET_SIZE));
+
         // Fresh weak-drill sets are ranked highest-priority first; reset offset to 0 unless stepping within same set.
         const prevOffset =
-          bank.id === 'weak-drill' && !options.advanceCursor ? 0 : (batchCursorRef.current[bank.id] ?? 0);
+          bank.id === 'weak-drill' && !options.advanceCursor ? 0 : (batchCursorRef.current[rawRequestId] ?? 0);
         const offset = options.advanceCursor
           ? (prevOffset + targetCount) % bank.items.length
           : prevOffset % bank.items.length;
-        batchCursorRef.current[bank.id] = offset;
+        batchCursorRef.current[rawRequestId] = offset;
 
         const sliced = pickSetSlice(bank, targetCount, offset);
+        survivalPoolCursorRef.current = (offset + sliced.length) % bank.items.length;
+
         const engine = new SessionEngine(bank.id, bank.name);
         const snap = engine.startLine(sliced[0]);
+
+        const computedStageLabel =
+          rawRequestId === 'full-benchmark' && isAdaptiveQuickProbe
+            ? `${options.stageLabel ?? options.replayContext?.label ?? '全面快测'}（${targetCount} 题快测）`
+            : options.stageLabel ?? options.replayContext?.label ?? null;
+
+        runConfigRef.current = {
+          requestBankId: rawRequestId,
+          displayBankId: bank.id,
+          stageId: options.stageId ?? options.replayContext?.stageId ?? null,
+          stageLabel: computedStageLabel,
+          mode: pMode,
+          targetLineCount: sliced.length,
+          isAuto: options.isAuto,
+          replayContext: options.replayContext ?? null,
+          items: sliced
+        };
 
         engineRef.current = engine;
         sessionStartEmittedRef.current = false;
@@ -583,7 +845,7 @@ export function PracticeView({
         replayStageRef.current = options.replayContext ?? null;
         recentAccuraciesRef.current = [];
         sessionLinesRef.current = 0;
-        sessionHighPrecRef.current = 0;
+        sessionLineScaledXpRef.current = 0;
 
         setActiveBank(bank);
         setSessionItems(sliced);
@@ -592,17 +854,22 @@ export function PracticeView({
         setPaused(false);
         setIdleTimedOut(false);
         setSessionLinesDone(0);
-        setSessionHighPrecLines(0);
+        setSessionLineScaledXp(0);
         setCoachStageTick((t) => t + 1);
         prevComboRef.current = 0;
 
         const bankDesc = bank.description ?? metas.find((m) => m.id === bank.id)?.description ?? '';
         if (options.isAuto) {
-          const stInfo = formatStageStatus(Boolean(options.replayContext));
-          setCoachLabel(stInfo.label);
-          setCoachTip(bank.id === 'weak-drill' && bankDesc ? bankDesc : stInfo.tip);
+          if (computedStageLabel) {
+            setCoachLabel(computedStageLabel);
+            setCoachTip(options.stageTip ?? (bank.id === 'weak-drill' && bankDesc ? bankDesc : ''));
+          } else {
+            const stInfo = formatStageStatus(Boolean(options.replayContext));
+            setCoachLabel(stInfo.label);
+            setCoachTip(bank.id === 'weak-drill' && bankDesc ? bankDesc : stInfo.tip);
+          }
         } else {
-          setCoachLabel('');
+          setCoachLabel(rawRequestId === 'full-benchmark' ? '全面测试 · 20 题' : '');
           setCoachTip(bankDesc);
         }
         resetSmartTimer();
@@ -663,8 +930,19 @@ export function PracticeView({
           items: exam.items,
           description: exam.description
         };
-        const engine = new SessionEngine(examBank.id, examBank.name);
+        const engine = new SessionEngine(examBank.id, examBank.name, { strictExamTiming: true });
         const snap = engine.startLine(exam.items[0]);
+        sprintStartedRef.current = false;
+        sprintDurationLimitMsRef.current = null;
+        sprintRemainingRef.current = null;
+        sprintSecRef.current = null;
+        setSprintSecondsLeft(null);
+        lineStartActiveMsRef.current = 0;
+        lineCharTimestampsRef.current = [];
+        lineHadErrorRef.current = false;
+        slowestSegmentRef.current = null;
+        setPaceCharIndex(null);
+        runConfigRef.current = null;
 
         engineRef.current = engine;
         sessionStartEmittedRef.current = false;
@@ -672,7 +950,7 @@ export function PracticeView({
         replayStageRef.current = null;
         recentAccuraciesRef.current = [];
         sessionLinesRef.current = 0;
-        sessionHighPrecRef.current = 0;
+        sessionLineScaledXpRef.current = 0;
         examLinesCompletedRef.current = 0;
 
         setActiveExam(exam);
@@ -683,7 +961,7 @@ export function PracticeView({
         setPaused(false);
         setIdleTimedOut(false);
         setSessionLinesDone(0);
-        setSessionHighPrecLines(0);
+        setSessionLineScaledXp(0);
         setCoachLabel(`段位晋级考 · 挑战 ${exam.targetTierName}`);
         setCoachTip(exam.description);
         prevComboRef.current = 0;
@@ -748,6 +1026,55 @@ export function PracticeView({
     [queue]
   );
 
+  const startAutoModeRun = useCallback(
+    async (metas?: WordbankMeta[], bannerPrefix?: string) => {
+      const p = prefsRef.current;
+      if (p.autoCoachEngine !== 'classic') {
+        setLoading(true);
+        try {
+          const plan = await api.getAdaptiveCoachPlan();
+          if (unmountedRef.current) return;
+          if (plan && plan.stages.length > 0) {
+            adaptivePlanRef.current = plan;
+            setAdaptivePlan(plan);
+            const idx = adaptiveStageIdxRef.current % plan.stages.length;
+            const st = plan.stages[idx];
+            adaptiveStageIdxRef.current = idx;
+            setAdaptiveStageIdx(idx);
+            if (bannerPrefix) {
+              showTransientBanner(`${bannerPrefix}${st.label}`);
+            }
+            await startBankSession(st.bankId, {
+              isAuto: true,
+              targetLines: st.targetLines,
+              stageId: st.id,
+              stageLabel: `智能 ${idx + 1}/${plan.stages.length} · ${st.label}`,
+              stageTip: st.tip,
+              metasOverride: metas
+            });
+            return;
+          }
+        } catch {
+          if (unmountedRef.current) return;
+        }
+        showTransientBanner('暂用经典训练', 'warn');
+      }
+      coachRef.current.ensureDate();
+      const st = coachRef.current.getCurrentStage();
+      const remaining = Math.max(1, st.targetLines - st.lineInStage);
+      if (bannerPrefix) {
+        showTransientBanner(`${bannerPrefix}${coachRef.current.getStatusLabel()}`);
+      }
+      await startBankSession(st.bankId, {
+        isAuto: true,
+        targetLines: remaining,
+        stageIndex: st.stageIndex,
+        metasOverride: metas
+      });
+    },
+    [showTransientBanner, startBankSession]
+  );
+
   // Initial load of wordbank list + first active session + initial focus
   useEffect(() => {
     unmountedRef.current = false;
@@ -777,17 +1104,11 @@ export function PracticeView({
           onConsumeInitialBank?.();
           if (initialBankId === AUTO_OPTION_VALUE) {
             setPrefs((p) => ({ ...p, autoMode: true }));
-            coachRef.current.ensureDate();
-            const st = coachRef.current.getCurrentStage();
-            const remaining = Math.max(1, st.targetLines - st.lineInStage);
-            void startBankSession(st.bankId, {
-              isAuto: true,
-              targetLines: remaining,
-              stageIndex: st.stageIndex,
-              metasOverride: metas
-            });
+            prefsRef.current = { ...prefsRef.current, autoMode: true };
+            void startAutoModeRun(metas);
           } else {
             setPrefs((p) => ({ ...p, autoMode: false, selectedBankId: initialBankId }));
+            prefsRef.current = { ...prefsRef.current, autoMode: false, selectedBankId: initialBankId };
             void startBankSession(initialBankId, {
               isAuto: false,
               metasOverride: metas
@@ -798,15 +1119,7 @@ export function PracticeView({
 
         const initialPrefs = prefsRef.current;
         if (initialPrefs.autoMode) {
-          coachRef.current.ensureDate();
-          const st = coachRef.current.getCurrentStage();
-          const remaining = Math.max(1, st.targetLines - st.lineInStage);
-          void startBankSession(st.bankId, {
-            isAuto: true,
-            targetLines: remaining,
-            stageIndex: st.stageIndex,
-            metasOverride: metas
-          });
+          void startAutoModeRun(metas);
         } else {
           void startBankSession(initialPrefs.selectedBankId, {
             isAuto: false,
@@ -827,7 +1140,7 @@ export function PracticeView({
     };
     // Run once on mount; subsequent initialBankId requests are handled by the dedicated effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startBankSession]);
+  }, [startAutoModeRun, startBankSession]);
 
   // Handle subsequent click-to-practice launches from Overview / Progression / Wordbanks / Fingers views
   useEffect(() => {
@@ -843,17 +1156,11 @@ export function PracticeView({
 
     if (initialBankId === AUTO_OPTION_VALUE) {
       setPrefs((p) => ({ ...p, autoMode: true }));
-      coachRef.current.ensureDate();
-      const st = coachRef.current.getCurrentStage();
-      const remaining = Math.max(1, st.targetLines - st.lineInStage);
-      showTransientBanner(`已切换至自动强化：${coachRef.current.getStatusLabel()}`);
-      void startBankSession(st.bankId, {
-        isAuto: true,
-        targetLines: remaining,
-        stageIndex: st.stageIndex
-      });
+      prefsRef.current = { ...prefsRef.current, autoMode: true };
+      void startAutoModeRun(undefined, '已切换至自动强化：');
     } else {
       setPrefs((p) => ({ ...p, autoMode: false, selectedBankId: initialBankId }));
+      prefsRef.current = { ...prefsRef.current, autoMode: false, selectedBankId: initialBankId };
       void startBankSession(initialBankId, { isAuto: false });
     }
   }, [
@@ -861,7 +1168,7 @@ export function PracticeView({
     initialBankId,
     initialBankRequestKey,
     onConsumeInitialBank,
-    showTransientBanner,
+    startAutoModeRun,
     startBankSession
   ]);
 
@@ -879,16 +1186,28 @@ export function PracticeView({
     void startExamSession(examTierId);
   }, [bankMetasReady, examRequestKey, examTierId, onConsumeExam, startExamSession]);
 
+  // Track pause entry timestamp so blur auto-resume ignores stray key-repeats in the first 150ms.
+  useEffect(() => {
+    if (paused) {
+      pausedAtRef.current = Date.now();
+    }
+  }, [paused]);
+
   // Respond cleanly when Practice tab becomes inactive/active (kept mounted by App shell)
   useEffect(() => {
     const wasActive = prevActiveRef.current;
     prevActiveRef.current = active;
     if (!active) {
       clearSmartTimer();
+      cancelSpeechSynthesis();
       engineRef.current?.pause();
       imeComposingRef.current = false;
       clearHeldKeys();
-      void flushEvents();
+      if (hasUnnotifiedLinesRef.current) {
+        notifySessionProgress();
+      } else {
+        void flushEvents();
+      }
       return;
     }
     if (!wasActive && active) {
@@ -944,12 +1263,17 @@ export function PracticeView({
     return () => {
       window.clearInterval(interval);
       clearSmartTimer();
+      cancelIdleNotify();
       if (bannerTimerRef.current !== null) {
         window.clearTimeout(bannerTimerRef.current);
       }
+      const hadPending = hasUnnotifiedLinesRef.current;
       finalizeCurrentEngine();
+      if (hadPending) {
+        onSessionCompletedRef.current?.();
+      }
     };
-  }, [clearSmartTimer, finalizeCurrentEngine, flushEvents]);
+  }, [cancelIdleNotify, clearSmartTimer, finalizeCurrentEngine, flushEvents]);
 
   // Auto-pause on window blur / tab hidden so idle time never corrupts WPM or latency
   useEffect(() => {
@@ -1017,6 +1341,18 @@ export function PracticeView({
     rootRef.current?.focus({ preventScroll: true });
   }, []);
 
+  // Close settings popover on outside click
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (settingsWrapRef.current && e.target instanceof Node && !settingsWrapRef.current.contains(e.target)) {
+        setSettingsOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [settingsOpen]);
+
   const handleSelectBankChange = useCallback(
     (value: string, selectEl: HTMLSelectElement) => {
       selectEl.blur();
@@ -1028,19 +1364,79 @@ export function PracticeView({
       });
       if (value === AUTO_OPTION_VALUE) {
         setPrefs((p) => ({ ...p, autoMode: true }));
-        coachRef.current.ensureDate();
-        const st = coachRef.current.getCurrentStage();
-        const remaining = Math.max(1, st.targetLines - st.lineInStage);
-        showTransientBanner(`已切换至自动强化：${coachRef.current.getStatusLabel()}`);
-        void startBankSession(st.bankId, {
-          isAuto: true,
-          targetLines: remaining,
-          stageIndex: st.stageIndex
-        });
+        prefsRef.current = { ...prefsRef.current, autoMode: true };
+        void startAutoModeRun(undefined, '已切换至自动强化：');
       } else {
         setPrefs((p) => ({ ...p, autoMode: false, selectedBankId: value }));
+        prefsRef.current = { ...prefsRef.current, autoMode: false, selectedBankId: value };
         void startBankSession(value, { isAuto: false });
       }
+    },
+    [startAutoModeRun, startBankSession]
+  );
+
+  const finishSpecialRun = useCallback(
+    (reason: 'sprint' | 'survival') => {
+      const currentBankName = activeBankRef.current?.name ?? '';
+      const requestBankId = runConfigRef.current?.requestBankId ?? activeBankRef.current?.id ?? '';
+      const fixedDurationMs = reason === 'sprint' ? (sprintDurationLimitMsRef.current ?? undefined) : undefined;
+      const summary = finalizeCurrentEngine(fixedDurationMs ? { fixedDurationMs } : undefined);
+      notifySessionProgress();
+      clearHeldKeys();
+      cancelSpeechSynthesis();
+      sprintStartedRef.current = false;
+      if (summary) {
+        const earnedXp = estimateSessionXp(summary.totalKeystrokes, sessionLineScaledXpRef.current);
+        const modeLabel =
+          reason === 'survival'
+            ? `3心生存结束（坚持 ${sessionLinesRef.current} 行）`
+            : `${(prefsRef.current.practiceMode ?? '30s').toUpperCase()} 冲刺结束`;
+        setModalDismissed(false);
+        sharedSoundEngine.cue(reason === 'survival' ? 'fail' : 'complete');
+        setCompletedSet({
+          summary,
+          bankName: currentBankName,
+          requestBankId,
+          stageLabel: modeLabel,
+          nextStageLabel: null,
+          dailyRoundCompleted: false,
+          isAuto: false,
+          isSprint: reason === 'sprint',
+          isSurvival: reason === 'survival',
+          earnedXp,
+          modeTitle: modeLabel,
+          linesDone: sessionLinesRef.current,
+          slowestSegment: slowestSegmentRef.current,
+          survivalMistakes: reason === 'survival' ? [...survivalMistakesRef.current] : undefined
+        });
+      }
+    },
+    [clearHeldKeys, finalizeCurrentEngine, notifySessionProgress]
+  );
+
+  const handleReplayAdaptiveStage = useCallback(
+    (idx: number) => {
+      const plan = adaptivePlanRef.current;
+      if (!plan || !plan.stages[idx]) return;
+      const st = plan.stages[idx];
+      adaptiveStageIdxRef.current = idx;
+      setAdaptiveStageIdx(idx);
+      const label = `智能 ${idx + 1}/${plan.stages.length} · ${st.label}`;
+      showTransientBanner(`智能处方 ${idx + 1}/${plan.stages.length}：${st.label}`);
+      void startBankSession(st.bankId, {
+        isAuto: true,
+        targetLines: st.targetLines,
+        stageId: st.id,
+        stageLabel: label,
+        stageTip: st.tip,
+        replayContext: {
+          bankId: st.bankId,
+          bankName: st.label,
+          targetLines: st.targetLines,
+          label,
+          stageId: st.id
+        }
+      });
     },
     [showTransientBanner, startBankSession]
   );
@@ -1052,35 +1448,75 @@ export function PracticeView({
         return;
       }
       const p = prefsRef.current;
+      const cfg = runConfigRef.current;
+      // Preserve exact raw requestBankId (e.g. confusion:o:p or full-benchmark)
+      if (cfg && (cfg.requestBankId.startsWith('confusion:') || cfg.requestBankId === 'full-benchmark')) {
+        void startBankSession(cfg.requestBankId, {
+          isAuto: cfg.isAuto,
+          targetLines: cfg.requestBankId === 'full-benchmark' ? cfg.targetLineCount : undefined,
+          stageId: cfg.stageId,
+          stageLabel: cfg.stageLabel,
+          replayContext: cfg.replayContext,
+          advanceCursor,
+          modeOverride: cfg.requestBankId === 'full-benchmark' ? 'standard' : p.practiceMode
+        });
+        return;
+      }
+      if (cfg && (cfg.mode === '15s' || cfg.mode === '30s' || cfg.mode === '60s' || cfg.mode === 'survival')) {
+        void startBankSession(cfg.requestBankId, {
+          isAuto: false,
+          advanceCursor,
+          modeOverride: cfg.mode
+        });
+        return;
+      }
       if (replayStageRef.current && p.autoMode) {
         const rp = replayStageRef.current;
         void startBankSession(rp.bankId, {
           isAuto: true,
           targetLines: rp.targetLines,
+          stageId: rp.stageId ?? null,
+          stageLabel: rp.label,
           replayContext: rp,
           advanceCursor
         });
         return;
       }
-      if (completedRef.current && activeBankRef.current) {
+      if (completedRef.current && cfg) {
         const fullTarget = Math.max(1, stageTargetRef.current);
         const replayCtx: ReplayStageContext | null = p.autoMode
           ? {
-              bankId: activeBankRef.current.id,
-              bankName: activeBankRef.current.name,
+              bankId: cfg.requestBankId,
+              bankName: activeBankRef.current?.name ?? cfg.displayBankId,
               targetLines: fullTarget,
-              label: completedRef.current.stageLabel ?? activeBankRef.current.name
+              label: completedRef.current.stageLabel ?? activeBankRef.current?.name ?? '',
+              stageId: cfg.stageId
             }
           : null;
-        void startBankSession(activeBankRef.current.id, {
+        void startBankSession(cfg.requestBankId, {
           isAuto: p.autoMode,
           replayContext: replayCtx,
+          stageId: cfg.stageId,
+          stageLabel: cfg.stageLabel,
           targetLines: p.autoMode ? fullTarget : undefined,
           advanceCursor
         });
         return;
       }
       if (p.autoMode) {
+        const plan = adaptivePlanRef.current;
+        if (p.autoCoachEngine !== 'classic' && plan && plan.stages.length > 0) {
+          const st = plan.stages[adaptiveStageIdxRef.current % plan.stages.length];
+          void startBankSession(st.bankId, {
+            isAuto: true,
+            targetLines: st.targetLines,
+            stageId: st.id,
+            stageLabel: `智能 ${(adaptiveStageIdxRef.current % plan.stages.length) + 1}/${plan.stages.length} · ${st.label}`,
+            stageTip: st.tip,
+            advanceCursor
+          });
+          return;
+        }
         const st = coachRef.current.getCurrentStage();
         const remaining = Math.max(1, st.targetLines - st.lineInStage);
         void startBankSession(st.bankId, {
@@ -1089,6 +1525,11 @@ export function PracticeView({
           advanceCursor,
           stageIndex: st.stageIndex
         });
+      } else if (cfg) {
+        void startBankSession(cfg.requestBankId, {
+          isAuto: false,
+          advanceCursor
+        });
       } else if (activeBankRef.current) {
         void startBankSession(activeBankRef.current.id, {
           isAuto: false,
@@ -1096,7 +1537,7 @@ export function PracticeView({
         });
       }
     },
-    [startBankSession]
+    [startBankSession, startExamSession]
   );
 
   const handleReplayStageByIndex = useCallback(
@@ -1137,6 +1578,33 @@ export function PracticeView({
 
   const handleNextStage = useCallback(() => {
     const p = prefsRef.current;
+    const plan = adaptivePlanRef.current;
+    const useAdaptive =
+      p.autoMode && p.autoCoachEngine !== 'classic' && Boolean(plan && plan.stages.length > 0);
+    if (useAdaptive && plan) {
+      const nextIdx = (adaptiveStageIdxRef.current + 1) % plan.stages.length;
+      const st = plan.stages[nextIdx];
+      adaptiveStageIdxRef.current = nextIdx;
+      setAdaptiveStageIdx(nextIdx);
+      const label = `智能 ${nextIdx + 1}/${plan.stages.length} · ${st.label}`;
+      showTransientBanner(`智能处方 ${nextIdx + 1}/${plan.stages.length} · ${st.label}`);
+      void startBankSession(st.bankId, {
+        isAuto: true,
+        targetLines: st.targetLines,
+        stageId: st.id,
+        stageLabel: label,
+        stageTip: st.tip,
+        advanceCursor: true,
+        replayContext: {
+          bankId: st.bankId,
+          bankName: st.label,
+          targetLines: st.targetLines,
+          label,
+          stageId: st.id
+        }
+      });
+      return;
+    }
     if (p.autoMode) {
       const shouldAdvance = !completedRef.current && !replayStageRef.current;
       const targetStage = shouldAdvance
@@ -1248,7 +1716,10 @@ export function PracticeView({
             return;
           }
           e.preventDefault();
-          if (completedRef.current.isAuto) {
+          const done = completedRef.current;
+          if (done.isSprint || done.isSurvival) {
+            handleRestartSet(false);
+          } else if (done.isAuto) {
             handleNextStage();
           } else {
             handleRestartSet(true);
@@ -1258,6 +1729,31 @@ export function PracticeView({
       }
 
       if (isEditableElement(e.target)) {
+        return;
+      }
+
+      // Clean instant restart: Alt+Shift+R or Ctrl+R (never trap Tab / Shift+Tab!)
+      if (
+        !e.repeat &&
+        e.key.toLowerCase() === 'r' &&
+        ((e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) ||
+          (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey))
+      ) {
+        e.preventDefault();
+        handleRestartSet(false);
+        return;
+      }
+
+      // Allow Tab / Shift+Tab freely for WCAG 2.1.2 keyboard navigation
+      if (e.key === 'Tab') {
+        return;
+      }
+
+      // Close display/audio popover cleanly on Escape
+      if (e.key === 'Escape' && !e.repeat && settingsOpenRef.current) {
+        e.preventDefault();
+        setSettingsOpen(false);
+        rootRef.current?.focus({ preventScroll: true });
         return;
       }
 
@@ -1273,11 +1769,17 @@ export function PracticeView({
       if (e.key === 'Escape') {
         if (e.repeat) return;
         e.preventDefault();
+        if (activeExamRef.current) {
+          showTransientBanner('晋级考核进行中，计时无法暂停（可点击「退出考核」）', 'warn');
+          return;
+        }
         sharedSoundEngine.cue(pausedRef.current ? 'resume' : 'pause');
         setPaused((prev) => {
           const next = !prev;
           if (next) {
+            pausedAtRef.current = Date.now();
             engineRef.current?.pause();
+            cancelSpeechSynthesis();
             clearHeldKeys();
           }
           return next;
@@ -1308,7 +1810,7 @@ export function PracticeView({
       }
 
       // Guard against browser scrolling / quick find on active keys
-      if (e.key === ' ' || e.key === 'Backspace' || e.key === 'Tab' || e.key === "'" || e.key === '/') {
+      if (e.key === ' ' || e.key === 'Backspace' || e.key === "'" || e.key === '/') {
         e.preventDefault();
       }
 
@@ -1333,7 +1835,23 @@ export function PracticeView({
         }
       }
 
-      if (pausedRef.current || !engineRef.current || itemsRef.current.length === 0) {
+      // Auto-resume cleanly from blur/Esc pause when user types a printable char after 150ms guard
+      if (pausedRef.current) {
+        const isPrintable =
+          !e.repeat &&
+          e.key.length === 1 &&
+          e.key.charCodeAt(0) >= 0x20 &&
+          e.key.charCodeAt(0) <= 0x7e;
+        if (isPrintable && Date.now() - pausedAtRef.current >= BLUR_RESUME_GUARD_MS) {
+          pausedRef.current = false;
+          setPaused(false);
+          sharedSoundEngine.cue('resume');
+        } else {
+          return;
+        }
+      }
+
+      if (!engineRef.current || itemsRef.current.length === 0) {
         return;
       }
 
@@ -1398,6 +1916,16 @@ export function PracticeView({
         return;
       }
 
+      const pModeNow = prefsRef.current.practiceMode ?? 'standard';
+      if (
+        !activeExamRef.current &&
+        !sprintStartedRef.current &&
+        (pModeNow === '15s' || pModeNow === '30s' || pModeNow === '60s')
+      ) {
+        sprintStartedRef.current = true;
+        sprintLastTickRef.current = performance.now();
+      }
+
       pressSeqRef.current += 1;
       setLastPressed({
         key: e.key,
@@ -1405,7 +1933,15 @@ export function PracticeView({
         correct: outcome.accepted,
         seq: pressSeqRef.current
       });
-      playSwitch(e.code || e.key, true);
+      const flowNow =
+        outcome.snapshot.comboStreak >= 100
+          ? 3
+          : outcome.snapshot.comboStreak >= 50
+            ? 2
+            : outcome.snapshot.comboStreak >= 25
+              ? 1
+              : 0;
+      playSwitch(e.code || e.key, true, flowNow);
       setSnapshot(outcome.snapshot);
 
       if (outcome.event) {
@@ -1415,16 +1951,39 @@ export function PracticeView({
 
       if (outcome.accepted) {
         setLastWasError(false);
+        if (outcome.event) {
+          const lineElapsed = Math.max(0, outcome.snapshot.sessionDurationMs - lineStartActiveMsRef.current);
+          lineCharTimestampsRef.current[outcome.event.idx] = Math.round(lineElapsed);
+        }
         if (outcome.lineCompleted && outcome.completedLine) {
           sharedSoundEngine.playLineComplete();
           enqueueEvent(outcome.completedLine);
 
-          sessionLinesRef.current += 1;
-          if (outcome.completedLine.accuracy >= 0.96) {
-            sessionHighPrecRef.current += 1;
+          const finishedTimestamps = [...lineCharTimestampsRef.current];
+          const bankForGhost = activeBankRef.current?.id ?? '';
+          const seg = findSlowestSegment(outcome.completedLine.targetText, finishedTimestamps);
+          if (seg && (!slowestSegmentRef.current || seg.durationMs > slowestSegmentRef.current.durationMs)) {
+            slowestSegmentRef.current = seg;
           }
+          if (!lineHadErrorRef.current && outcome.completedLine.errorCount === 0 && bankForGhost) {
+            saveGhostEntry(
+              bankForGhost,
+              outcome.completedLine.targetText,
+              finishedTimestamps,
+              outcome.completedLine.durationMs,
+              outcome.completedLine.cpm
+            );
+          }
+          lineCharTimestampsRef.current = [];
+          lineHadErrorRef.current = false;
+
+          sessionLinesRef.current += 1;
+          sessionLineScaledXpRef.current += estimateLineScaledXp(
+            outcome.completedLine.charCount,
+            outcome.completedLine.accuracy
+          );
           setSessionLinesDone(sessionLinesRef.current);
-          setSessionHighPrecLines(sessionHighPrecRef.current);
+          setSessionLineScaledXp(sessionLineScaledXpRef.current);
           setLineCelebrateSeq((s) => s + 1);
 
           // Rank Promotion Exam mode: advance exam items cleanly without touching AutoCoach
@@ -1433,16 +1992,23 @@ export function PracticeView({
             examLinesCompletedRef.current += 1;
             const nextExamIdx = indexRef.current + 1;
             if (nextExamIdx < itemsRef.current.length) {
-              notifySessionProgress();
+              flushMidSetQuietly();
               const nextSnap = engine.startLine(itemsRef.current[nextExamIdx]);
+              lineStartActiveMsRef.current = nextSnap.sessionDurationMs;
+              setPaceCharIndex(null);
               setCurrentIndex(nextExamIdx);
               setSnapshot(nextSnap);
               resetSmartTimer();
             } else {
+              const examSessionId = engine.sessionId;
               const summary = finalizeCurrentEngine();
+              cancelIdleNotify();
+              hasUnnotifiedLinesRef.current = false;
               clearHeldKeys();
               if (summary) {
                 void submitExamPayload({
+                  examId: currentExam.examId,
+                  sessionId: examSessionId,
                   targetTierId: currentExam.targetTierId,
                   avgCpm: summary.avgCpm,
                   accuracy: summary.accuracy,
@@ -1452,6 +2018,53 @@ export function PracticeView({
                   linesCompleted: examLinesCompletedRef.current
                 });
               }
+            }
+            return;
+          }
+
+          // Timed sprint & 3-heart survival auto-advance with bounded rolling queue in survival
+          const activePMode = prefsRef.current.practiceMode ?? 'standard';
+          if (
+            activePMode === '15s' ||
+            activePMode === '30s' ||
+            activePMode === '60s' ||
+            activePMode === 'survival'
+          ) {
+            flushMidSetQuietly();
+            const bankPool = activeBankRef.current?.items ?? itemsRef.current;
+            let nextItems = itemsRef.current;
+            let nextEndlessIdx = indexRef.current + 1;
+            if (bankPool.length > 0) {
+              if (activePMode === 'survival') {
+                // Keep a bounded window: last 2 + current + upcoming 8
+                nextItems = [...nextItems];
+                while (nextItems.length - nextEndlessIdx <= SURVIVAL_UPCOMING_KEEP) {
+                  nextItems.push(bankPool[survivalPoolCursorRef.current % bankPool.length]);
+                  survivalPoolCursorRef.current = (survivalPoolCursorRef.current + 1) % bankPool.length;
+                }
+                if (nextEndlessIdx > SURVIVAL_HISTORY_KEEP) {
+                  const drop = nextEndlessIdx - SURVIVAL_HISTORY_KEEP;
+                  nextItems = nextItems.slice(drop);
+                  nextEndlessIdx = SURVIVAL_HISTORY_KEEP;
+                }
+                itemsRef.current = nextItems;
+                setSessionItems(nextItems);
+              } else if (nextEndlessIdx >= nextItems.length) {
+                const nextItem = bankPool[survivalPoolCursorRef.current % bankPool.length];
+                survivalPoolCursorRef.current = (survivalPoolCursorRef.current + 1) % bankPool.length;
+                nextItems = [...nextItems, nextItem];
+                itemsRef.current = nextItems;
+                setSessionItems(nextItems);
+              }
+            }
+            const nextTargetItem = itemsRef.current[nextEndlessIdx];
+            if (nextTargetItem) {
+              const nextSnap = engine.startLine(nextTargetItem);
+              lineStartActiveMsRef.current = nextSnap.sessionDurationMs;
+              setPaceCharIndex(null);
+              setCurrentIndex(nextEndlessIdx);
+              setSnapshot(nextSnap);
+              resetSmartTimer();
             }
             return;
           }
@@ -1469,8 +2082,12 @@ export function PracticeView({
           }
 
           const isAuto = prefsRef.current.autoMode;
+          const useAdaptive =
+            isAuto &&
+            prefsRef.current.autoCoachEngine !== 'classic' &&
+            Boolean(adaptivePlanRef.current && adaptivePlanRef.current.stages.length > 0);
           const isReplaying = Boolean(replayStageRef.current);
-          const shouldAdvanceCoach = isAuto && !isReplaying;
+          const shouldAdvanceCoach = isAuto && !useAdaptive && !isReplaying;
           const stageBeforeStep = isAuto ? coachRef.current.getCurrentStage() : null;
           let autoStep = null;
           if (shouldAdvanceCoach) {
@@ -1486,53 +2103,69 @@ export function PracticeView({
 
           if (reachedSetEnd) {
             const currentBankName = activeBankRef.current?.name ?? '';
-            const completedStageTitle = isReplaying
-              ? (replayStageRef.current?.label ?? currentBankName)
-              : stageBeforeStep
-                ? stageBeforeStep.label
-                : null;
-            if (isAuto && stageBeforeStep && !isReplaying) {
+            const requestBankId = runConfigRef.current?.requestBankId ?? activeBankRef.current?.id ?? '';
+            const completedStageId = runConfigRef.current?.stageId ?? null;
+            const completedStageTitle = useAdaptive
+              ? (runConfigRef.current?.stageLabel ?? adaptivePlanRef.current?.stages[adaptiveStageIdxRef.current]?.label ?? currentBankName)
+              : isReplaying
+                ? (replayStageRef.current?.label ?? currentBankName)
+                : stageBeforeStep
+                  ? stageBeforeStep.label
+                  : null;
+            if (isAuto && !useAdaptive && stageBeforeStep && !isReplaying) {
               stageTargetRef.current = stageBeforeStep.targetLines;
             }
             const summary = finalizeCurrentEngine();
             notifySessionProgress();
             clearHeldKeys();
+            cancelSpeechSynthesis();
+            // Refresh adaptive plan ONLY after flushing events at set end, re-anchoring by stage ID
+            if (useAdaptive) {
+              void refreshAdaptivePlanAfterFlush(completedStageId);
+            }
             if (summary) {
-              const nextSt = isAuto ? coachRef.current.getCurrentStage() : null;
-              const nextLabel = nextSt
-                ? nextSt.roundCompleted
+              let nextLabel: string | null = null;
+              if (useAdaptive && adaptivePlanRef.current) {
+                const nIdx = (adaptiveStageIdxRef.current + 1) % adaptivePlanRef.current.stages.length;
+                nextLabel = `智能 ${nIdx + 1}/${adaptivePlanRef.current.stages.length} · ${adaptivePlanRef.current.stages[nIdx].label}`;
+              } else if (isAuto) {
+                const nextSt = coachRef.current.getCurrentStage();
+                nextLabel = nextSt.roundCompleted
                   ? `自动循环 · ${nextSt.label}`
-                  : `自动 ${nextSt.stageIndex + 1}/${nextSt.totalStages} · ${nextSt.label}`
-                : null;
-              const earnedXp = estimateSessionXp(
-                summary.totalKeystrokes,
-                sessionLinesRef.current,
-                sessionHighPrecRef.current
-              );
+                  : `自动 ${nextSt.stageIndex + 1}/${nextSt.totalStages} · ${nextSt.label}`;
+              }
+              const earnedXp = estimateSessionXp(summary.totalKeystrokes, sessionLineScaledXpRef.current);
               setModalDismissed(false);
               sharedSoundEngine.cue('complete');
               setCompletedSet({
                 summary,
                 bankName: currentBankName,
+                requestBankId,
                 stageLabel: completedStageTitle,
                 nextStageLabel: nextLabel,
                 dailyRoundCompleted: Boolean(autoStep?.dailyRoundCompleted),
                 isAuto,
-                earnedXp
+                isSprint: false,
+                isSurvival: false,
+                earnedXp,
+                linesDone: sessionLinesRef.current,
+                slowestSegment: slowestSegmentRef.current
               });
             }
           } else if (nextLineIdx < itemsRef.current.length) {
-            notifySessionProgress();
+            flushMidSetQuietly();
             const nextSnap = engine.startLine(itemsRef.current[nextLineIdx]);
+            lineStartActiveMsRef.current = nextSnap.sessionDurationMs;
+            setPaceCharIndex(null);
             setCurrentIndex(nextLineIdx);
             setSnapshot(nextSnap);
-            if (isAuto) {
+            if (isAuto && !useAdaptive) {
               const stInfo = formatStageStatus(isReplaying);
               setCoachLabel(stInfo.label);
             }
             resetSmartTimer();
           } else {
-            notifySessionProgress();
+            flushMidSetQuietly();
             const st = coachRef.current.getCurrentStage();
             void startBankSession(st.bankId, {
               isAuto,
@@ -1544,11 +2177,28 @@ export function PracticeView({
           resetSmartTimer();
         }
       } else {
+        lineHadErrorRef.current = true;
         setLastWasError(true);
         setErrorShakeSeq((s) => s + 1);
         sharedSoundEngine.playErrorThud();
         if (expectedBefore && isOverShiftError(expectedBefore, e.key) && !e.shiftKey) {
           setCapsLockOn(true);
+        }
+        if (!activeExamRef.current && prefsRef.current.practiceMode === 'survival') {
+          if (expectedBefore) {
+            survivalMistakesRef.current.push({
+              expected: expectedBefore,
+              actual: e.key,
+              tokenText: outcome.event?.tokenText ?? expectedBefore
+            });
+          }
+          const nextHearts = Math.max(0, heartsLeftRef.current - 1);
+          heartsLeftRef.current = nextHearts;
+          setHeartsLeft(nextHearts);
+          if (nextHearts <= 0) {
+            finishSpecialRun('survival');
+            return;
+          }
         }
         resetSmartTimer();
       }
@@ -1565,15 +2215,19 @@ export function PracticeView({
       window.removeEventListener('compositionend', onCompositionEnd);
     };
   }, [
+    cancelIdleNotify,
     clearHeldKeys,
     enqueueEvent,
     ensureSessionStartEmitted,
     exitExamToPractice,
     finalizeCurrentEngine,
+    finishSpecialRun,
+    flushMidSetQuietly,
     formatStageStatus,
     handleNextStage,
     handleRestartSet,
     notifySessionProgress,
+    refreshAdaptivePlanAfterFlush,
     resetSmartTimer,
     showTransientBanner,
     startBankSession,
@@ -1597,31 +2251,148 @@ export function PracticeView({
   const prompt = sessionItems[currentIndex];
   const layout = useMemo(() => prompt && promptLayout(prompt, activeBank?.id), [prompt, activeBank?.id]);
   const showPinyinToggle = layout === 'hanzi' || layout === 'mixed';
-  const showGlossToggle = layout === 'vocabulary';
+  const hasAnyGlossInPrompt = useMemo(
+    () => Boolean(prompt?.tokens.some((t) => Boolean(t.gloss))),
+    [prompt]
+  );
+  const showGlossToggle = layout === 'vocabulary' || hasAnyGlossInPrompt;
+  const practiceMode: PracticeMode = activeExam ? 'standard' : (prefs.practiceMode ?? 'standard');
+  const isSprintMode = practiceMode === '15s' || practiceMode === '30s' || practiceMode === '60s';
+  const isSurvivalMode = practiceMode === 'survival';
+  const useAdaptiveRibbon =
+    prefs.autoMode &&
+    !activeExam &&
+    prefs.autoCoachEngine !== 'classic' &&
+    Boolean(adaptivePlan && adaptivePlan.stages.length > 0);
+  const targetPaceCpm = (() => {
+    const pt = prefs.paceTarget ?? 'off';
+    if (pt === 'off' || pt === 'ghost') return 0;
+    if (pt === 'pb') return recentPbCpm > 0 ? recentPbCpm : 260;
+    return Number.parseInt(pt, 10) || 0;
+  })();
+  const isGhostMode = (prefs.paceTarget ?? 'off') === 'ghost';
+  const activeGhostEntry = useMemo(
+    () => (isGhostMode && activeBank && prompt ? getGhostEntry(activeBank.id, prompt.targetText) : null),
+    // Re-read after line advances so newly saved ghost records apply cleanly
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isGhostMode, activeBank?.id, prompt?.targetText, currentIndex]
+  );
 
+  // Timed sprint countdown (starts on first keystroke, updates UI only on whole-second changes).
   useEffect(() => {
-    if (!prefs.autoMode || activeExam) return;
-    let cancelled = false;
-    void api
-      .getAdaptiveCoachPlan()
-      .then((plan) => {
-        if (!cancelled) setAdaptivePlan(plan);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [prefs.autoMode, activeExam, sessionLinesDone]);
+    if (!isSprintMode || !active || paused || completedSet || activeExam) return;
+    if (sprintStartedRef.current) {
+      sprintLastTickRef.current = performance.now();
+    }
+    const timer = window.setInterval(() => {
+      if (!sprintStartedRef.current || sprintRemainingRef.current === null) return;
+      const now = performance.now();
+      const dt = Math.max(0, now - sprintLastTickRef.current);
+      sprintLastTickRef.current = now;
+      const next = Math.max(0, sprintRemainingRef.current - dt);
+      sprintRemainingRef.current = next;
+      const nextSec = Math.ceil(next / 1000);
+      if (nextSec !== sprintSecRef.current) {
+        sprintSecRef.current = nextSec;
+        setSprintSecondsLeft(nextSec);
+      }
+      if (next <= 0) {
+        finishSpecialRun('sprint');
+      }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [isSprintMode, active, paused, completedSet, activeExam, finishSpecialRun]);
 
+  // Pace Caret / Same-Prompt Ghost Replay tracker: only updates state when integer char index changes.
+  const hasTypedOnLine = (snapshot?.cursorIndex ?? 0) > 0;
+  useEffect(() => {
+    const activeGhost = isGhostMode ? activeGhostEntry : null;
+    if (
+      (targetPaceCpm <= 0 && !activeGhost) ||
+      !active ||
+      paused ||
+      completedSet ||
+      examResult ||
+      !prompt ||
+      !hasTypedOnLine
+    ) {
+      setPaceCharIndex(null);
+      return;
+    }
+    const lineStart = lineStartActiveMsRef.current;
+    const timer = window.setInterval(() => {
+      const eng = engineRef.current;
+      if (!eng) return;
+      const snap = eng.getSnapshot();
+      const liveDelta =
+        snap.lastKeyTs !== null ? Math.min(5000, Math.max(0, Date.now() - snap.lastKeyTs)) : 0;
+      const lineElapsed = Math.max(0, snap.sessionDurationMs - lineStart + liveDelta);
+      const idx = activeGhost
+        ? getGhostCharIndex(activeGhost, lineElapsed)
+        : Math.floor((lineElapsed / 60000) * targetPaceCpm);
+      setPaceCharIndex((prev) => (prev === idx ? prev : idx));
+    }, 80);
+    return () => window.clearInterval(timer);
+  }, [targetPaceCpm, isGhostMode, activeGhostEntry, active, paused, completedSet, examResult, prompt, hasTypedOnLine]);
+
+  // Cancel TTS immediately whenever speakWord is off, tab leaves Practice, paused, or muted.
+  const mix = useMix();
+  const speechMuted = mix.muted || mix.master <= 0;
+  useEffect(() => {
+    if (!prefs.speakWord || !active || paused || speechMuted) {
+      cancelSpeechSynthesis();
+    }
+  }, [prefs.speakWord, active, paused, speechMuted]);
+
+  // Optional English word pronunciation using browser speechSynthesis (strictly gated by master mute).
+  useEffect(() => {
+    if (!prefs.speakWord || !active || paused || !prompt || !hasAnyGlossInPrompt) return;
+    if (soundMixer.muted || soundMixer.effectiveVolume('master') <= 0) {
+      cancelSpeechSynthesis();
+      return;
+    }
+    if (typeof window === 'undefined' || typeof window.speechSynthesis === 'undefined') return;
+    const cursor = snapshot?.cursorIndex ?? 0;
+    let offset = 0;
+    let activeWord = '';
+    for (const tok of prompt.tokens) {
+      const len = tok.keys.length;
+      if (cursor >= offset && cursor < offset + len && tok.kind !== 'space' && tok.gloss) {
+        activeWord = tok.display.trim();
+        break;
+      }
+      offset += len;
+    }
+    if (activeWord && activeWord !== lastSpokenWordRef.current && /[A-Za-z]/.test(activeWord)) {
+      lastSpokenWordRef.current = activeWord;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(activeWord);
+        utter.lang = 'en-US';
+        utter.rate = 1.0;
+        utter.volume = Math.min(1, Math.max(0, soundMixer.effectiveVolume('master')));
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Gracefully ignore speech synthesis errors
+      }
+    }
+  }, [prefs.speakWord, active, paused, speechMuted, prompt, hasAnyGlossInPrompt, snapshot?.cursorIndex]);
+
+  const isDictating = Boolean(prefs.dictationMode);
   const glossRanges = useMemo(() => {
-    if (!prompt || !showGlossToggle || prefs.showGloss === false) return [];
+    if (!prompt || !showGlossToggle || (!isDictating && prefs.showGloss === false)) return [];
     let end = 0;
-    return prompt.tokens.map(token => {
+    return prompt.tokens.map((token) => {
       end += token.keys.length;
-      return { end, gloss: token.gloss ? token.display + ' · ' + token.gloss : '' };
+      const g = token.gloss?.trim() ?? '';
+      return { end, gloss: g ? (isDictating ? g : `${token.display} · ${g}`) : '' };
     });
-  }, [prompt, showGlossToggle, prefs.showGloss]);
-  const currentGloss = glossRanges.find(token => token.end > (snapshot?.cursorIndex ?? 0))?.gloss;
+  }, [prompt, showGlossToggle, prefs.showGloss, isDictating]);
+  const currentGloss = glossRanges.find((token) => token.end > (snapshot?.cursorIndex ?? 0))?.gloss;
+  const ghostLeadDelta =
+    isGhostMode && activeGhostEntry && paceCharIndex !== null && hasTypedOnLine
+      ? (snapshot?.cursorIndex ?? 0) - paceCharIndex
+      : null;
 
   const progressRatio = useMemo(() => {
     const totalLines = sessionItems.length || stageTargetRef.current;
@@ -1642,11 +2413,13 @@ export function PracticeView({
   const hasAccuracyData = Boolean(snapshot && (snapshot.sessionChars > 0 || snapshot.sessionErrorCount > 0));
   const accuracyPct = snapshot ? Math.round(snapshot.accuracy * 1000) / 10 : 100;
   const combo = snapshot?.comboStreak ?? 0;
-  const liveSessionXp = estimateSessionXp(
-    snapshot?.sessionChars ?? 0,
-    sessionLinesDone,
-    sessionHighPrecLines
-  );
+  const flowLevel: 0 | 1 | 2 | 3 = combo >= 100 ? 3 : combo >= 50 ? 2 : combo >= 25 ? 1 : 0;
+  const liveSessionXp = estimateSessionXp(snapshot?.sessionChars ?? 0, sessionLineScaledXp);
+  const partialXpHint =
+    snapshot && snapshot.cursorIndex > 0 && snapshot.sessionChars >= 0 && sessionLinesDone === 0
+      ? estimateSessionXp(snapshot.sessionChars, snapshot.cursorIndex, snapshot.accuracy)
+      : liveSessionXp;
+  const displayedSessionXp = sessionLinesDone > 0 ? liveSessionXp : partialXpHint;
 
   // Derive AutoCoach 7-stage ribbon state (recomputed on coachStageTick)
   const coachStage = useMemo(() => {
@@ -1663,11 +2436,30 @@ export function PracticeView({
 
   const selectValue = prefs.autoMode ? AUTO_OPTION_VALUE : (activeBank?.id ?? prefs.selectedBankId);
   const handMode = !prefs.showHands ? '隐藏' : prefs.activeHandOnly ? '跟手' : '双手';
-  const mix = useMix();
   const currentSoundProfile = mix.profile;
   const handleToggleSound = () => {
     updateMix({keysOn: !mix.keysOn});
     if (!mix.keysOn) playSwitch();
+  };
+  const handleToggleMute = () => {
+    const nextMuted = !mix.muted;
+    updateMix({ muted: nextMuted });
+    if (nextMuted) cancelSpeechSynthesis();
+  };
+  const handleToggleSpeakWord = () => {
+    const nextVal = !prefsRef.current.speakWord;
+    if (
+      nextVal &&
+      !speechUnavailableNoticedRef.current &&
+      (typeof window === 'undefined' || typeof window.speechSynthesis === 'undefined')
+    ) {
+      speechUnavailableNoticedRef.current = true;
+      showTransientBanner('当前环境不支持语音朗读（speechSynthesis 不可用）', 'warn');
+    }
+    if (!nextVal) {
+      cancelSpeechSynthesis();
+    }
+    setPrefs((p) => ({ ...p, speakWord: nextVal }));
   };
   const handleCycleSoundProfile = () => {
     const owned = ALL_SOUND_PROFILES.filter(id =>
@@ -1688,56 +2480,133 @@ export function PracticeView({
     ? (activeExam.bankLabels[currentIndex] ?? activeExam.bankIds[currentIndex] ?? '综合题')
     : null;
 
+  const handleSelectPracticeMode = useCallback(
+    (mode: PracticeMode) => {
+      setPrefs((p) => ({ ...p, practiceMode: mode }));
+      prefsRef.current = { ...prefsRef.current, practiceMode: mode };
+      const targetBank =
+        runConfigRef.current?.requestBankId && runConfigRef.current.requestBankId !== 'full-benchmark'
+          ? runConfigRef.current.requestBankId
+          : (activeBankRef.current?.id === 'full-benchmark'
+              ? prefsRef.current.selectedBankId === 'full-benchmark'
+                ? 'en-common'
+                : prefsRef.current.selectedBankId
+              : (activeBankRef.current?.id ?? prefsRef.current.selectedBankId));
+      void startBankSession(targetBank, {
+        isAuto: mode === 'standard' && prefsRef.current.autoMode,
+        modeOverride: mode
+      });
+    },
+    [startBankSession]
+  );
+
+  const modalPrimaryAction = completedSet
+    ? completedSet.isSprint || completedSet.isSurvival
+      ? { label: '原题重赛', run: () => handleRestartSet(false) }
+      : completedSet.isAuto
+        ? { label: '下一阶段', run: handleNextStage }
+        : { label: '换一组', run: () => handleRestartSet(true) }
+    : null;
+
+  const handleLaunchSurvivalRescue = useCallback(() => {
+    const mistakes = completedRef.current?.survivalMistakes ?? [];
+    const primary = mistakes.find((m) => m.expected && m.actual && m.expected !== m.actual);
+    const drillId = primary
+      ? `confusion:${encodeURIComponent(primary.expected)}:${encodeURIComponent(primary.actual)}`
+      : 'weak-drill';
+    setPrefs((p) => ({ ...p, autoMode: false, practiceMode: 'standard', selectedBankId: drillId }));
+    prefsRef.current = {
+      ...prefsRef.current,
+      autoMode: false,
+      practiceMode: 'standard',
+      selectedBankId: drillId
+    };
+    void startBankSession(drillId, { isAuto: false, modeOverride: 'standard' });
+  }, [startBankSession]);
+
   return (
-    <div className="pv-root" ref={rootRef} tabIndex={-1} data-desk={deskTheme}>
-      <header className="pv-toolbar">
+    <div className={`pv-root${isZen ? ' is-zen' : ''}`} ref={rootRef} tabIndex={-1} data-desk={deskTheme}>
+      {isZen && onToggleZen && (
+        <button
+          type="button"
+          className="pv-zen-exit-pill"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            releaseControlFocus();
+            onToggleZen();
+          }}
+        >
+          <Minimize2 size={13} aria-hidden="true" />
+          退出专注模式 (Ctrl+Shift+Z)
+        </button>
+      )}
+      <header className="pv-toolbar pv-toolbar-compact">
         <div className="pv-left">
           {activeExam ? (
             <span className="pv-exam-mode">综合晋级考</span>
           ) : (
-            <div className="pv-select-wrap">
+            <>
+              <div className="pv-select-wrap">
+                <select
+                  className="pv-select"
+                  aria-label="选择词库"
+                  value={selectValue}
+                  onChange={(e) => handleSelectBankChange(e.target.value, e.target)}
+                  onBlur={() => {
+                    if (activeRef.current) {
+                      window.requestAnimationFrame(() => {
+                        if (document.activeElement === document.body) {
+                          rootRef.current?.focus({ preventScroll: true });
+                        }
+                      });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.currentTarget.blur();
+                      rootRef.current?.focus({ preventScroll: true });
+                    }
+                  }}
+                >
+                  <option value={AUTO_OPTION_VALUE}>自动强化模式</option>
+                  {pinnedBanks.length > 0 && (
+                    <optgroup label="专项强化">
+                      {pinnedBanks.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {regularBanks.length > 0 && (
+                    <optgroup label="常规词库">
+                      {regularBanks.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+
               <select
-                className="pv-select"
-                aria-label="选择词库"
-                value={selectValue}
-                onChange={(e) => handleSelectBankChange(e.target.value, e.target)}
-                onBlur={() => {
-                  if (activeRef.current) {
-                    window.requestAnimationFrame(() => {
-                      if (document.activeElement === document.body) {
-                        rootRef.current?.focus({ preventScroll: true });
-                      }
-                    });
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.currentTarget.blur();
-                    rootRef.current?.focus({ preventScroll: true });
-                  }
+                className="pv-mini-select pv-mode-select"
+                aria-label="练习模式"
+                value={practiceMode}
+                onChange={(e) => {
+                  e.currentTarget.blur();
+                  releaseControlFocus();
+                  handleSelectPracticeMode(e.target.value as PracticeMode);
                 }}
               >
-                <option value={AUTO_OPTION_VALUE}>自动强化模式</option>
-                {pinnedBanks.length > 0 && (
-                  <optgroup label="专项强化">
-                    {pinnedBanks.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {regularBanks.length > 0 && (
-                  <optgroup label="常规词库">
-                    {regularBanks.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
+                {PRACTICE_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
-            </div>
+            </>
           )}
 
           <div className="pv-metrics">
@@ -1774,141 +2643,266 @@ export function PracticeView({
               <span className="pv-metric-label">连击</span>
             </span>
 
-            {liveSessionXp > 0 && (
+            {displayedSessionXp > 0 && (
               <span className="pv-xp-pill" key={`xp-${lineCelebrateSeq}`} title="本次练习预计获得的经验值">
-                <Sparkles size={12} aria-hidden="true" />+{liveSessionXp} XP
+                <Sparkles size={12} aria-hidden="true" />+{displayedSessionXp} XP
               </span>
             )}
           </div>
         </div>
 
         <div className="pv-controls">
-          {showPinyinToggle && (
-            <button
-              type="button"
-              className={`pv-icon-btn ${prefs.showPinyin ? 'active' : ''}`}
-              aria-pressed={prefs.showPinyin}
-              title={prefs.showPinyin ? '隐藏声调拼音（盲打模式）' : '显示声调拼音'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                releaseControlFocus();
-                setPrefs((p) => ({ ...p, showPinyin: !p.showPinyin }));
-              }}
-            >
-              拼音
-            </button>
-          )}
-
-          {showGlossToggle && (
-            <button
-              type="button"
-              className={`pv-icon-btn ${prefs.showGloss !== false ? 'active' : ''}`}
-              aria-pressed={prefs.showGloss !== false}
-              title={prefs.showGloss !== false ? '隐藏英文中文释义' : '在英文词上方显示中文释义'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                releaseControlFocus();
-                setPrefs((p) => ({ ...p, showGloss: p.showGloss === false }));
-              }}
-            >
-              释义
-            </button>
-          )}
-
           {!activeExam && (
             <button
               type="button"
-              className={`pv-icon-btn ${activeBank?.id === 'full-benchmark' ? 'active' : ''}`}
-              title="全面测试：跨全库随机抽题（词池/名言/诗词/混排/代码/数符/Shift）"
+              className={`pv-icon-btn${paused ? ' active' : ''}`}
+              aria-pressed={paused}
+              aria-label={paused ? '继续练习' : '暂停练习'}
+              title={paused ? '继续练习 (Esc)' : '暂停练习 (Esc)'}
               onClick={(e) => {
                 e.currentTarget.blur();
                 releaseControlFocus();
-                setPrefs((p) => ({ ...p, autoMode: false, selectedBankId: 'full-benchmark' }));
-                void startBankSession('full-benchmark', { isAuto: false, targetLines: 20 });
+                sharedSoundEngine.cue(pausedRef.current ? 'resume' : 'pause');
+                setPaused((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    pausedAtRef.current = Date.now();
+                    engineRef.current?.pause();
+                    cancelSpeechSynthesis();
+                    clearHeldKeys();
+                  }
+                  return next;
+                });
               }}
             >
-              全面测试
+              {paused ? <Play size={14} strokeWidth={2} /> : <Pause size={14} strokeWidth={2} />}
             </button>
           )}
 
-          <button
-            type="button"
-            className={`pv-icon-btn ${prefs.showHands ? 'active' : ''}`}
-            aria-label={`3D 手势引导，当前为${handMode}`}
-            title="切换双手、仅显示当前用手或隐藏手势"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              releaseControlFocus();
-              setPrefs((p) => ({
-                ...p,
-                showHands: !p.showHands || !p.activeHandOnly,
-                activeHandOnly: p.showHands && !p.activeHandOnly
-              }));
-            }}
-          >
-            <Hand size={15} strokeWidth={1.9} />
-            {handMode}
-          </button>
-
-          <div className="pv-segmented" role="radiogroup" aria-label="提示模式">
-            {(
-              [
-                { id: 'always', label: '提示' },
-                { id: 'smart', label: '智能' },
-                { id: 'off', label: '关' }
-              ] as Array<{ id: HintMode; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={prefs.hintMode === opt.id}
-                className={prefs.hintMode === opt.id ? 'active' : ''}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  releaseControlFocus();
-                  setPrefs((p) => ({ ...p, hintMode: opt.id }));
-                }}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            className={`pv-icon-btn ${mix.keysOn ? 'active' : ''}`}
-            aria-pressed={mix.keysOn}
-            aria-label="按键音效"
-            title={mix.keysOn ? '关闭按键音效' : '开启按键音效'}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              releaseControlFocus();
-              handleToggleSound();
-            }}
-          >
-            {mix.keysOn ? (
-              <Volume2 size={15} strokeWidth={1.9} />
-            ) : (
-              <VolumeX size={15} strokeWidth={1.9} />
-            )}
-          </button>
-
-          {mix.keysOn && (
+          <div className="pv-popover-anchor" ref={settingsWrapRef}>
             <button
               type="button"
-              className="pv-icon-btn pv-sound-profile-btn"
-              aria-label={`切换音色，当前为${SOUND_NAMES[currentSoundProfile]}`}
-              title={`音色：${SOUND_NAMES[currentSoundProfile]}（点击切换已解锁音色）`}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                releaseControlFocus();
-                handleCycleSoundProfile();
-              }}
+              className={`pv-icon-btn${settingsOpen ? ' active' : ''}`}
+              aria-expanded={settingsOpen}
+              aria-haspopup="dialog"
+              aria-label="显示与声音"
+              onClick={() => setSettingsOpen((v) => !v)}
             >
-              {SOUND_NAMES[currentSoundProfile]}
+              <SlidersHorizontal size={14} strokeWidth={1.9} aria-hidden="true" />
+              <span>显示与声音</span>
             </button>
-          )}
+            {settingsOpen && (
+              <div className="pv-popover" role="dialog" aria-label="显示与声音设置">
+                <div className="pv-popover-row">
+                  <span className="pv-popover-label">显示</span>
+                  <div className="pv-popover-group">
+                    {showPinyinToggle && (
+                      <button
+                        type="button"
+                        className={`pv-icon-btn ${prefs.showPinyin ? 'active' : ''}`}
+                        aria-pressed={prefs.showPinyin}
+                        onClick={() => setPrefs((p) => ({ ...p, showPinyin: !p.showPinyin }))}
+                      >
+                        拼音
+                      </button>
+                    )}
+                    {showGlossToggle && (
+                      <>
+                        <button
+                          type="button"
+                          className={`pv-icon-btn ${prefs.showGloss !== false || isDictating ? 'active' : ''}`}
+                          aria-pressed={prefs.showGloss !== false || isDictating}
+                          disabled={isDictating}
+                          title={isDictating ? '默写模式下自动显示中文释义' : '在英文词上方显示中文释义'}
+                          onClick={() => setPrefs((p) => ({ ...p, showGloss: p.showGloss === false }))}
+                        >
+                          释义
+                        </button>
+                        <button
+                          type="button"
+                          className={`pv-icon-btn ${prefs.speakWord ? 'active' : ''}`}
+                          aria-pressed={Boolean(prefs.speakWord)}
+                          title="朗读当前英文单词（受主音量/静音控制）"
+                          onClick={handleToggleSpeakWord}
+                        >
+                          朗读
+                        </button>
+                        <button
+                          type="button"
+                          className={`pv-icon-btn ${prefs.dictationMode ? 'active' : ''}`}
+                          aria-pressed={Boolean(prefs.dictationMode)}
+                          title="默写模式：隐藏英文拼写、下题预览与键盘提示，仅保留中文释义"
+                          onClick={() => setPrefs((p) => ({ ...p, dictationMode: !p.dictationMode }))}
+                        >
+                          默写
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className={`pv-icon-btn ${prefs.showHands ? 'active' : ''}`}
+                      aria-label={`3D 手势引导，当前为${handMode}`}
+                      onClick={() =>
+                        setPrefs((p) => ({
+                          ...p,
+                          showHands: !p.showHands || !p.activeHandOnly,
+                          activeHandOnly: p.showHands && !p.activeHandOnly
+                        }))
+                      }
+                    >
+                      <Hand size={13} strokeWidth={1.9} />
+                      {handMode}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pv-popover-row">
+                  <span className="pv-popover-label">提示</span>
+                  <div className="pv-segmented" role="radiogroup" aria-label="提示模式">
+                    {(
+                      [
+                        { id: 'always', label: '常显' },
+                        { id: 'smart', label: '智能' },
+                        { id: 'off', label: '关' }
+                      ] as Array<{ id: HintMode; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={prefs.hintMode === opt.id}
+                        className={prefs.hintMode === opt.id ? 'active' : ''}
+                        onClick={() => setPrefs((p) => ({ ...p, hintMode: opt.id }))}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pv-popover-row">
+                  <span className="pv-popover-label">配速</span>
+                  <select
+                    className="pv-mini-select"
+                    aria-label="配速光标"
+                    value={prefs.paceTarget ?? 'off'}
+                    onChange={(e) => setPrefs((p) => ({ ...p, paceTarget: e.target.value as PaceTarget }))}
+                  >
+                    {PACE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.id === 'pb'
+                          ? recentPbCpm > 0
+                            ? `配速: 近期最高日均(${recentPbCpm})`
+                            : '配速: 260 基准配速'
+                          : opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="pv-popover-row">
+                  <span className="pv-popover-label">排版</span>
+                  <div className="pv-popover-group">
+                    <div className="pv-segmented pv-mini-seg" role="group" aria-label="字号">
+                      {(['sm', 'md', 'lg'] as const).map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          className={visuals.fontSize === sz ? 'active' : ''}
+                          onClick={() => setVisuals({ fontSize: sz })}
+                        >
+                          {sz === 'sm' ? '小' : sz === 'md' ? '中' : '大'}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="pv-segmented pv-mini-seg" role="group" aria-label="光标样式">
+                      {([
+                        { id: 'underline', label: '▁' },
+                        { id: 'bar', label: '│' },
+                        { id: 'block', label: '█' }
+                      ] as const).map((cs) => (
+                        <button
+                          key={cs.id}
+                          type="button"
+                          className={visuals.caretStyle === cs.id ? 'active' : ''}
+                          onClick={() => setVisuals({ caretStyle: cs.id })}
+                        >
+                          {cs.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pv-popover-row">
+                  <span className="pv-popover-label">声音</span>
+                  <div className="pv-popover-group">
+                    <button
+                      type="button"
+                      className={`pv-icon-btn ${!mix.muted && mix.master > 0 ? 'active' : ''}`}
+                      aria-pressed={mix.muted || mix.master <= 0}
+                      onClick={handleToggleMute}
+                    >
+                      {mix.muted || mix.master <= 0 ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                      {mix.muted || mix.master <= 0 ? '已静音' : '主音量开'}
+                    </button>
+                    <button
+                      type="button"
+                      className={`pv-icon-btn ${mix.keysOn ? 'active' : ''}`}
+                      aria-pressed={mix.keysOn}
+                      onClick={handleToggleSound}
+                    >
+                      键音
+                    </button>
+                    {mix.keysOn && (
+                      <button
+                        type="button"
+                        className="pv-icon-btn pv-sound-profile-btn"
+                        aria-label={`切换音色，当前为${SOUND_NAMES[currentSoundProfile]}`}
+                        onClick={handleCycleSoundProfile}
+                      >
+                        {SOUND_NAMES[currentSoundProfile]}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {!activeExam && (
+                  <div className="pv-popover-row">
+                    <span className="pv-popover-label">测试</span>
+                    <button
+                      type="button"
+                      className={`pv-icon-btn ${activeBank?.id === 'full-benchmark' ? 'active' : ''}`}
+                      title="全面测试：跨全库随机抽 20 题（自动切回标准组）"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        releaseControlFocus();
+                        setPrefs((p) => ({
+                          ...p,
+                          autoMode: false,
+                          practiceMode: 'standard',
+                          selectedBankId: 'full-benchmark'
+                        }));
+                        prefsRef.current = {
+                          ...prefsRef.current,
+                          autoMode: false,
+                          practiceMode: 'standard',
+                          selectedBankId: 'full-benchmark'
+                        };
+                        void startBankSession('full-benchmark', {
+                          isAuto: false,
+                          targetLines: 20,
+                          modeOverride: 'standard'
+                        });
+                      }}
+                    >
+                      全面测试（20 题）
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {prefs.autoMode && !activeExam && (
             <button
@@ -1930,7 +2924,7 @@ export function PracticeView({
             type="button"
             className="pv-icon-btn"
             aria-label={activeExam ? '重新开始考试' : '重来'}
-            title={activeExam ? '重新开始本次晋级考核' : '重新开始本组'}
+            title={activeExam ? '重新开始本次晋级考核' : '重新开始本组（快捷键 Alt+Shift+R / Ctrl+R）'}
             onClick={(e) => {
               e.currentTarget.blur();
               releaseControlFocus();
@@ -1939,6 +2933,22 @@ export function PracticeView({
           >
             <RotateCcw size={15} strokeWidth={1.9} />
           </button>
+
+          {onToggleZen && (
+            <button
+              type="button"
+              className={`pv-icon-btn${isZen ? ' active' : ''}`}
+              aria-label={isZen ? '退出 Zen 专注模式' : '进入 Zen 专注模式'}
+              title="Zen 专注模式 (Ctrl+Shift+Z)"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                releaseControlFocus();
+                onToggleZen();
+              }}
+            >
+              {isZen ? <Minimize2 size={15} strokeWidth={1.9} /> : <Maximize2 size={15} strokeWidth={1.9} />}
+            </button>
+          )}
         </div>
       </header>
 
@@ -1986,42 +2996,93 @@ export function PracticeView({
         </div>
       ) : (
         prefs.autoMode && (
-          <div className="pv-stage-ribbon" aria-label="每日 7 阶段训练进度">
+          <div className="pv-stage-ribbon" aria-label={useAdaptiveRibbon ? '智能弱项处方阶段' : '每日 7 阶段训练进度'}>
             <div className="pv-stage-steps">
-              {STAGE_SHORT_LABELS.map((label, idx) => {
-                const isDone = coachStage.roundCompleted || idx < coachStage.stageIndex;
-                const isCurrent = !coachStage.roundCompleted && idx === coachStage.stageIndex;
-                const isReplayingThis =
-                  Boolean(replayStageRef.current) &&
-                  replayStageRef.current?.label === AUTO_COACH_STAGES[idx]?.label;
-                return (
-                  <button
-                    key={label}
-                    type="button"
-                    className={`pv-stage-pill${isDone ? ' is-done' : ''}${
-                      isCurrent ? ' is-current' : ''
-                    }${isReplayingThis ? ' is-replaying' : ''}`}
-                    title={
-                      isCurrent
-                        ? `当前阶段：${AUTO_COACH_STAGES[idx]?.label ?? label}（点击重置本阶段）`
-                        : `点击重练 ${AUTO_COACH_STAGES[idx]?.label ?? label}`
-                    }
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      releaseControlFocus();
-                      handleReplayStageByIndex(idx);
-                    }}
-                  >
-                    <span>{label}</span>
-                    {isDone && <Check size={11} strokeWidth={2.6} aria-hidden="true" />}
-                  </button>
-                );
-              })}
-              {coachStage.roundCompleted && (
-                <span className="pv-stage-pill is-current">循环 · {coachStage.label}</span>
+              {useAdaptiveRibbon && adaptivePlan ? (
+                adaptivePlan.stages.map((st, idx) => {
+                  const isCurrent = idx === adaptiveStageIdx;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      className={`pv-stage-pill${isCurrent ? ' is-current' : ''}`}
+                      title={`${st.tip}（${st.reason} · ${st.targetLines} 行）`}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        releaseControlFocus();
+                        handleReplayAdaptiveStage(idx);
+                      }}
+                    >
+                      <span>{idx + 1}. {st.label}</span>
+                    </button>
+                  );
+                })
+              ) : (
+                <>
+                  {STAGE_SHORT_LABELS.map((label, idx) => {
+                    const isDone = coachStage.roundCompleted || idx < coachStage.stageIndex;
+                    const isCurrent = !coachStage.roundCompleted && idx === coachStage.stageIndex;
+                    const isReplayingThis =
+                      Boolean(replayStageRef.current) &&
+                      replayStageRef.current?.label === AUTO_COACH_STAGES[idx]?.label;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        className={`pv-stage-pill${isDone ? ' is-done' : ''}${
+                          isCurrent ? ' is-current' : ''
+                        }${isReplayingThis ? ' is-replaying' : ''}`}
+                        title={
+                          isCurrent
+                            ? `当前阶段：${AUTO_COACH_STAGES[idx]?.label ?? label}（点击重置本阶段）`
+                            : `点击重练 ${AUTO_COACH_STAGES[idx]?.label ?? label}`
+                        }
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          releaseControlFocus();
+                          handleReplayStageByIndex(idx);
+                        }}
+                      >
+                        <span>{label}</span>
+                        {isDone && <Check size={11} strokeWidth={2.6} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                  {coachStage.roundCompleted && (
+                    <span className="pv-stage-pill is-current">循环 · {coachStage.label}</span>
+                  )}
+                </>
               )}
             </div>
             <div className="pv-stage-actions">
+              {adaptivePlan && adaptivePlan.stages.length > 0 && (
+                <button
+                  type="button"
+                  className="pv-stage-action-btn"
+                  title="在个性化智能处方与经典 7 阶段热身之间切换"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    releaseControlFocus();
+                    const nextEngine = useAdaptiveRibbon ? 'classic' : 'adaptive';
+                    setPrefs((p) => ({ ...p, autoCoachEngine: nextEngine }));
+                    if (nextEngine === 'adaptive') {
+                      const st = adaptivePlan.stages[0];
+                      setAdaptiveStageIdx(0);
+                      adaptiveStageIdxRef.current = 0;
+                      void startBankSession(st.bankId, { isAuto: true, targetLines: st.targetLines });
+                    } else {
+                      const st = coachRef.current.getCurrentStage();
+                      void startBankSession(st.bankId, {
+                        isAuto: true,
+                        targetLines: Math.max(1, st.targetLines - st.lineInStage),
+                        stageIndex: st.stageIndex
+                      });
+                    }
+                  }}
+                >
+                  {useAdaptiveRibbon ? '切经典7阶' : '切智能处方'}
+                </button>
+              )}
               <button
                 type="button"
                 className="pv-stage-action-btn"
@@ -2054,17 +3115,30 @@ export function PracticeView({
       )}
 
       {prefs.autoMode && !activeExam && adaptivePlan && adaptivePlan.diagnosisBullets.length > 0 && (
-        <div className="pv-adaptive-strip" role="status" aria-label="智能弱项诊断">
+        <button
+          type="button"
+          className={`pv-adaptive-strip${adaptiveExpanded ? ' is-expanded' : ''}`}
+          aria-expanded={adaptiveExpanded}
+          aria-label="智能弱项诊断"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            releaseControlFocus();
+            setAdaptiveExpanded((v) => !v);
+          }}
+        >
           <span className="pv-adaptive-chip">
             {adaptivePlan.isColdStart ? '冷启动诊断' : '今日智能处方'}
           </span>
-          {adaptivePlan.diagnosisBullets.slice(0, 3).map((b, i) => (
-            <span key={i}>{i > 0 ? '· ' : ''}{b}</span>
-          ))}
-        </div>
+          <span className="pv-adaptive-text">
+            {adaptiveExpanded
+              ? adaptivePlan.diagnosisBullets.join(' · ')
+              : adaptivePlan.diagnosisBullets[0]}
+          </span>
+        </button>
       )}
 
       <div
+        data-flow={flowLevel > 0 ? String(flowLevel) : undefined}
         className={`pv-sheet${
           lineCelebrateSeq > 0
             ? lineCelebrateSeq % 2 === 0
@@ -2106,6 +3180,30 @@ export function PracticeView({
             )}
           </span>
           <span className="pv-prompt-info">
+            {isSprintMode && sprintSecondsLeft !== null && (
+              <span className={`pv-sprint-timer tabular${sprintSecondsLeft <= 5 ? ' is-urgent' : ''}`}>
+                {sprintSecondsLeft}s
+              </span>
+            )}
+            {isSurvivalMode && (
+              <span className="pv-hearts" aria-label={`剩余生命 ${heartsLeft}/3`}>
+                {[0, 1, 2].map((i) => (
+                  <Heart
+                    key={i}
+                    size={14}
+                    fill={i < heartsLeft ? 'currentColor' : 'none'}
+                    className={i < heartsLeft ? 'is-alive' : 'is-lost'}
+                    aria-hidden="true"
+                  />
+                ))}
+              </span>
+            )}
+            {ghostLeadDelta !== null && (
+              <span className={`pv-ghost-delta tabular${ghostLeadDelta >= 0 ? ' is-ahead' : ' is-behind'}`}>
+                {ghostLeadDelta >= 0 ? `领先 +${ghostLeadDelta} 字` : `落后 ${ghostLeadDelta} 字`}
+              </span>
+            )}
+            {isDictating && showGlossToggle && <span className="pv-layout-label">默写中</span>}
             {layout && <span className="pv-layout-label">{layoutNames[layout]}</span>}
             <span className="tabular pv-line-count">
               {sessionItems.length > 0 ? `${currentIndex + 1} / ${sessionItems.length}` : ''}
@@ -2154,11 +3252,10 @@ export function PracticeView({
           </div>
         )}
 
-        {completedSet && modalDismissed && (
+        {completedSet && modalDismissed && modalPrimaryAction && (
           <div className="pv-stage-dismissed-bar" role="status">
             <span>
-              {completedSet.bankName} 本组已完成 · 按 Enter{' '}
-              {completedSet.isAuto ? '进入下一阶段' : '继续下一组'}
+              {completedSet.bankName} 本组已完成 · 按 Enter {modalPrimaryAction.label}
             </span>
             <div className="pv-stage-dismissed-actions">
               <button type="button" className="btn-secondary" onClick={() => setModalDismissed(false)}>
@@ -2167,9 +3264,9 @@ export function PracticeView({
               <button
                 type="button"
                 className="btn-primary"
-                onClick={completedSet.isAuto ? handleNextStage : () => handleRestartSet(true)}
+                onClick={modalPrimaryAction.run}
               >
-                {completedSet.isAuto ? '下一阶段' : '继续下一组'}
+                {modalPrimaryAction.label}
               </button>
             </div>
           </div>
@@ -2178,6 +3275,8 @@ export function PracticeView({
         <div className="pv-stage-body" onMouseDown={releaseControlFocus}>
           {loadError ? (
             <div className="empty-state">{loadError}</div>
+          ) : loading && sessionItems.length === 0 ? (
+            <div className="empty-state">正在生成个性化训练计划…</div>
           ) : (
             <TypingCanvas
               items={sessionItems}
@@ -2187,7 +3286,12 @@ export function PracticeView({
               cursorIndex={snapshot?.cursorIndex ?? 0}
               layout={layout ?? 'english'}
               showPinyin={prefs.showPinyin}
-              showGloss={prefs.showGloss !== false}
+              showGloss={prefs.showGloss !== false || isDictating}
+              dictationMode={isDictating}
+              fontSize={visuals.fontSize}
+              caretStyle={visuals.caretStyle}
+              paceCharIndex={paceCharIndex}
+              flowLevel={flowLevel}
               errorShakeSeq={errorShakeSeq}
               paused={paused && !loading && !completedSet}
               onStageClick={handleStageClick}
@@ -2204,6 +3308,7 @@ export function PracticeView({
           showHands={prefs.showHands}
           activeHandOnly={prefs.activeHandOnly}
           showFingerHint={prefs.hintMode !== 'off'}
+          hideTargetHint={Boolean(isDictating && showGlossToggle)}
           hintMode={prefs.hintMode}
           idleTimedOut={idleTimedOut}
           lastWasError={lastWasError}
@@ -2214,6 +3319,8 @@ export function PracticeView({
           deskTheme={deskTheme}
           keyEffect={keyEffect}
           keyboardStyle={keyboardStyle}
+          liveCpm={snapshot?.liveCpm ?? 0}
+          flowLevel={flowLevel}
           active={active}
           theme={theme}
         />
@@ -2376,7 +3483,11 @@ export function PracticeView({
             <div className="pv-modal-head">
               <div>
                 <h2 id="pv-modal-title" className="pv-modal-title">
-                  {completedSet.dailyRoundCompleted ? '今日自动训练已完成' : '本组完成'}
+                  {completedSet.modeTitle
+                    ? completedSet.modeTitle
+                    : completedSet.dailyRoundCompleted
+                      ? '今日自动训练已完成'
+                      : '本组完成'}
                 </h2>
                 <p className="pv-modal-sub">
                   {completedSet.stageLabel && completedSet.stageLabel !== completedSet.bankName
@@ -2394,16 +3505,14 @@ export function PracticeView({
 
             <div className="pv-modal-grid cols-3">
               <div>
-                <div className="pv-modal-stat-label">平均速度 ({prefs.speedUnit.toUpperCase()})</div>
+                <div className="pv-modal-stat-label">净速度 ({prefs.speedUnit.toUpperCase()})</div>
                 <div className="pv-modal-stat-val">
                   {prefs.speedUnit === 'cpm'
                     ? `${Math.round(completedSet.summary.avgCpm)}`
                     : `${Math.round(completedSet.summary.avgWpm)}`}
                 </div>
                 <div className="pv-modal-stat-sub">
-                  {prefs.speedUnit === 'cpm'
-                    ? `${Math.round(completedSet.summary.avgWpm)} WPM`
-                    : `${Math.round(completedSet.summary.avgCpm)} CPM`}
+                  Raw {Math.round(completedSet.summary.rawCpm)} CPM
                 </div>
               </div>
               <div>
@@ -2414,8 +3523,13 @@ export function PracticeView({
                 </div>
               </div>
               <div>
-                <div className="pv-modal-stat-label">错数</div>
-                <div className="pv-modal-stat-val">{completedSet.summary.errorCount}</div>
+                <div className="pv-modal-stat-label">一致性</div>
+                <div className="pv-modal-stat-val">
+                  {completedSet.summary.consistency !== null
+                    ? `${completedSet.summary.consistency.toFixed(1)}%`
+                    : '样本短'}
+                </div>
+                <div className="pv-modal-stat-sub">错 {completedSet.summary.errorCount} 次</div>
               </div>
               <div>
                 <div className="pv-modal-stat-label">错后延迟</div>
@@ -2432,25 +3546,58 @@ export function PracticeView({
               <div>
                 <div className="pv-modal-stat-label">总击键</div>
                 <div className="pv-modal-stat-val">{completedSet.summary.totalKeystrokes}</div>
-                <div className="pv-modal-stat-sub">完成 {completedSet.summary.totalChars} 字</div>
+                <div className="pv-modal-stat-sub">
+                  完成 {completedSet.linesDone ?? completedSet.summary.totalChars} {completedSet.linesDone !== undefined ? '行' : '字'}
+                </div>
               </div>
             </div>
+
+            {completedSet.slowestSegment && (
+              <div className="pv-modal-highlight-box" role="status">
+                <span>最慢片段</span>
+                <code className="pv-mono-chip">{completedSet.slowestSegment.text}</code>
+                <span className="tabular">{completedSet.slowestSegment.durationMs} ms</span>
+              </div>
+            )}
+
+            {completedSet.isSurvival && completedSet.survivalMistakes && completedSet.survivalMistakes.length > 0 && (
+              <div className="pv-survival-rescue">
+                <div className="pv-survival-rescue-head">导致失心的 3 处错键</div>
+                <div className="pv-survival-mistakes">
+                  {completedSet.survivalMistakes.map((m, idx) => (
+                    <span key={idx} className="pv-mistake-chip tabular">
+                      {formatKeyGlyph(m.expected)} → {formatKeyGlyph(m.actual)}
+                      {m.tokenText && m.tokenText !== m.expected ? `（${m.tokenText}）` : ''}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="pv-modal-actions">
               <button type="button" className="btn-secondary" onClick={navigateToOverview}>
                 查看统计
               </button>
-              <button type="button" className="btn-secondary" onClick={() => handleRestartSet(false)}>
-                再来一组
-              </button>
-              <button
-                ref={modalPrimaryBtnRef}
-                type="button"
-                className="btn-primary"
-                onClick={handleNextStage}
-              >
-                {completedSet.isAuto ? '下一阶段' : '继续下一组'}
-              </button>
+              {completedSet.isSurvival && (completedSet.survivalMistakes?.length ?? 0) > 0 && (
+                <button type="button" className="btn-secondary" onClick={handleLaunchSurvivalRescue}>
+                  专项复练这几个错键
+                </button>
+              )}
+              {!completedSet.isSprint && !completedSet.isSurvival && (
+                <button type="button" className="btn-secondary" onClick={() => handleRestartSet(false)}>
+                  再来一组
+                </button>
+              )}
+              {modalPrimaryAction && (
+                <button
+                  ref={modalPrimaryBtnRef}
+                  type="button"
+                  className="btn-primary"
+                  onClick={modalPrimaryAction.run}
+                >
+                  {modalPrimaryAction.label}
+                </button>
+              )}
             </div>
           </div>
         </div>

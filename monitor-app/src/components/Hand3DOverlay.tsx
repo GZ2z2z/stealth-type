@@ -30,6 +30,8 @@ export interface Hand3DOverlayProps {
   /** When false (e.g. inactive tab), pauses rAF loop without destroying WebGL context. */
   active?: boolean;
   activeHandOnly?: boolean;
+  /** Vertical crown offset (SVG units) so fingertips touch the top crown face of sculpted keycaps. */
+  keyCrownOffset?: number;
   /** Invoked when WebGL cannot initialize or both hand GLBs fail to load. */
   onUnavailable?: () => void;
 }
@@ -614,7 +616,8 @@ function buildHandRig(
   svgHeight: number,
   theme: 'light' | 'dark',
   handMaterial: HandMaterialId | string,
-  haloTex: THREE.CanvasTexture
+  haloTex: THREE.CanvasTexture,
+  keyCrownOffset = 0
 ): LoadedHandRig | null {
   let skinned: THREE.SkinnedMesh | null = null;
   gltfScene.traverse((obj) => {
@@ -740,7 +743,7 @@ function buildHandRig(
   for (const slot of FINGER_SLOTS) {
     homeTipsSvg[slot] = {
       x: BASE_HOME_KEYS[side][slot].x * sx,
-      y: BASE_HOME_KEYS[side][slot].y * sy
+      y: BASE_HOME_KEYS[side][slot].y * sy - keyCrownOffset * sy
     };
   }
 
@@ -1060,6 +1063,7 @@ export function Hand3DOverlay({
   handMaterial: equipped = 'frost',
   active = true,
   activeHandOnly = false,
+  keyCrownOffset = 0,
   onUnavailable
 }: Hand3DOverlayProps) {
   const { hands: finish, opacity } = useVisuals();
@@ -1385,7 +1389,8 @@ export function Hand3DOverlay({
                 svgHeight,
                 propsRef.current.theme,
                 propsRef.current.handMaterial,
-                haloTex
+                haloTex,
+                keyCrownOffset
               );
               if (!rig) {
                 disposeLoadedScene(gltf.scene);
@@ -1451,7 +1456,7 @@ export function Hand3DOverlay({
         container.removeChild(canvas);
       }
     };
-  }, [svgWidth, svgHeight]);
+  }, [svgWidth, svgHeight, keyCrownOffset]);
 
   useEffect(() => {
     syncTargetsRef.current?.();

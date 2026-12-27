@@ -36,15 +36,26 @@ interface RawEvent {
   latencyMs?: number;
 }
 
+interface OccurrenceEvent {
+  idx: number | undefined;
+  expected: string;
+  isErr: boolean;
+  isCorrected: boolean;
+}
+
 interface ActiveWordOccurrence {
   sessionId: string;
   lineId: string;
   token: string;
-  hadError: boolean;
-  errorCount: number;
-  hadCorrected: boolean;
+  startIdx: number | undefined;
+  minIdx: number;
+  maxIdx: number;
+  hasIdx: boolean;
   lastIdx: number | undefined;
+  events: OccurrenceEvent[];
 }
+
+const SINGLE_HANZI_RE = /^[\u4e00-\u9fff]$/;
 
 interface CacheEntry {
   size: number;
@@ -171,20 +182,112 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
   let lastIdx: number | undefined;
   let activeOcc: ActiveWordOccurrence | null = null;
 
+  const commitSubOccurrence = (token: string, hadError: boolean, errorCount: number, hadCorrected: boolean): void => {
+    const rec = wordSrs.get(token) ?? { missCount: 0, cleanStreak: 0, everMissed: false };
+    if (hadError) {
+      rec.everMissed = true;
+      rec.missCount += errorCount;
+      rec.cleanStreak = 0;
+    } else if (!hadCorrected && rec.everMissed) {
+      rec.cleanStreak++;
+    }
+    wordSrs.set(token, rec);
+  };
+
   const commitOccurrence = (): void => {
     if (!activeOcc) {
       return;
     }
-    const rec = wordSrs.get(activeOcc.token) ?? { missCount: 0, cleanStreak: 0, everMissed: false };
-    if (activeOcc.hadError) {
-      rec.everMissed = true;
-      rec.missCount += activeOcc.errorCount;
-      rec.cleanStreak = 0;
-    } else if (!activeOcc.hadCorrected && rec.everMissed) {
-      rec.cleanStreak++;
-    }
-    wordSrs.set(activeOcc.token, rec);
+    const occ = activeOcc;
     activeOcc = null;
+
+    if (SINGLE_HANZI_RE.test(occ.token) && occ.hasIdx) {
+      const spanLen = occ.maxIdx - occ.minIdx + 1;
+      if (spanLen >= 2) {
+        const expectedByOffset = Array.from<string | undefined>({ length: spanLen });
+        let allFilled = true;
+        for (const ev of occ.events) {
+          if (ev.idx !== undefined) {
+            const offset = ev.idx - occ.minIdx;
+            if (offset >= 0 && offset < spanLen && expectedByOffset[offset] === undefined) {
+              expectedByOffset[offset] = ev.expected;
+            }
+          } else {
+            allFilled = false;
+            break;
+          }
+        }
+        if (allFilled) {
+          const seq = expectedByOffset.map((c) => {
+            if (c === undefined) {
+              allFilled = false;
+              return '';
+            }
+            return c;
+          }).join('');
+          if (allFilled && seq.length === spanLen) {
+            let unitLen = 0;
+            for (let len = 1; len <= Math.floor(spanLen / 2); len++) {
+              if (spanLen % len !== 0) {
+                continue;
+              }
+              const unit = seq.slice(0, len);
+              let matches = true;
+              for (let pos = len; pos < spanLen; pos += len) {
+                if (seq.slice(pos, pos + len) !== unit) {
+                  matches = false;
+                  break;
+                }
+              }
+              if (matches) {
+                unitLen = len;
+                break;
+              }
+            }
+            if (unitLen > 0) {
+              const bucketCount = spanLen / unitLen;
+              const buckets = Array.from({ length: bucketCount }, () => ({
+                hadError: false,
+                errorCount: 0,
+                hadCorrected: false
+              }));
+              for (const ev of occ.events) {
+                const bIdx = Math.floor(((ev.idx as number) - occ.minIdx) / unitLen);
+                const bucket = buckets[bIdx];
+                if (!bucket) {
+                  continue;
+                }
+                if (ev.isErr) {
+                  bucket.hadError = true;
+                  bucket.errorCount++;
+                }
+                if (ev.isCorrected) {
+                  bucket.hadCorrected = true;
+                }
+              }
+              for (const bucket of buckets) {
+                commitSubOccurrence(occ.token, bucket.hadError, bucket.errorCount, bucket.hadCorrected);
+              }
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    let hadError = false;
+    let errorCount = 0;
+    let hadCorrected = false;
+    for (const ev of occ.events) {
+      if (ev.isErr) {
+        hadError = true;
+        errorCount++;
+      }
+      if (ev.isCorrected) {
+        hadCorrected = true;
+      }
+    }
+    commitSubOccurrence(occ.token, hadError, errorCount, hadCorrected);
   };
 
   for (const ev of events) {
@@ -263,12 +366,21 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
         activeOcc.sessionId === evSession &&
         activeOcc.lineId === evLine;
 
-      if (sameOcc && activeOcc !== null && evLine === '') {
-        // Synthetic events without lineId: treat sequential increasing idx or error/correction retry as one occurrence
-        if (evIdx === undefined || activeOcc.lastIdx === undefined) {
-          sameOcc = false;
-        } else {
-          sameOcc = evIdx > activeOcc.lastIdx || isErr || isCorrected;
+      if (sameOcc && activeOcc !== null) {
+        if (evLine === '') {
+          // Synthetic events without lineId: treat sequential increasing idx or error/correction retry as one occurrence
+          if (evIdx === undefined || activeOcc.lastIdx === undefined) {
+            sameOcc = false;
+          } else {
+            sameOcc = evIdx > activeOcc.lastIdx || isErr || isCorrected;
+          }
+        } else if (evIdx !== undefined && activeOcc.lastIdx !== undefined) {
+          // Enforce idx span continuity so separated identical tokens on the same line never merge
+          if (evIdx > activeOcc.lastIdx + 1) {
+            sameOcc = false;
+          } else if (activeOcc.startIdx !== undefined && evIdx < activeOcc.startIdx) {
+            sameOcc = false;
+          }
         }
       }
 
@@ -278,19 +390,26 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
           sessionId: evSession,
           lineId: evLine,
           token: tok,
-          hadError: isErr,
-          errorCount: isErr ? 1 : 0,
-          hadCorrected: isCorrected,
-          lastIdx: evIdx
+          startIdx: evIdx,
+          minIdx: evIdx ?? 0,
+          maxIdx: evIdx ?? 0,
+          hasIdx: evIdx !== undefined,
+          lastIdx: evIdx,
+          events: [{ idx: evIdx, expected: ev.expected, isErr, isCorrected }]
         };
       } else if (activeOcc !== null) {
-        if (isErr) {
-          activeOcc.hadError = true;
-          activeOcc.errorCount++;
+        if (evIdx !== undefined) {
+          if (!activeOcc.hasIdx) {
+            activeOcc.hasIdx = true;
+            activeOcc.minIdx = evIdx;
+            activeOcc.maxIdx = evIdx;
+            activeOcc.startIdx = evIdx;
+          } else {
+            if (evIdx < activeOcc.minIdx) activeOcc.minIdx = evIdx;
+            if (evIdx > activeOcc.maxIdx) activeOcc.maxIdx = evIdx;
+          }
         }
-        if (isCorrected) {
-          activeOcc.hadCorrected = true;
-        }
+        activeOcc.events.push({ idx: evIdx, expected: ev.expected, isErr, isCorrected });
         activeOcc.lastIdx = evIdx;
       }
     }

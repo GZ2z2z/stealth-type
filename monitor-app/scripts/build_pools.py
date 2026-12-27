@@ -30,6 +30,8 @@ import csv
 import gzip
 import json
 import re
+import sys
+import unicodedata
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -41,6 +43,71 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 OUT_DIR = SCRIPT_DIR.parent / "src-tauri" / "wordbanks-gz"
 EXISTING_EN_COMMON = REPO_ROOT / "vscode-ext" / "wordbanks" / "en-common.json"
+
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+try:
+    from sync_wordbanks import PHRASE_PINYIN_OVERRIDES
+except ImportError:
+    PHRASE_PINYIN_OVERRIDES = {}
+
+CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+
+POETRY_PINYIN_OVERRIDES: dict[str, tuple[str, ...]] = {
+    "长安": ("cháng", "ān"),
+    "长征": ("cháng", "zhēng"),
+    "长恨": ("cháng", "hèn"),
+    "长缨": ("cháng", "yīng"),
+    "未还": ("wèi", "huán"),
+    "还家": ("huán", "jiā"),
+    "早还家": ("zǎo", "huán", "jiā"),
+    "一日还": ("yī", "rì", "huán"),
+    "何时还": ("hé", "shí", "huán"),
+    "有人还": ("yǒu", "rén", "huán"),
+    "相与还": ("xiāng", "yǔ", "huán"),
+    "独北还": ("dú", "běi", "huán"),
+    "无还期": ("wú", "huán", "qī"),
+    "每醉还": ("měi", "zuì", "huán"),
+    "孤櫂还": ("gū", "zhào", "huán"),
+    "流者还": ("liú", "zhě", "huán"),
+    "不还": ("bù", "huán"),
+    "还丹": ("huán", "dān"),
+    "重阳": ("chóng", "yáng"),
+    "重来": ("chóng", "lái"),
+    "重问": ("chóng", "wèn"),
+    "重寄": ("chóng", "jì"),
+    "重开": ("chóng", "kāi"),
+    "重闻": ("chóng", "wén"),
+    "重相见": ("chóng", "xiāng", "jiàn"),
+    "一万重": ("yī", "wàn", "chóng"),
+    "几重": ("jǐ", "chóng"),
+    "百重": ("bǎi", "chóng"),
+    "千重": ("qiān", "chóng"),
+    "重帷": ("chóng", "wéi"),
+    "单于": ("chán", "yú"),
+    "音乐": ("yīn", "yuè"),
+    "云乐": ("yún", "yuè"),
+    "朝辞": ("zhāo", "cí"),
+    "朝雨": ("zhāo", "yǔ"),
+    "朝如青": ("zhāo", "rú", "qīng"),
+    "朝别": ("zhāo", "bié"),
+    "朝闻": ("zhāo", "wén"),
+    "朝朝": ("zhāo", "zhāo"),
+    "明朝": ("míng", "zhāo"),
+    "花朝": ("huā", "zhāo"),
+    "朝避": ("zhāo", "bì"),
+    "朝槿": ("zhāo", "jǐn"),
+    "少小": ("shào", "xiǎo"),
+    "行路": ("xíng", "lù"),
+    "归去来": ("guī", "qù", "lái"),
+}
+
+ALL_POETRY_OVERRIDES: tuple[tuple[str, tuple[str, ...]], ...] = tuple(
+    sorted(
+        (PHRASE_PINYIN_OVERRIDES | POETRY_PINYIN_OVERRIDES).items(),
+        key=lambda kv: (len(kv[0]), kv[0]),
+    )
+)
 
 # Must stay in sync with monitor-app/src-tauri/src/pools.rs
 EN_CET4 = 1 << 0
@@ -192,10 +259,58 @@ def hand_mask_zh(text: str, keys: str, syls: list[str]) -> int:
     return mask
 
 def strip_tone(s: str) -> str:
-    import unicodedata
+    # Map precomposed ü (and toned variants) to v before NFD diacritic stripping,
+    # and also map decomposed u + U+0308 so both NFC and NFD inputs yield v.
+    s = (
+        s.replace("ǖ", "v").replace("ǘ", "v").replace("ǚ", "v").replace("ǜ", "v").replace("ü", "v")
+         .replace("Ǖ", "V").replace("Ǘ", "V").replace("Ǚ", "V").replace("Ǜ", "V").replace("Ü", "V")
+    )
     norm = unicodedata.normalize("NFD", s)
-    clean = "".join(c for c in norm if unicodedata.category(c) != "Mn")
-    return clean.replace("ü", "v").replace("Ü", "V").lower()
+    out: list[str] = []
+    i = 0
+    while i < len(norm):
+        ch = norm[i]
+        has_diaeresis = False
+        j = i + 1
+        while j < len(norm) and unicodedata.combining(norm[j]):
+            if norm[j] == "\u0308":
+                has_diaeresis = True
+            j += 1
+        if ch in ("u", "U") and has_diaeresis:
+            out.append("v" if ch == "u" else "V")
+        elif unicodedata.category(ch) != "Mn":
+            out.append(ch)
+        i = j
+    return "".join(out).lower()
+
+
+def annotate_zh_line(line: str, zh_punct_map: dict[str, str]) -> tuple[str, str]:
+    py_tokens = list(line)
+    for match in CJK_RUN_RE.finditer(line):
+        seg = match.group(0)
+        pys = pinyin(seg, style=Style.TONE, heteronym=False)
+        if len(pys) == len(seg):
+            for offset, row in enumerate(pys):
+                py_tokens[match.start() + offset] = row[0]
+        else:
+            for offset, ch in enumerate(seg):
+                py_tokens[match.start() + offset] = pinyin(ch, style=Style.TONE, heteronym=False)[0][0]
+
+    for phrase, override_pys in ALL_POETRY_OVERRIDES:
+        start = 0
+        while True:
+            pos = line.find(phrase, start)
+            if pos == -1:
+                break
+            for offset, py in enumerate(override_pys):
+                py_tokens[pos + offset] = py
+            start = pos + 1
+
+    key_tokens = [
+        zh_punct_map[ch] if ch in zh_punct_map else strip_tone(py_tokens[i])
+        for i, ch in enumerate(line)
+    ]
+    return " ".join(py_tokens), "".join(key_tokens)
 
 def short_gloss(raw: str) -> str:
     if not raw:
@@ -555,20 +670,10 @@ def build_quotes_and_poetry(src: Path) -> None:
                     if not re.match(r"^[\u4e00-\u9fff，。！？；：、]+$", line):
                         continue
                     seen_p.add(line)
-                    py_tokens = []
-                    key_tokens = []
-                    for ch in line:
-                        if ch in zh_punct_map:
-                            py_tokens.append(ch)
-                            key_tokens.append(zh_punct_map[ch])
-                        else:
-                            syl = pinyin(ch, style=Style.TONE, heteronym=False)[0][0]
-                            py_tokens.append(syl)
-                            key_tokens.append(strip_tone(syl))
-                    keys = "".join(key_tokens)
+                    py_space, keys = annotate_zh_line(line, zh_punct_map)
                     if not keys.isascii():
                         continue
-                    poetry_out.append([line, " ".join(py_tokens), keys, tag])
+                    poetry_out.append([line, py_space, keys, tag])
     write_gz("zh_poetry.json.gz", poetry_out)
 
 def main() -> None:

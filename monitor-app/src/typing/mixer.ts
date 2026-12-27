@@ -29,8 +29,19 @@ function read(): Mix {
 
 let state = read();
 const observers = new Set<() => void>();
+function cancelSpeech(): void {
+  if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore synthesis cancel errors
+    }
+  }
+}
+
 function apply() {
   if (!state.keysOn || !state.keys || !state.master || state.muted) fx.clearKeys();
+  if (state.muted || state.master <= 0) cancelSpeech();
   fx.setMix(state);
   fx.setProfile(state.profile);
   fx.setVolume(state.muted ? 0 : state.master);
@@ -48,8 +59,8 @@ export function adoptPack(id: string, force = false) {
     updateMix({ profile, equipped: profile, keysOn: force || state.keysOn });
   }
 }
-export function playSwitch(code = 'KeyA', hold = false) {
-  if (state.keysOn) fx.playKeyClick(code, hold);
+export function playSwitch(code = 'KeyA', hold = false, flowLevel = 0) {
+  if (state.keysOn) fx.playKeyClick(code, hold, flowLevel);
 }
 
 // Decode the bundled PCM once, without opening an output device on startup.
@@ -71,6 +82,19 @@ function subscribe(fn: () => void) {
   observers.add(fn);
   return () => { observers.delete(fn); };
 }
+export function getMixSnapshot(): Readonly<Mix> {
+  return state;
+}
+export const soundMixer = {
+  get muted(): boolean {
+    return state.muted;
+  },
+  effectiveVolume(channel: 'master' | 'keys' | 'feedback' | 'ui' | 'reward'): number {
+    if (state.muted || state.master <= 0) return 0;
+    if (channel === 'master') return state.master;
+    return state.master * state[channel];
+  }
+};
 export function useMix() {
   return useSyncExternalStore(subscribe, () => state);
 }

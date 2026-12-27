@@ -15,6 +15,7 @@ pub struct RewardCatalogEntry {
     pub is_active: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn item(
     id: &'static str,
     category: &'static str,
@@ -42,6 +43,16 @@ const fn item(
         sort_order,
         is_limited,
         is_active: true,
+    }
+}
+
+const fn with_unlock(
+    entry: RewardCatalogEntry,
+    unlock_requirement: &'static str,
+) -> RewardCatalogEntry {
+    RewardCatalogEntry {
+        unlock_requirement: Some(unlock_requirement),
+        ..entry
     }
 }
 
@@ -151,7 +162,7 @@ pub const REWARD_CATALOG: [RewardCatalogEntry; 94] = [
     item("kbd_alu_titanium", "keyboard_style", "common", "钛灰拉丝", "金属横向细拉丝纹理机身与冷灰 PBT 键帽", 300, "aluminum", Some("铝合金"), 141, false),
     item("kbd_alu_forest", "keyboard_style", "rare", "墨绿阳极氧化", "客制化经典墨绿阳极铝壳搭配拉丝金饰条", 600, "aluminum", Some("铝合金"), 142, false),
     item("kbd_alu_copper_wave", "keyboard_style", "epic", "玫瑰金铜配重", "暖粉玫瑰金 CNC 倒角与侧翼黄铜配重饰边", 1080, "aluminum", Some("铝合金"), 143, false),
-    item("kbd_alu_e_white", "keyboard_style", "epic", "电泳白旗舰", "丝滑电泳乳白厚边框搭配冰蓝侧翼灯带", 1680, "aluminum", Some("铝合金"), 144, false),
+    item("kbd_alu_e_white", "keyboard_style", "epic", "电泳白旗舰", "丝滑电泳乳白厚边框搭配冰蓝侧翼灯带", 1250, "aluminum", Some("铝合金"), 144, false),
     item("kbd_alu_obsidian_gold", "keyboard_style", "legendary", "黑金 CNC 巅峰", "哑光黑阳极氧化机身、24K 金斜切腰线与呼吸底灯", 3200, "aluminum", Some("至尊·典藏"), 145, true),
 
     // ==================== hand_material (7) ====================
@@ -191,8 +202,8 @@ pub const REWARD_CATALOG: [RewardCatalogEntry; 94] = [
     item("ember_ring", "rank_frame", "rare", "余烬光环", "炽橙光晕环绕段位徽章，彰显高能连击状态", 600, "ember", None, 520, false),
     item("frost_halo", "rank_frame", "epic", "冰霜圣环", "双层晶蓝雪光圆环，冷静优雅", 900, "cosmos", None, 530, false),
     item("teal_prism", "rank_frame", "epic", "青棱晶体", "精密切割青绿棱镜边框，随光影流转折射", 1100, "cyber", None, 540, false),
-    item("obsidian_crown", "rank_frame", "legendary", "宗师鎏金冠", "曜石黑底与鎏金冠冕边框，宗师级荣耀象征", 2800, "royal", Some("典藏"), 550, false),
-    item("phoenix_wings", "rank_frame", "legendary", "赤凰羽翼", "绯金双翼环绕段位纹章，王者风范", 3200, "royal", Some("至尊"), 560, false),
+    with_unlock(item("obsidian_crown", "rank_frame", "legendary", "大师鎏金冠", "曜石黑底与鎏金冠冕边框，大师级荣耀象征", 2800, "royal", Some("典藏"), 550, false), "rank:master"),
+    with_unlock(item("phoenix_wings", "rank_frame", "legendary", "赤凰羽翼", "绯金双翼环绕段位纹章，王者风范", 3200, "royal", Some("至尊"), 560, false), "rank:challenger"),
 
     // ==================== consumable (2) ====================
     consumable("streak_shield", "common", "连胜保护卡 +1", "漏打 1 天时在次日打卡自动抵扣，守住连续打卡记录（可重复兑换）", 240, None, 610),

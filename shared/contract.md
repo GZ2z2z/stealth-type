@@ -1,9 +1,9 @@
-# StealthType Cross-Process & Cloud Sync Contract (v0.6.2)
+# StealthType Cross-Process & Cloud Sync Contract (v1.3.0)
 
-StealthType consists of three cooperating components sharing a unified telemetry event schema, progression/gamification model, and 16 built-in wordbanks:
-1. **VS Code Extension (`vscode-ext/`)** — zero-edit comment-disguised typing trainer.
-2. **Windows Desktop Studio & Monitor (`monitor-app/`)** — standalone Practice Studio, 6-view analytics & gamification hub, local SQLite store, and remote sync client.
-3. **Windows-Native Remote Cloud Sync Server (`sync-server/`)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
+StealthType consists of three cooperating components sharing a unified telemetry event schema, progression/gamification model, and 16 built-in curated wordbanks (7,080 items, plus 25 compressed desktop expansion pools totaling 125,902 items):
+1. **VS Code Extension (`vscode-ext/`, v0.6.2)** — zero-edit comment-disguised typing trainer.
+2. **Windows Desktop Studio & Monitor (`monitor-app/`, v1.3.0)** — standalone Practice Studio (Zen mode, global shortcuts, timed sprint, 3-heart survival, PB ghost/pacing cursor, English TTS & dictation, AutoCoach 2.0), analytics & gamification hub, local SQLite store, built-in SSH encrypted tunnel, and remote sync client.
+3. **Windows-Native Remote Cloud Sync Server (`sync-server/`, v1.3.0)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
 
 ---
 
@@ -13,7 +13,7 @@ Default path: `%USERPROFILE%\.stealth-type\` (overridable via environment variab
 
 | Path | Owner / Access | Description |
 | --- | --- | --- |
-| `events.jsonl` | Written by `vscode-ext` & `monitor-app`; read by both | Append-only UTF-8 (`\n`-delimited) JSONL event journal. `monitor-app` polls new `\n`-terminated lines incrementally into `stats.db` and mirrors local Practice Studio events here so `vscode-ext` shares weakness/SRS history. **Never truncated** except on explicit `clear_history`. |
+| `events.jsonl` | Written by `vscode-ext` & `monitor-app`; read by both | Append-only UTF-8 (`\n`-delimited) JSONL event journal with **automatic safe rotation** once file size exceeds threshold (preserving active unread tail / resetting committed offset cleanly). `monitor-app` polls new `\n`-terminated lines incrementally into `stats.db` and mirrors local Practice Studio events here so `vscode-ext` shares weakness/SRS history. |
 | `daemon.json` | Written/removed by `monitor-app`; read by `vscode-ext` | `{ "port": 37821, "token": "<32-hex-uuid>" }` written atomically (`daemon.json.tmp` → rename) while `monitor-app` is running; removed on exit only if `token` matches. |
 | `reset-epoch` | Written by `monitor-app`; read by `vscode-ext` | Plain non-negative integer string (`0`, `1`, ...). Atomically incremented (`reset-epoch.tmp` → rename) when `monitor-app` clears history so stale in-flight buffers never resurrect deleted rows. |
 | `stats.db` (+ `-wal`, `-shm`) | Owned exclusively by `monitor-app` | SQLite database (`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `cache_size=-16000`, `temp_store=MEMORY`, `wal_autocheckpoint=1000`). Stores `meta`, `sessions`, `keystrokes`, `lines`, `checkins`, `claimed_rewards`, `unlocked_items`, `equipped_items`, `rank_exams`, and `sync_outbox`. |
@@ -43,11 +43,11 @@ Default path: `%USERPROFILE%\.stealth-type\` (overridable via environment variab
 ### B. Desktop Standalone Practice Studio → Tauri IPC `ingest_local_events`
 1. `monitor-app` Practice Studio emits the exact same `TelemetryEvent` schema with `languageId: "stealthtype-studio"` via Tauri IPC `ingest_local_events(events)`.
 2. The frontend omits `epoch` (`epoch` is optional/nullable on local IPC) so the Rust backend stamps the active `reset_epoch` inside `db.io_lock` + SQLite transaction.
-3. Under `db.io_lock`, the backend persists the stamped batch into `stats.db`, queues each newly inserted event into `sync_outbox` (in the same SQLite transaction), and appends the JSONL lines to `events.jsonl` so `vscode-ext`'s bounded tail reader observes desktop practice errors. Subsequent `poll_jsonl` scans pass over these lines with **0 changes** and **0 spurious `stats-updated` events** thanks to `INSERT OR IGNORE` and diff-guarded `ON CONFLICT` upserts.
+3. Under `db.io_lock`, the backend persists the stamped batch into `stats.db`, queues each newly inserted event into `sync_outbox` (in the same SQLite transaction **only when cloud sync is enabled**; acknowledged rows are automatically pruned after push confirmation), and appends the JSONL lines to `events.jsonl` so `vscode-ext`'s bounded tail reader observes desktop practice errors. Subsequent `poll_jsonl` scans pass over these lines with **0 changes** and **0 spurious `stats-updated` events** thanks to `INSERT OR IGNORE` and diff-guarded `ON CONFLICT` upserts.
 
 ### C. Idempotency & `reset-epoch` Clear Contract
 - Epoch check (`ev.epoch < current_epoch` → drop) runs **inside** the DB lock/transaction to prevent TOCTOU races with `clear_history`.
-- `clear_history` atomically (under `db.io_lock`): wipes `keystrokes`, `lines`, `sessions`, `checkins`, `claimed_rewards`, `rank_exams`, and `sync_outbox`; resets `events_offset = 0`, `sync_last_pushed_seq = 0`, `sync_last_pulled_seq = 0`; bumps `reset_epoch` in SQLite; truncates `events.jsonl`; and writes the new integer to `reset-epoch`. Remote sync connection config (`sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`) and vault unlocks/equips are preserved.
+- `clear_history` atomically (under `db.io_lock`): wipes `keystrokes`, `lines`, `sessions`, `checkins`, `claimed_rewards`, `rank_exams`, `exam_tickets`, and `sync_outbox`; resets `events_offset = 0`, `sync_last_pushed_seq = 0`, `sync_last_pulled_seq = 0`; advances **both** `reset_epoch` (in SQLite and `reset-epoch` file) **and** `growth_started_at = max(now, old + 1)`; settles preserved `unlocked_items` + `consumable_spent` (`meta.coins_spent`) into `growth_coin_credit` so post-clear balance starts cleanly at `0` and newly earned coins are immediately spendable; and truncates `events.jsonl`. Remote sync connection config (`sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`) and vault unlocks/equips (`unlocked_items`, `equipped_items`, `meta.coins_spent`) are preserved.
 - Deduplication: `keystroke` and `line_complete` use `INSERT OR IGNORE` keyed by `id`; `session_start` and `session_end` upsert by `sessionId` with `WHERE` change guards so duplicate replays return 0 SQLite changes.
 
 ---
@@ -94,7 +94,7 @@ Emitted **lazily on the first keystroke** of a session (preventing 0-keystroke g
 - `errorCount`: `number` — total wrong keystrokes on this line
 - `correctedCount`: `number` — count of distinct indices in `targetText` that had at least one error before being fixed
 - `durationMs`: `number` — sum of active inter-key intervals (`<= 5000` ms each)
-- `cpm`: `number` — `round((charCount * 60000 / durationMs) * 10) / 10` (`0` if `charCount <= 0` or `durationMs < 200`)
+- `cpm`: `number` — `round((effectiveChars * 60000 / durationMs) * 10) / 10` with `effectiveChars = charCount > 1 ? charCount - 1 : charCount` (`0` if `charCount <= 0` or `durationMs < 200`; see §3.A)
 - `wpm`: `number` — `round((cpm / 5) * 10) / 10`
 - `accuracy`: `number` — first-try accuracy `max(0, charCount - correctedCount) / charCount` (`[0, 1]`)
 - `keystrokeAccuracy`: `number` — `charCount / totalKeystrokes` (`[0, 1]`)
@@ -110,6 +110,16 @@ Emitted **lazily on the first keystroke** of a session (preventing 0-keystroke g
 - `avgWpm`: `number`
 - `accuracy`: `number` — first-try accuracy `max(0, totalChars - correctedCount) / attemptedDistinctChars` (never reports `1.0` when `errorCount > 0`)
 - `keystrokeAccuracy`: `number` — `totalChars / totalKeystrokes`
+
+### A. Cross-Engine Scoring Specification
+- **Active typing speed (`effectiveChars`)**: Desktop (`SessionEngine`), VS Code (`TypingSession.calcEffectiveCpm`), Analytics Overview, and Rank Exams all compute CPM against measurable inter-key intervals:
+  - `effectiveChars(chars, lineCount) = chars > lineCount ? chars - lineCount : chars`
+  - `cpm = round((effectiveChars * 60000 / durationMs) * 10) / 10` (`0` when `chars <= 0`, `durationMs < 200`, or non-finite input)
+  - `wpm = round((cpm / 5) * 10) / 10`
+  - For live and summary averages across multiple lines, `lineCount` counts each line contributing matched characters (so the unmeasured `0ms` first keystroke of each line never inflates speed).
+  - Reference parity benchmarks: `4 × 20-char` lines at `620ms` intervals → **`96.8 CPM`** (`19.4 WPM`); `10 / 30 / 60-char` lines at `250ms` intervals → **`240.0 CPM`** (`48.0 WPM`).
+- **Timed Sprint (`15s / 30s / 60s`)**: Uses fixed-duration net output rather than active inter-key gaps: `correctChars * 60000 / durationLimitMs`.
+- **Consistency**: Requires `>= 10` cleaned latency samples; sessions with fewer than `10` cleaned samples return `null`.
 
 ---
 
@@ -134,44 +144,51 @@ Per-Word-Occurrence SRS Mastery (`weak-drill`):
 | Table | Primary Key | Columns |
 | --- | --- | --- |
 | `rank_exams` | `target_tier_id` | `passed_at`, `best_cpm`, `best_accuracy` |
+| `exam_tickets` | `exam_id` | Binds each issued rank exam (`examId`, target tier, issued prompts/banks, expiry/consumption status, and verified `session_id`) to prevent replay or forged submissions |
 | `checkins` | `date` (`YYYY-MM-DD`) | `claimed_at`, `xp_awarded`, `coins_awarded`, `streak_day`, `used_shield` |
 | `claimed_rewards` | `claim_key` | `kind`, `xp_awarded`, `coins_awarded`, `claimed_at` |
 | `unlocked_items` | `item_id` | `category`, `cost_coins`, `unlocked_at` |
 | `equipped_items` | `slot` | `item_id`, `updated_at` |
-| `sync_outbox` | `seq` (`AUTOINCREMENT`) | `event_id` (`UNIQUE`), `epoch`, `payload_json`, `created_at` + index `idx_sync_outbox_epoch_seq(epoch, seq)` |
+| `sync_outbox` | `seq` (`AUTOINCREMENT`) | `event_id` (`UNIQUE`), `epoch`, `payload_json`, `created_at` + index `idx_sync_outbox_epoch_seq(epoch, seq)` (enqueued only when sync is enabled; pruned automatically after push confirmation) |
 
-`meta` keys used by progression & sync: `streak_shields_count`, `streak_shields_updated_at`, `coins_spent`, `sync_enabled`, `sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`, `sync_auto_on_complete`, `sync_auto_on_startup`, `sync_last_pushed_seq`, `sync_last_pulled_seq`, `sync_last_sync_at`, `sync_last_error`, `sync_server_version`, `sync_devices_json`, `sync_state`.
+Additional performance index on `keystrokes`:
+- `idx_keystrokes_sess_line_shift` `ON keystrokes(session_id, line_id, possible_shift_miss)` — accelerates per-session/per-line Shift-miss lookups and backend verification of rank-exam sessions.
 
-### B. Progression Rules
-- **XP / RP & Leveling**: Earned from real SQLite activity (1 XP per 20 keystrokes + 6 XP per completed line + 12 XP bonus per `>= 96%` accuracy line) plus claimed check-in, quest, milestone, achievement and first promotion exam XP. Level curve: `needed = 250 + (level - 1) * 75` (capped at level 999).
-- **8 tiers** from bronze to challenger. RP and each preceding mixed-bank exam are both required. Pending promotion caps the division at I. The final tier has no division. See [thresholds and task mix](../docs/PROJECT_HANDOVER.md). A first pass awards the unique claim `exam:<tierId>`.
+`meta` keys used by progression & sync: `streak_shields_count`, `streak_shields_updated_at`, `coins_spent` (consumable spend, `consumable_spent`), `growth_started_at`, `growth_coin_credit`, `sync_enabled`, `sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`, `sync_auto_on_complete`, `sync_auto_on_startup`, `sync_last_pushed_seq`, `sync_last_pulled_seq`, `sync_last_sync_at`, `sync_last_error`, `sync_server_version`, `sync_devices_json`, `sync_state`.
+
+### B. Progression Rules (v1.3.0 Calibrated)
+- **Plan C Rank RP Decoupling & Leveling**:
+  - `total_xp` powers **Account Level** (earned from real SQLite activity — 1 XP per 20 keystrokes + 6 XP per completed line + 12 XP bonus per `>= 96%` accuracy line — plus claimed check-in, quest, milestone, achievement, and first promotion exam XP). Level curve: `needed = 250 + (level - 1) * 75` (capped at level 999).
+  - `rank.rp` is decoupled from check-in/claim clicks: `rank.rp = 2 * activity_xp + daily_practice_bonus + exam_rp`, ensuring rank progression reflects sustained typing activity and exam performance rather than manual claim timing.
+- **8 tiers** from bronze to challenger (`bronze: 0`, `silver: 5,000`, `gold: 15,000`, `platinum: 35,000`, `diamond: 80,000`, `master: 160,000`, `grandmaster: 300,000`, `challenger: 500,000`). RP and each preceding mixed-bank exam are both required (CPM / accuracy thresholds: silver `100 / 88%`, gold `140 / 91%`, platinum `185 / 93%`, diamond `230 / 94.5%`, master `290 / 95.5%`, grandmaster `360 / 96.5%`, challenger `450 / 97.5%`). Pending promotion caps the division at I. The final tier has no division. See [thresholds and task mix](../docs/PROJECT_HANDOVER.md). A first pass awards the unique claim `exam:<tierId>`.
 - **7-Day Daily Check-in**: Day 1–7 rewards `(XP, Coins)` = `(60, 20)`, `(80, 25)`, `(100, 30)`, `(120, 40)`, `(140, 50)`, `(160, 60)`, `(300, 150)` (+1 `streak_shield` on Day 7). New profiles start with `1` starter shield; claiming today after a single missed day (when day-before-yesterday was active) automatically consumes 1 shield (`usedShield: true`) to bridge the streak.
 - **Quests, Milestones & Achievements**:
   - **4 Daily Quests** (`daily_keys`, `daily_lines`, `daily_precision`, `daily_weak`) + **3 Weekly Quests** (`weekly_days`, `weekly_keys`, `weekly_banks`).
-  - **10 Career Milestones** + **30 Achievements** across 6 categories (`"speed" | "accuracy" | "streak" | "finger" | "wordbank" | "hidden"`) × 4 rarities (`"common" | "rare" | "epic" | "legendary"`).
-- **Coins & Rewards Vault (24 items)**: Coins = opening credit + exam rewards + earned check-in/quest/milestone/achievement coins + 1 coin per 100 keystrokes in the current progression period minus spent coins (`unlocked_items` + `meta.coins_spent`, clamped `>= 0`). Categories:
-  - `key_effect` (6): `none`, `aqua_ripple` (220), `spark_firework` (260), `plasma_ring` (340), `sakura_petals` (380), `cyber_matrix` (420)
-  - `hand_material` (4): `frost` (free), `aurora` (240), `ember` (360), `obsidian_gold` (520)
-  - `desk_theme` (4): `porcelain` (free), `matcha` (200), `graphite` (280), `sunset` (420)
-  - `sound_pack` (5): `thock` / `click` / `soft` (free), `marble` (300), `tactile` (320)
-  - `rank_frame` (4): `default` (free), `ember_ring` (260), `teal_prism` (380), `obsidian_crown` (680)
-  - `consumable` (1): `streak_shield` (180, repeatable)
+  - **10 Career Milestones** + **108 Multi-stage Achievements** across categories and rarities (infinite prestige/loop stages award non-inflationary prestige rewards rather than unbounded coins/XP).
+- **Coins & Rewards Vault (94 items)**: Coins = opening credit + exam rewards + earned check-in/quest/milestone/achievement coins + 1 coin per 100 keystrokes in the current progression period minus spent coins (`unlocked_items` + `meta.coins_spent`, clamped `>= 0`). Item breakdown:
+  - `key_effect`: 30 items
+  - `keyboard_skin` (键盘工坊): 30 items
+  - `sound_pack` (实录音色): 12 items
+  - `hand_material`: 7 items
+  - `desk_theme`: 7 items
+  - `rank_frame` (动态段位框): 6 items
+  - `consumable` (连胜保护卡): 2 items
 
 ### C. Desktop Tauri IPC Commands (camelCase JSON)
 Core analytics & practice commands:
 - `get_overview({ rangeDays })` → `OverviewStats` (`PrescriptionStep` includes optional `targetBankId?: string`, durations scaled proportionally to `dailyGoalMinutes`)
 - `get_finger_key_stats({ rangeDays })` → `FingerKeyStats`
 - `get_wordbank_stats()` → `WordbankOverview`
-- `get_sessions({ limit, offset })` → `SessionSummaryRow[]` (filters legacy 0-keystroke 0-line ghost rows)
+- `get_sessions({ limit, offset, source?, bankId? })` → `SessionSummaryRow[]` (applies SQL-level `source` and `bankId` filters and excludes legacy 0-keystroke 0-line ghost rows)
 - `get_session_detail({ sessionId })` → `LineDetailRow[]`
 - `get_settings()` / `update_settings({ settings })` → `AppSettings` (`theme`, `dailyGoalChars` `100..=500000`, `dailyGoalMinutes` `1..=1440`, `autostart`)
 - `list_wordbanks()` → `WordbankMeta[]`; `get_wordbank_items({ bankId })` → `WordbankData` (includes optional `description?: string` carrying live `weak-drill` summary)
 - `ingest_local_events({ events })` → `void`
 - `open_data_dir()`, `get_data_dir_path()`, `export_data({ format })`, `backup_db()`, `clear_history()`
 
-Progression & Cloud Sync commands (v0.6.2):
-- `get_rank_exam(targetTierId)` → `RankExamSession` with ordered bank IDs, labels, prompts, thresholds and rewards.
-- `submit_rank_exam(submission)` → `RankExamResult` with pass status, promotion, award and refreshed progression. The desktop client calculates speed and accuracy across the completed set.
+Progression & Cloud Sync commands (v1.3.0):
+- `get_rank_exam(targetTierId)` → `RankExamSession` with `examId` (persisted in `exam_tickets`), ordered bank IDs, labels, prompts, thresholds, and rewards.
+- `submit_rank_exam(submission)` → `RankExamResult` with pass status, promotion, award, and refreshed progression. `submission` supplies `examId` + `sessionId` so the Rust backend verifies the issued `exam_tickets` row and computes exam metrics directly against persisted SQLite `lines` (and `idx_keystrokes_sess_line_shift` for Shift checks) with idempotent replay protection.
 - `get_progression()` → `ProgressionOverview`
 - `claim_daily_checkin()` → `ClaimResult` (`{ progression, xpAwarded, coinsAwarded, message }`)
 - `claim_reward({ claimKey })` → `ClaimResult`
@@ -195,7 +212,7 @@ Progression & Cloud Sync commands (v0.6.2):
 | `--data-dir <DIR>` | `STEALTH_SYNC_DATA_DIR` | `<exe-dir>/data` | Isolated directory for `cloud-sync.db` (+ WAL) and `server-token.txt` |
 | `--log-dir <DIR>` | `STEALTH_SYNC_LOG_DIR` | `<exe-dir>/logs` | Independent daily rotating logs `server-YYYY-MM-DD.log` (raw token never logged) |
 | `--token <TOKEN>` | `STEALTH_SYNC_TOKEN` | `<data-dir>/server-token.txt` | 64-hex CSPRNG Bearer token (auto-generated atomically on first launch if omitted) |
-| `-h`, `--help` / `-V`, `--version` | — | — | Show CLI help or version (`stealth-type-server 0.6.2`) |
+| `-h`, `--help` / `-V`, `--version` | — | — | Show CLI help or version (`stealth-type-server 1.3.0`) |
 
 ### B. Cloud SQLite Schema (`cloud-sync.db`)
 9 tables: `progression_rank_exams`, `meta`, `devices`, `sync_events` (`seq INTEGER PRIMARY KEY AUTOINCREMENT`, `event_id TEXT UNIQUE NOT NULL`, index `idx_sync_events_epoch_seq(epoch, seq)`), `progression_checkins`, `progression_claims`, `progression_unlocks`, `progression_equipped`, and `progression_meta`.
@@ -213,7 +230,7 @@ Progression & Cloud Sync commands (v0.6.2):
      ```json
      {
        "ok": true,
-       "version": "0.6.2",
+       "version": "1.3.0",
        "uptimeSec": 120,
        "authenticated": true,
        "totalEvents": 4200,
@@ -230,15 +247,15 @@ Progression & Cloud Sync commands (v0.6.2):
        "deviceId": "<uuid>",
        "deviceName": "Work-PC",
        "platform": "windows",
-       "appVersion": "0.6.2",
+       "appVersion": "1.3.0",
        "resetEpoch": 0,
        "events": [ /* TelemetryEvent[] (max 10,000) */ ],
        "progression": { /* optional ProgressionSyncState */ }
      }
      ```
    - Epoch handling:
-     - `req.resetEpoch < serverResetEpoch` → **`409 Conflict`**: `{ "ok": false, "error": "epoch_mismatch", "serverResetEpoch": <u64> }`. The desktop client reconciles its local epoch and pulls fresh cloud state.
-     - `req.resetEpoch > serverResetEpoch` → server bumps `reset_epoch` and deletes lower-epoch `sync_events`.
+     - `req.resetEpoch < serverResetEpoch` → **`409 Conflict`**: `{ "ok": false, "error": "epoch_mismatch", "serverResetEpoch": <u64> }`. The desktop client automatically takes a local SQLite backup (`backups/stats-<timestamp>.db`) before clearing stale local state, reconciles to `serverResetEpoch`, and pulls fresh cloud state.
+     - `req.resetEpoch > serverResetEpoch` → server bumps `reset_epoch`, deletes lower-epoch `sync_events`, and wipes cloud `progression_checkins`, `progression_claims`, and `progression_rank_exams` while preserving `progression_unlocks` and `progression_equipped`.
    - Transactional ingest: upserts `devices`, `INSERT OR IGNORE` each valid event by `id` (skipping malformed non-object items cleanly), and CRDT/LWW-merges `progression`.
    - `200 OK`: `{ "ok": true, "accepted": 120, "duplicates": 0, "serverSeq": 4320, "resetEpoch": 0, "devices": [ /* DeviceInfo[] */ ] }`
 
@@ -288,7 +305,7 @@ Progression & Cloud Sync commands (v0.6.2):
 ```
 Growth period and merge rules
 
-- `growthStartedAt` (Unix milliseconds) and `growthCoinCredit` default to zero. The newer period replaces earlier check-ins, claims and exam passes. Older period data cannot restore them. Inventory and equipment merge across periods. The desktop stores `growth_started_at` and `growth_coin_credit` in meta and filters only progression queries. Event history, outbox and analytics are independent. The reset helper backs up the database and carries forward existing earned coins before deductions.
+- `growthStartedAt` (Unix milliseconds) and `growthCoinCredit` default to zero. On `clear_history`, both `reset_epoch` and `growth_started_at = max(now, old + 1)` advance, and preserved `unlocked_items` + `consumable_spent` are settled into `growth_coin_credit` so post-clear balance starts cleanly at `0` and newly earned coins are immediately spendable. The newer period replaces earlier check-ins, claims, and exam passes (on higher `reset_epoch`, `sync-server` wipes `progression_checkins`, `progression_claims`, and `progression_rank_exams`). Older period data cannot restore them. Inventory and equipment (`progression_unlocks`, `progression_equipped`) merge across periods and are preserved on clear/reset. The desktop stores `growth_started_at` and `growth_coin_credit` in `meta` and filters only progression queries.
 - `passedExams` merges by `targetTierId`, earliest `passedAt`, maximum `bestCpm` and `bestAccuracy`.
 - `checkins`: set-union by `date`, keeping earliest `claimedAt` (`usedShield` accepts both JSON boolean and `0`/`1` integer on server ingress).
 - `claimedRewards`: set-union by `claimKey`, keeping earliest `claimedAt`.
@@ -299,15 +316,15 @@ Growth period and merge rules
 ---
 
 ## 7. Client Outbox & Offline Tolerance (`monitor-app`)
-- Every newly inserted VS Code or Desktop event is written to `sync_outbox` inside the same SQLite transaction as `keystrokes`/`lines`/`sessions`.
-- `sync_now()` is serialized by `db.sync_lock`, pushes up to 20×2,000 outbox events + local `ProgressionSyncState`, advances `sync_last_pushed_seq` only after server `200 OK`, then pulls paginated remote events (`queue_for_sync = false`) and CRDT-merges remote progression.
+- **Conditional enqueue & cleanup**: Events are written to `sync_outbox` inside the same SQLite transaction as `keystrokes`/`lines`/`sessions` **only when cloud sync is enabled**. After `POST /api/v1/sync/push` returns `200 OK`, confirmed outbox rows (`seq <= pushed_seq`) are automatically pruned so `stats.db` stays bounded.
+- `sync_now()` is serialized by `db.sync_lock`, pushes up to 20×2,000 outbox events + local `ProgressionSyncState` (over the built-in or external SSH encrypted tunnel), advances `sync_last_pushed_seq` and prunes confirmed rows only after server `200 OK`, then pulls paginated remote events (`queue_for_sync = false`) and CRDT-merges remote progression.
 - If the SSH tunnel or remote server is unreachable, `sync_now()` sets `state = "offline"` and preserves every pending outbox row intact for automatic catch-up on the next sync.
 
 ---
 
 ## 8. Wordbank JSON Schema & Single Source of Truth
 
-`vscode-ext/wordbanks/*.json` (16 built-in banks, **7,080 items**) is the **single source of truth**. `monitor-app/scripts/sync_wordbanks.py` validates every invariant and generates compact normalized JSON with tone-marked Unicode pinyin into `monitor-app/src-tauri/wordbanks/*.json` (embedded via Rust `include_str!`):
+`vscode-ext/wordbanks/*.json` (**16 curated built-in banks, 7,080 items**) is the **single source of truth** shared with VS Code and desktop Practice Studio. `monitor-app/scripts/sync_wordbanks.py` validates every invariant and generates compact normalized JSON with tone-marked Unicode pinyin into `monitor-app/src-tauri/wordbanks/*.json` (embedded via Rust `include_str!`). In addition, `monitor-app` bundles **25 compressed expansion word pools (118,822 items; 125,902 total items combined)** and supports custom text import (Chinese/English normalization with word-aware line wrapping) plus dynamic weakness drill, confusion drill, and comprehensive test modes.
 
 ```bash
 uv run monitor-app/scripts/sync_wordbanks.py          # validate & sync

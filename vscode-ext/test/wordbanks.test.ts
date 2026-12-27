@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  clearShuffleBags,
   isValidItem,
   loadWordbanks,
   MAX_ITEM_TARGET_LENGTH,
@@ -166,15 +167,42 @@ test('pickRandomBank never repeats currentId when multiple banks exist', () => {
   }
 });
 
-test('pickRandomItem avoids repeating lastIndex when bank has >1 item', () => {
-  const banks = loadWordbanks(BUILTIN_DIR);
-  const bank = banks[0];
-  let last = 0;
-  for (let i = 0; i < 50; i++) {
-    const res = pickRandomItem(bank, last);
-    assert.notEqual(res.index, last);
+test('pickRandomItem uses a shuffle bag per bank so cycles have zero repeats and refill avoids lastIndex', () => {
+  clearShuffleBags();
+  const bank = {
+    id: 'test-shuffle-bag',
+    name: 'Shuffle Test',
+    mode: 'en' as const,
+    items: Array.from({ length: 10 }, (_, i) => normalizeItem({ text: `item${i}` }, 'en'))
+  };
+
+  // Run 3 full cycles and verify each cycle visits every item exactly once with no boundary repeat
+  let last = -1;
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const seen = new Set<number>();
+    for (let i = 0; i < bank.items.length; i++) {
+      const res = pickRandomItem(bank, last);
+      assert.notEqual(res.index, last, `boundary/immediate repeat at cycle=${cycle} step=${i}`);
+      assert.equal(seen.has(res.index), false, `duplicate ${res.index} inside cycle ${cycle}`);
+      seen.add(res.index);
+      last = res.index;
+    }
+    assert.equal(seen.size, bank.items.length);
+  }
+
+  // Replacing items with same length but different content resets the bag cleanly
+  const refreshed = {
+    ...bank,
+    items: Array.from({ length: 10 }, (_, i) => normalizeItem({ text: `new${i}` }, 'en'))
+  };
+  const refreshedSeen = new Set<number>();
+  for (let i = 0; i < refreshed.items.length; i++) {
+    const res = pickRandomItem(refreshed, last);
+    assert.equal(refreshedSeen.has(res.index), false);
+    refreshedSeen.add(res.index);
     last = res.index;
   }
+  assert.equal(refreshedSeen.size, refreshed.items.length);
 });
 
 test('mapZhPunctuation maps Chinese punctuation to ASCII keys', () => {

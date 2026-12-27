@@ -28,6 +28,7 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
 
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [bankFilter, setBankFilter] = useState<string>('all');
+  const [knownBanks, setKnownBanks] = useState<Array<[string, string]>>([]);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, LineDetailRow[]>>({});
@@ -37,35 +38,72 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
   const reqSeqRef = useRef(0);
   const loadedCountRef = useRef(PAGE_SIZE);
 
-  const fetchFirstPage = useCallback(async (targetCount: number) => {
-    const reqId = ++reqSeqRef.current;
-    const clamped = Math.min(199, Math.max(PAGE_SIZE, targetCount));
-    setLoading(true);
-    try {
-      const rows = await api.getSessions(clamped + 1, 0);
-      if (reqId !== reqSeqRef.current) {
-        return;
-      }
-      const more = rows.length > clamped;
-      const sliced = more ? rows.slice(0, clamped) : rows;
-      setSessions(sliced);
-      setHasMore(more);
-      setListError(null);
-      loadedCountRef.current = Math.max(PAGE_SIZE, sliced.length);
-    } catch (err) {
-      if (reqId === reqSeqRef.current) {
-        setListError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      if (reqId === reqSeqRef.current) {
-        setLoading(false);
-      }
-    }
+  // Seed bank selector from full catalog so filter dropdown stays complete under SQL pushdown.
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .listWordbanks()
+      .then((metas) => {
+        if (cancelled) return;
+        setKnownBanks((prev) => {
+          const map = new Map(prev);
+          for (const m of metas) {
+            if (!map.has(m.id)) map.set(m.id, m.name);
+          }
+          return Array.from(map.entries());
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  const fetchFirstPage = useCallback(
+    async (targetCount: number, source: SourceFilter, bank: string) => {
+      const reqId = ++reqSeqRef.current;
+      const clamped = Math.min(199, Math.max(PAGE_SIZE, targetCount));
+      const sourceParam = source === 'all' ? undefined : source;
+      const bankParam = bank === 'all' ? undefined : bank;
+      setLoading(true);
+      try {
+        const rows = await api.getSessions(clamped + 1, 0, sourceParam, bankParam);
+        if (reqId !== reqSeqRef.current) {
+          return;
+        }
+        const more = rows.length > clamped;
+        const sliced = more ? rows.slice(0, clamped) : rows;
+        setSessions(sliced);
+        setKnownBanks((prev) => {
+          const map = new Map(prev);
+          let changed = false;
+          for (const s of sliced) {
+            if (!map.has(s.bankId)) {
+              map.set(s.bankId, s.bankName);
+              changed = true;
+            }
+          }
+          return changed ? Array.from(map.entries()) : prev;
+        });
+        setHasMore(more);
+        setListError(null);
+        loadedCountRef.current = Math.max(PAGE_SIZE, sliced.length);
+      } catch (err) {
+        if (reqId === reqSeqRef.current) {
+          setListError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (reqId === reqSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    []
+  );
+
   useEffect(() => {
-    void fetchFirstPage(loadedCountRef.current);
-  }, [statsVersion, fetchFirstPage]);
+    void fetchFirstPage(loadedCountRef.current, sourceFilter, bankFilter);
+  }, [statsVersion, sourceFilter, bankFilter, fetchFirstPage]);
 
   const handleLoadMore = async () => {
     if (loadingMore || !hasMore) {
@@ -74,7 +112,9 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
     setLoadingMore(true);
     try {
       const offset = sessions.length;
-      const rows = await api.getSessions(PAGE_SIZE + 1, offset);
+      const sourceParam = sourceFilter === 'all' ? undefined : sourceFilter;
+      const bankParam = bankFilter === 'all' ? undefined : bankFilter;
+      const rows = await api.getSessions(PAGE_SIZE + 1, offset, sourceParam, bankParam);
       const more = rows.length > PAGE_SIZE;
       const sliced = more ? rows.slice(0, PAGE_SIZE) : rows;
       setSessions((prev) => {
@@ -139,26 +179,16 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
   };
 
   const bankOptions = useMemo(() => {
-    const map = new Map<string, string>();
+    const map = new Map<string, string>(knownBanks);
     for (const s of sessions) {
       if (!map.has(s.bankId)) {
         map.set(s.bankId, s.bankName);
       }
     }
     return Array.from(map.entries());
-  }, [sessions]);
+  }, [knownBanks, sessions]);
 
-  const filteredSessions = useMemo(() => {
-    return sessions.filter((s) => {
-      if (sourceFilter !== 'all' && classifySessionSource(s.languageId) !== sourceFilter) {
-        return false;
-      }
-      if (bankFilter !== 'all' && s.bankId !== bankFilter) {
-        return false;
-      }
-      return true;
-    });
-  }, [sessions, sourceFilter, bankFilter]);
+  const filteredSessions = sessions;
 
   const totals = filteredSessions.reduce((acc, row) => ({
     ms: acc.ms + row.durationMs, keys: acc.keys + row.totalKeystrokes
@@ -184,7 +214,10 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
                 role="tab"
                 aria-selected={sourceFilter === opt.id}
                 className={sourceFilter === opt.id ? 'active' : ''}
-                onClick={() => setSourceFilter(opt.id)}
+                onClick={() => {
+                  loadedCountRef.current = PAGE_SIZE;
+                  setSourceFilter(opt.id);
+                }}
               >
                 {opt.label}
               </button>
@@ -196,7 +229,10 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
               className="pv-select"
               aria-label="按词库筛选历史会话"
               value={bankFilter}
-              onChange={(e) => setBankFilter(e.target.value)}
+              onChange={(e) => {
+                loadedCountRef.current = PAGE_SIZE;
+                setBankFilter(e.target.value);
+              }}
             >
               <option value="all">全部词库</option>
               {bankOptions.map(([id, name]) => (
@@ -215,7 +251,7 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => void fetchFirstPage(loadedCountRef.current)}
+            onClick={() => void fetchFirstPage(loadedCountRef.current, sourceFilter, bankFilter)}
           >
             重试
           </button>
@@ -300,7 +336,7 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
                           <td>
                             {Math.round(s.avgCpm)} / {formatFixed(s.avgWpm)}
                           </td>
-                          <td>{formatConsistencyLabel(s.consistency)}</td>
+                          <td>{formatConsistencyLabel(s.consistency, '样本短')}</td>
                           <td>
                             <span className={accClass}>{formatPercent(s.accuracy)}</span>
                             <span className="text-muted"> / {formatPercent(s.keystrokeAccuracy)}</span>

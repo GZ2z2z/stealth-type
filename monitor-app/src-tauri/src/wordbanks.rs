@@ -1,4 +1,5 @@
 use crate::db::AppDb;
+use crate::pools::{self, ZhPoolEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -471,6 +472,141 @@ fn builtin_banks() -> &'static [Arc<WordbankData>] {
         .as_slice()
 }
 
+/// Loads strictly from compiled `BUILTIN_JSONS`, ignoring any custom JSON overrides on disk.
+pub fn get_builtin_wordbank_items(bank_id: &str) -> Result<WordbankData, String> {
+    builtin_banks()
+        .iter()
+        .find(|b| b.id == bank_id)
+        .map(|b| b.as_ref().clone())
+        .ok_or_else(|| format!("未找到内置词库: {}", bank_id))
+}
+
+fn zh_lookup_map() -> &'static HashMap<&'static str, &'static ZhPoolEntry> {
+    static MAP: OnceLock<HashMap<&'static str, &'static ZhPoolEntry>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let zh = pools::zh_pool();
+        let idioms = pools::zh_idioms();
+        let mut map = HashMap::with_capacity(zh.len() + idioms.len());
+        for entry in zh {
+            map.entry(entry.0.as_str()).or_insert(entry);
+        }
+        for entry in idioms {
+            map.entry(entry.0.as_str()).or_insert(entry);
+        }
+        map
+    })
+}
+
+fn en_lookup_map() -> &'static HashMap<&'static str, &'static str> {
+    static MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let dev = pools::en_dev();
+        let en = pools::en_pool();
+        let mut map: HashMap<&'static str, &'static str> = HashMap::with_capacity(dev.len() + en.len());
+        for entry in dev {
+            let gloss = entry.1.as_str();
+            map.entry(entry.0.as_str())
+                .and_modify(|v: &mut &'static str| {
+                    if v.is_empty() && !gloss.is_empty() {
+                        *v = gloss;
+                    }
+                })
+                .or_insert(gloss);
+        }
+        for entry in en {
+            let gloss = entry.1.as_str();
+            map.entry(entry.0.as_str())
+                .and_modify(|v: &mut &'static str| {
+                    if v.is_empty() && !gloss.is_empty() {
+                        *v = gloss;
+                    }
+                })
+                .or_insert(gloss);
+        }
+        map
+    })
+}
+
+fn synthesize_zh_token(text: &str) -> Option<PromptToken> {
+    if text.is_empty() || !text.chars().all(is_hanzi) {
+        return None;
+    }
+    let zh_map = zh_lookup_map();
+    if let Some(entry) = zh_map.get(text) {
+        if is_ascii_printable(&entry.2) {
+            return Some(PromptToken {
+                display: entry.0.clone(),
+                keys: entry.2.clone(),
+                kind: "zh".to_string(),
+                pinyin: Some(entry.1.clone()),
+                gloss: None,
+            });
+        }
+    }
+    let mut py_parts = Vec::with_capacity(text.chars().count());
+    let mut keys = String::new();
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let ch_s = ch.encode_utf8(&mut buf);
+        let entry = zh_map.get(ch_s as &str)?;
+        if !is_ascii_printable(&entry.2) {
+            return None;
+        }
+        py_parts.push(entry.1.as_str());
+        keys.push_str(&entry.2);
+    }
+    if keys.is_empty() {
+        return None;
+    }
+    Some(PromptToken {
+        display: text.to_string(),
+        keys,
+        kind: "zh".to_string(),
+        pinyin: Some(py_parts.join(" ")),
+        gloss: None,
+    })
+}
+
+fn is_zh_occurrence_complete(
+    token: &str,
+    consumed: &str,
+    next_expected: &str,
+    bank_keys: &HashMap<&str, Vec<&str>>,
+) -> bool {
+    let zh_map = zh_lookup_map();
+    let mut has_any = false;
+    let mut matched = false;
+    let mut next_is_prefix = false;
+    let mut check_key = |k: &str| {
+        has_any = true;
+        if k == consumed {
+            matched = true;
+        }
+        if k.len() > consumed.len()
+            && k.starts_with(consumed)
+            && k[consumed.len()..].starts_with(next_expected)
+        {
+            next_is_prefix = true;
+        }
+    };
+    if let Some(keys) = bank_keys.get(token) {
+        for &k in keys {
+            check_key(k);
+        }
+    }
+    if let Some(entry) = zh_map.get(token) {
+        check_key(entry.2.as_str());
+    }
+    if matched {
+        return !next_is_prefix;
+    }
+    if !has_any {
+        // Fallback for rare Hanzi outside static banks and zh_pool (max syllable = 6 letters)
+        return consumed.len() >= token.chars().count().saturating_mul(6);
+    }
+    false
+}
+
 fn scan_custom_fingerprint(data_dir: &Path) -> CustomFingerprint {
     let dir = data_dir.join("wordbanks");
     if !dir.is_dir() {
@@ -663,6 +799,11 @@ fn analyze_weaknesses_from_db(db: &AppDb, source_banks: &[&WordbankData]) -> Wea
         session_id: String,
         line_id: String,
         token: String,
+        start_idx: i64,
+        max_idx: i64,
+        token_char_len: usize,
+        is_zh: bool,
+        consumed_expected: String,
         had_error_or_correction: bool,
     }
 
@@ -674,11 +815,21 @@ fn analyze_weaknesses_from_db(db: &AppDb, source_banks: &[&WordbankData]) -> Wea
     let mut total_errors = 0usize;
 
     let mut target_to_item: HashMap<&str, &WordbankItem> = HashMap::new();
+    let mut bank_zh_keys: HashMap<&str, Vec<&str>> = HashMap::new();
     for bank in source_banks {
         for item in &bank.items {
             target_to_item
                 .entry(item.target_text.as_str())
                 .or_insert(item);
+            for tok in &item.tokens {
+                if tok.kind == "zh" {
+                    let keys = bank_zh_keys.entry(tok.display.as_str()).or_default();
+                    let k = tok.keys.as_str();
+                    if !keys.contains(&k) {
+                        keys.push(k);
+                    }
+                }
+            }
         }
     }
 
@@ -775,12 +926,38 @@ fn analyze_weaknesses_from_db(db: &AppDb, source_banks: &[&WordbankData]) -> Wea
             match clean_token {
                 Some(tok) => {
                     let same_occ = active_occ.as_ref().is_some_and(|o| {
-                        o.session_id == session_id && o.line_id == line_id && o.token == tok
+                        if o.session_id != session_id || o.line_id != line_id || o.token != tok {
+                            return false;
+                        }
+                        if idx < 0 || o.max_idx < 0 {
+                            return true;
+                        }
+                        if idx < o.start_idx || idx > o.max_idx + 1 {
+                            return false;
+                        }
+                        if idx <= o.max_idx {
+                            return true;
+                        }
+                        // idx == o.max_idx + 1: split if previous occurrence already consumed its full key sequence
+                        if o.is_zh {
+                            !is_zh_occurrence_complete(
+                                &o.token,
+                                &o.consumed_expected,
+                                &expected,
+                                &bank_zh_keys,
+                            )
+                        } else {
+                            ((idx - o.start_idx) as usize) < o.token_char_len
+                        }
                     });
                     if same_occ {
-                        if is_imperfect {
-                            if let Some(ref mut o) = active_occ {
+                        if let Some(ref mut o) = active_occ {
+                            if is_imperfect {
                                 o.had_error_or_correction = true;
+                            }
+                            if idx >= 0 && idx == o.max_idx + 1 {
+                                o.max_idx = idx;
+                                o.consumed_expected.push_str(&expected);
                             }
                         }
                     } else {
@@ -789,6 +966,11 @@ fn analyze_weaknesses_from_db(db: &AppDb, source_banks: &[&WordbankData]) -> Wea
                             session_id: session_id.clone(),
                             line_id: line_id.clone(),
                             token: tok.to_string(),
+                            start_idx: idx,
+                            max_idx: idx,
+                            token_char_len: tok.chars().count().max(1),
+                            is_zh: tok.chars().any(is_hanzi),
+                            consumed_expected: expected.clone(),
                             had_error_or_correction: is_imperfect,
                         });
                     }
@@ -1026,7 +1208,7 @@ fn build_combo_lines(
         for (j, tok) in slice.iter().enumerate() {
             line_tokens.push((*tok).clone());
             if j + 1 < slice.len() {
-                if tok.kind == "zh" || tok.kind == "punct" {
+                if tok.kind == "zh" {
                     line_tokens.push(PromptToken {
                         display: "，".to_string(),
                         keys: ",".to_string(),
@@ -1134,7 +1316,8 @@ fn build_weak_drill_bank(
         .collect();
 
     let mut scored_items: Vec<(&WordbankItem, f64)> = Vec::new();
-    let mut token_scores: HashMap<(&str, &str), (&PromptToken, f64)> = HashMap::new();
+    let mut token_scores: HashMap<(&str, &str), (&PromptToken, f64, bool)> = HashMap::new();
+    let mut found_missed: HashSet<&str> = HashSet::new();
     let mut char_buf = [0u8; 4];
 
     for bank in &source_banks {
@@ -1173,6 +1356,7 @@ fn build_weak_drill_bank(
                     .unwrap_or(0.0);
                 if mw > 0.0 {
                     score += 28.0 * mw.min(6.0);
+                    found_missed.insert(tok.display.as_str());
                 }
                 let tok_key = (tok.display.as_str(), tok.keys.as_str());
                 if let std::collections::hash_map::Entry::Vacant(entry) =
@@ -1199,7 +1383,7 @@ fn build_weak_drill_bank(
                     }
                     if t_score > 0.0 {
                         let denom = (tok_len.max(1) as f64).sqrt();
-                        entry.insert((tok, t_score / denom));
+                        entry.insert((tok, t_score / denom, mw > 0.0));
                     }
                 }
             }
@@ -1212,21 +1396,87 @@ fn build_weak_drill_bank(
         }
     }
 
+    // Recover missed words originating from the compressed pools (en_pool, en_dev, zh_pool, zh_idioms)
+    let mut unmatched_missed: Vec<(&str, f64)> = profile
+        .missed_words
+        .iter()
+        .filter(|(tok, _)| !found_missed.contains(tok.as_str()))
+        .map(|(tok, &w)| (tok.as_str(), w))
+        .collect();
+    unmatched_missed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let en_map = en_lookup_map();
+    let mut owned_pool_tokens: Vec<(PromptToken, f64)> = Vec::new();
+    for (tok_str, mw) in unmatched_missed.into_iter().take(60) {
+        let maybe_tok = if tok_str.chars().any(is_hanzi) {
+            synthesize_zh_token(tok_str)
+        } else if is_ascii_printable(tok_str) {
+            let gloss = en_map
+                .get(tok_str)
+                .copied()
+                .or_else(|| en_map.get(tok_str.to_ascii_lowercase().as_str()).copied())
+                .filter(|g| !g.is_empty())
+                .map(str::to_string);
+            let kind = if tok_str.chars().all(|c| c.is_ascii_digit()) {
+                "num"
+            } else if is_punct_only(tok_str) {
+                "punct"
+            } else {
+                "en"
+            };
+            Some(PromptToken {
+                display: tok_str.to_string(),
+                keys: tok_str.to_string(),
+                kind: kind.to_string(),
+                pinyin: None,
+                gloss,
+            })
+        } else {
+            None
+        };
+        if let Some(pt) = maybe_tok {
+            let mut t_score = 42.0 * mw.min(6.0);
+            let mut prev_t: Option<char> = None;
+            let mut tok_len = 0usize;
+            for ch in pt.keys.chars() {
+                tok_len += 1;
+                let ch_s = ch.encode_utf8(&mut char_buf);
+                if let Some(&kw) = key_rank.get(ch_s as &str) {
+                    t_score += 8.0 * kw;
+                }
+                if let Some(&fw) = finger_rank.get(finger_for_char(ch)) {
+                    t_score += 2.0 * fw;
+                }
+                if let Some(prev) = prev_t {
+                    if let Some(bw) = lookup_bigram(&bigram_rank, prev, ch) {
+                        t_score += 6.0 * bw;
+                    }
+                }
+                prev_t = Some(ch);
+            }
+            let denom = (tok_len.max(1) as f64).sqrt();
+            owned_pool_tokens.push((pt, t_score / denom));
+        }
+    }
+
     scored_items.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    let mut ranked_tokens: Vec<(&PromptToken, f64)> = token_scores.into_values().collect();
-    ranked_tokens.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut ranked_tokens: Vec<(&PromptToken, f64, bool)> = token_scores.into_values().collect();
+    ranked_tokens.extend(owned_pool_tokens.iter().map(|(pt, sc)| (pt, *sc, true)));
+    ranked_tokens.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
 
     let zh_tokens: Vec<&PromptToken> = ranked_tokens
         .iter()
-        .filter(|(t, _)| t.kind == "zh")
+        .filter(|(t, _, _)| t.kind == "zh")
         .take(25)
-        .map(|(t, _)| *t)
+        .map(|(t, _, _)| *t)
         .collect();
     let en_tokens: Vec<&PromptToken> = ranked_tokens
         .iter()
-        .filter(|(t, _)| t.kind == "en" || t.kind == "num" || t.kind == "punct")
+        .filter(|(t, _, _)| t.kind == "en" || t.kind == "num" || t.kind == "punct")
         .take(25)
-        .map(|(t, _)| *t)
+        .map(|(t, _, _)| *t)
         .collect();
 
     let mut selected: Vec<WordbankItem> = Vec::with_capacity(WEAK_DRILL_TARGET_ITEMS);
@@ -1326,6 +1576,267 @@ fn builtin_layer(bank_id: &str) -> &'static str {
     }
 }
 
+fn normalize_import_line(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\t' => out.push_str("  "),
+            '\u{00a0}' | '\u{3000}' => out.push(' '),
+            '\u{2018}' | '\u{2019}' => out.push('\''),
+            '\u{201c}' | '\u{201d}' => out.push('"'),
+            '\u{2014}' | '\u{2013}' => out.push('-'),
+            '\u{2026}' => out.push_str("..."),
+            '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn cap_leading_spaces(line: &str, max_spaces: usize) -> String {
+    let trimmed_end = line.trim_end();
+    let lead = trimmed_end.chars().take_while(|&c| c == ' ').count();
+    let body = trimmed_end.trim_start_matches(' ');
+    if body.is_empty() {
+        return String::new();
+    }
+    let keep = lead.min(max_spaces);
+    let mut out = String::with_capacity(keep + body.len());
+    for _ in 0..keep {
+        out.push(' ');
+    }
+    out.push_str(body);
+    out
+}
+
+fn slice_ascii_at_word_boundaries(line: &str, max_chars: usize) -> Vec<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() {
+        if chars.len() - start <= max_chars {
+            let chunk: String = chars[start..].iter().collect();
+            let trimmed_end = chunk.trim_end();
+            if !trimmed_end.trim().is_empty() {
+                out.push(trimmed_end.to_string());
+            }
+            break;
+        }
+        let lead = chars[start..]
+            .iter()
+            .take_while(|&&c| c == ' ')
+            .count()
+            .min(max_chars.saturating_sub(1));
+        let limit = start + max_chars;
+        let mut break_at = None;
+        for idx in (start + lead + 1..=limit).rev() {
+            if idx < chars.len() && chars[idx].is_whitespace() {
+                break_at = Some(idx);
+                break;
+            }
+        }
+        if let Some(ws) = break_at {
+            let chunk: String = chars[start..ws].iter().collect();
+            let trimmed_end = chunk.trim_end();
+            if !trimmed_end.trim().is_empty() {
+                out.push(trimmed_end.to_string());
+            }
+            start = ws + 1;
+            while start < chars.len() && chars[start].is_whitespace() {
+                start += 1;
+            }
+        } else {
+            let chunk: String = chars[start..limit].iter().collect();
+            let trimmed_end = chunk.trim_end();
+            if !trimmed_end.trim().is_empty() {
+                out.push(trimmed_end.to_string());
+            }
+            start = limit;
+        }
+    }
+    out
+}
+
+fn tokenize_cjk_mixed_line(line: &str) -> Vec<PromptToken> {
+    let zh_map = zh_lookup_map();
+    let chars: Vec<char> = line.chars().collect();
+    let mut tokens: Vec<PromptToken> = Vec::new();
+    let mut i = 0usize;
+
+    let push_space = |tokens: &mut Vec<PromptToken>| {
+        if tokens.last().is_some_and(|t| t.kind != "space") {
+            tokens.push(PromptToken {
+                display: " ".to_string(),
+                keys: " ".to_string(),
+                kind: "space".to_string(),
+                pinyin: None,
+                gloss: None,
+            });
+        }
+    };
+
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch.is_whitespace() {
+            push_space(&mut tokens);
+            i += 1;
+            continue;
+        }
+        if is_hanzi(ch) {
+            let mut run_end = i;
+            while run_end < chars.len() && is_hanzi(chars[run_end]) {
+                run_end += 1;
+            }
+            let mut matched = None;
+            let max_try = (run_end - i).min(6);
+            for len in (1..=max_try).rev() {
+                let candidate: String = chars[i..i + len].iter().collect();
+                if let Some(entry) = zh_map.get(candidate.as_str()) {
+                    let syl_count = entry.1.split_whitespace().count();
+                    if syl_count == len && is_ascii_printable(&entry.2) {
+                        matched = Some((len, entry));
+                        break;
+                    }
+                }
+            }
+            if let Some((len, entry)) = matched {
+                tokens.push(PromptToken {
+                    display: entry.0.clone(),
+                    keys: entry.2.clone(),
+                    kind: "zh".to_string(),
+                    pinyin: Some(entry.1.clone()),
+                    gloss: None,
+                });
+                i += len;
+            } else {
+                // Skip unmappable rare glyph cleanly without aborting the whole line
+                i += 1;
+            }
+            continue;
+        }
+        let mapped = map_zh_punct(ch);
+        if mapped != ch && mapped.is_ascii() && (0x20..=0x7E).contains(&(mapped as u8)) {
+            if mapped == ' ' {
+                push_space(&mut tokens);
+            } else {
+                tokens.push(PromptToken {
+                    display: ch.to_string(),
+                    keys: mapped.to_string(),
+                    kind: "punct".to_string(),
+                    pinyin: None,
+                    gloss: None,
+                });
+            }
+            i += 1;
+            continue;
+        }
+        if ch.is_ascii() && (0x21..=0x7E).contains(&(ch as u8)) {
+            let mut end = i + 1;
+            while end < chars.len()
+                && chars[end].is_ascii()
+                && (0x21..=0x7E).contains(&(chars[end] as u8))
+            {
+                end += 1;
+            }
+            let part: String = chars[i..end].iter().collect();
+            let kind = if part.chars().all(|c| c.is_ascii_digit()) {
+                "num"
+            } else if is_punct_only(&part) {
+                "punct"
+            } else {
+                "en"
+            };
+            tokens.push(PromptToken {
+                display: part.clone(),
+                keys: part,
+                kind: kind.to_string(),
+                pinyin: None,
+                gloss: None,
+            });
+            i = end;
+            continue;
+        }
+        // Skip any other unmappable character cleanly
+        i += 1;
+    }
+    while tokens.last().is_some_and(|t| t.kind == "space") {
+        tokens.pop();
+    }
+    tokens
+}
+
+fn chunk_mixed_tokens(tokens: Vec<PromptToken>, max_keys: usize) -> Vec<Vec<PromptToken>> {
+    let mut chunks = Vec::new();
+    let mut cur: Vec<PromptToken> = Vec::new();
+    let mut cur_keys = 0usize;
+
+    let flush = |chunks: &mut Vec<Vec<PromptToken>>, cur: &mut Vec<PromptToken>, cur_keys: &mut usize| {
+        while cur.first().is_some_and(|t| t.kind == "space") {
+            cur.remove(0);
+        }
+        while cur.last().is_some_and(|t| t.kind == "space") {
+            cur.pop();
+        }
+        let non_space_keys: usize = cur
+            .iter()
+            .filter(|t| t.kind != "space")
+            .map(|t| t.keys.chars().count())
+            .sum();
+        if !cur.is_empty() && non_space_keys >= 2 {
+            chunks.push(std::mem::take(cur));
+        } else {
+            cur.clear();
+        }
+        *cur_keys = 0;
+    };
+
+    for tok in tokens {
+        let tok_keys = tok.keys.chars().count();
+        if cur.is_empty() && tok.kind == "space" {
+            continue;
+        }
+        if !cur.is_empty() && cur_keys + tok_keys > max_keys {
+            // Prefer splitting after the last clause punctuation or space when available
+            let split_idx = cur
+                .iter()
+                .rposition(|t| {
+                    t.kind == "space"
+                        || matches!(
+                            t.keys.as_str(),
+                            "," | "." | "!" | "?" | ";" | ":"
+                        )
+                })
+                .filter(|&pos| pos + 1 < cur.len() && pos >= cur.len() / 3);
+            if let Some(pos) = split_idx {
+                let tail = cur.split_off(pos + 1);
+                flush(&mut chunks, &mut cur, &mut cur_keys);
+                for t in tail {
+                    if cur.is_empty() && t.kind == "space" {
+                        continue;
+                    }
+                    cur_keys += t.keys.chars().count();
+                    cur.push(t);
+                }
+            } else {
+                flush(&mut chunks, &mut cur, &mut cur_keys);
+            }
+            if cur.is_empty() && tok.kind == "space" {
+                continue;
+            }
+        }
+        let is_sentence_break = tok.kind == "punct"
+            && matches!(tok.display.as_str(), "。" | "！" | "？" | "；")
+            && cur_keys + tok_keys >= 20;
+        cur_keys += tok_keys;
+        cur.push(tok);
+        if is_sentence_break {
+            flush(&mut chunks, &mut cur, &mut cur_keys);
+        }
+    }
+    flush(&mut chunks, &mut cur, &mut cur_keys);
+    chunks
+}
+
 pub fn import_custom_wordbank(
     data_dir: &Path,
     name: &str,
@@ -1343,33 +1854,39 @@ pub fn import_custom_wordbank(
     };
     let mut items = Vec::new();
     for raw_line in content.lines() {
-        let line = raw_line
-            .replace('\t', "  ")
-            .replace(['\u{2018}', '\u{2019}'], "'")
-            .replace(['\u{201c}', '\u{201d}'], "\"")
-            .trim()
-            .to_string();
-        if line.len() < 4 {
-            continue;
-        }
-        // Slice long lines cleanly into ~72-char segments while preserving ASCII safety
-        let chars: Vec<char> = line.chars().collect();
-        let mut start = 0usize;
-        while start < chars.len() && items.len() < 500 {
-            let end = (start + 72).min(chars.len());
-            let chunk: String = chars[start..end].iter().collect();
-            let trimmed = chunk.trim();
-            if trimmed.len() >= 4 && trimmed.is_ascii() {
-                items.push(serde_json::json!({ "text": trimmed }));
-            }
-            start = end;
-        }
         if items.len() >= 500 {
             break;
         }
+        let normalized = normalize_import_line(raw_line);
+        let trimmed = normalized.trim();
+        if trimmed.chars().count() < 2 {
+            continue;
+        }
+        if trimmed.chars().any(is_hanzi) {
+            let tokens = tokenize_cjk_mixed_line(trimmed);
+            for chunk in chunk_mixed_tokens(tokens, 68) {
+                if items.len() >= 500 {
+                    break;
+                }
+                items.push(serde_json::json!({ "tokens": chunk }));
+            }
+        } else {
+            let prepared = cap_leading_spaces(&normalized, 4);
+            if prepared.trim().chars().count() < 2 {
+                continue;
+            }
+            for chunk in slice_ascii_at_word_boundaries(&prepared, 72) {
+                if items.len() >= 500 {
+                    break;
+                }
+                if chunk.trim().chars().count() >= 2 && chunk.is_ascii() {
+                    items.push(serde_json::json!({ "text": chunk }));
+                }
+            }
+        }
     }
     if items.is_empty() {
-        return Err("未解析到可用的练习文本行（目前仅支持纯 ASCII 文本/代码/Markdown 行导入）".to_string());
+        return Err("未解析到可用的练习文本行（支持英文/代码/Markdown 及常见中文 UTF-8 文本）".to_string());
     }
     let slug: String = clean_name
         .chars()
@@ -1979,6 +2496,177 @@ mod tests {
             "latencyMs": 110
         })];
         assert_eq!(ingest_local_events_batch(&db, &dir, &fresh).unwrap(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn get_builtin_wordbank_items_ignores_custom_disk_override() {
+        let dir = temp_dir("builtin-strict");
+        let wb_dir = dir.join("wordbanks");
+        fs::create_dir_all(&wb_dir).unwrap();
+        fs::write(
+            wb_dir.join("override.json"),
+            r#"{"id":"num-pure","name":"Spoofed","mode":"en","items":[{"text":"00 00 00"}]}"#,
+        )
+        .unwrap();
+
+        let db = AppDb::open_memory().unwrap();
+        let disk_loaded = get_wordbank_items(&db, &dir, "num-pure").unwrap();
+        assert_eq!(disk_loaded.name, "Spoofed");
+
+        let strict_builtin = get_builtin_wordbank_items("num-pure").unwrap();
+        assert_ne!(strict_builtin.name, "Spoofed");
+        assert!(!strict_builtin.items.is_empty());
+        assert!(get_builtin_wordbank_items("nonexistent-bank").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn consecutive_identical_hanzi_tokens_do_not_merge_in_srs() {
+        let dir = temp_dir("srs-dup-zh");
+        let db = AppDb::open_memory().unwrap();
+        let mut events = Vec::new();
+        let mut ts = 20_000i64;
+        // Miss first "轻" (idx 0..3), then type three clean "轻" consecutively on the same line (idx 4..15)
+        for (idx, ch) in "qingqingqingqing".chars().enumerate() {
+            let is_first_err = idx == 0;
+            if is_first_err {
+                events.push(json!({
+                    "id": format!("z-err-{}", idx), "ts": ts, "sessionId": "s-zh",
+                    "type": "keystroke", "bankId": "zh-words", "lineId": "l-zh", "idx": idx as i64,
+                    "expected": ch.to_string(), "actual": "x", "correct": false, "wasCorrected": false,
+                    "finger": "左1", "shiftFinger": null, "possibleShiftMiss": false,
+                    "latencyMs": 200, "tokenText": "轻", "sameFinger": false
+                }));
+                ts += 50;
+            }
+            events.push(json!({
+                "id": format!("z-ok-{}", idx), "ts": ts, "sessionId": "s-zh",
+                "type": "keystroke", "bankId": "zh-words", "lineId": "l-zh", "idx": idx as i64,
+                "expected": ch.to_string(), "actual": ch.to_string(),
+                "correct": true, "wasCorrected": is_first_err,
+                "finger": "左1", "shiftFinger": null, "possibleShiftMiss": false,
+                "latencyMs": 120, "tokenText": "轻", "sameFinger": false
+            }));
+            ts += 100;
+        }
+        ingest_local_events_batch(&db, &dir, &events).unwrap();
+        let (banks_map, _) = load_static_banks_map(&dir);
+        let source_banks = ordered_static_banks(&banks_map);
+        let prof = analyze_weaknesses_from_db(&db, &source_banks);
+        assert!(
+            !prof.missed_words.contains_key("轻"),
+            "3 consecutive clean '轻' after 1 missed '轻' should split & graduate"
+        );
+        assert!(prof.summary_text.contains("已毕业 1 词"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn weak_drill_recovers_missed_words_from_compressed_pools_and_uses_spaces_for_punct() {
+        let dir = temp_dir("weak-pools");
+        let db = AppDb::open_memory().unwrap();
+        let events = vec![
+            json!({
+                "id": "wp-1", "ts": 1000i64, "sessionId": "swp", "type": "keystroke",
+                "bankId": "en-dev-vocab", "lineId": "lwp1", "idx": 0,
+                "expected": "P", "actual": "O", "correct": false, "wasCorrected": false,
+                "finger": "右5", "shiftFinger": "左1", "possibleShiftMiss": false,
+                "latencyMs": 220, "tokenText": "Promise.race", "sameFinger": false
+            }),
+            json!({
+                "id": "wp-2", "ts": 1100i64, "sessionId": "swp", "type": "keystroke",
+                "bankId": "zh-idioms", "lineId": "lwp2", "idx": 0,
+                "expected": "a", "actual": "s", "correct": false, "wasCorrected": false,
+                "finger": "左1", "shiftFinger": null, "possibleShiftMiss": false,
+                "latencyMs": 240, "tokenText": "阿鼻地狱", "sameFinger": false
+            }),
+            json!({
+                "id": "wp-3", "ts": 1200i64, "sessionId": "swp", "type": "keystroke",
+                "bankId": "sym-pure", "lineId": "lwp3", "idx": 0,
+                "expected": ";", "actual": "'", "correct": false, "wasCorrected": false,
+                "finger": "右5", "shiftFinger": null, "possibleShiftMiss": false,
+                "latencyMs": 210, "tokenText": ";", "sameFinger": false
+            }),
+        ];
+        ingest_local_events_batch(&db, &dir, &events).unwrap();
+        let drill = get_wordbank_items(&db, &dir, "weak-drill").unwrap();
+        let all_prompts: String = drill
+            .items
+            .iter()
+            .map(|it| it.prompt_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(all_prompts.contains("Promise.race"), "expected pool dev term in weak-drill");
+        assert!(all_prompts.contains("阿鼻地狱"), "expected pool idiom in weak-drill");
+
+        let punct_tok = PromptToken {
+            display: ";".to_string(),
+            keys: ";".to_string(),
+            kind: "punct".to_string(),
+            pinyin: None,
+            gloss: None,
+        };
+        let en_tok = PromptToken {
+            display: "abc".to_string(),
+            keys: "abc".to_string(),
+            kind: "en".to_string(),
+            pinyin: None,
+            gloss: None,
+        };
+        let combo = build_combo_lines(&[&punct_tok, &en_tok], 2, 2);
+        assert_eq!(combo[0].prompt_text, "; abc");
+        assert_eq!(combo[0].target_text, "; abc");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_custom_wordbank_normalizes_punct_wraps_words_and_supports_chinese() {
+        let dir = temp_dir("import-upgrade");
+        let db = AppDb::open_memory().unwrap();
+        let content = [
+            "alpha—beta – gamma…\u{00a0}“delta” ‘echo’",
+            "    return ok;",
+            "{}",
+            ");",
+            "supercalifragilistic expialidocious extraordinary documentation implementation verification",
+            "策略优化绿色旅游，女人律师！",
+        ]
+        .join("\n");
+        let meta = import_custom_wordbank(&dir, "升级测试", &content, "mixed").unwrap();
+        let loaded = get_wordbank_items(&db, &dir, &meta.id).unwrap();
+        let targets: Vec<&str> = loaded.items.iter().map(|it| it.target_text.as_str()).collect();
+        assert!(targets.contains(&"alpha-beta - gamma... \"delta\" 'echo'"), "targets={:?}", targets);
+        assert!(targets.contains(&"    return ok;"), "targets={:?}", targets);
+        assert!(targets.contains(&"{}"), "targets={:?}", targets);
+        assert!(targets.contains(&");"), "targets={:?}", targets);
+
+        // Wrapped line must not break mid-word
+        for t in &targets {
+            if t.contains("docu") {
+                assert!(t.contains("documentation"), "mid-word split detected in {:?}", t);
+            }
+            if t.contains("verif") {
+                assert!(t.contains("verification"), "mid-word split detected in {:?}", t);
+            }
+        }
+
+        // Chinese line auto-annotated with ü -> v keys and tone-marked pinyin
+        let zh_item = loaded
+            .items
+            .iter()
+            .find(|it| it.prompt_text.contains("绿色旅游"))
+            .expect("missing imported Chinese line");
+        assert!(zh_item.target_text.contains("celve"), "got {}", zh_item.target_text);
+        assert!(zh_item.target_text.contains("lvse"), "got {}", zh_item.target_text);
+        assert!(zh_item.target_text.contains("lvyou"), "got {}", zh_item.target_text);
+        assert!(zh_item.target_text.contains("nvren"), "got {}", zh_item.target_text);
+        assert!(zh_item.target_text.contains("lvshi"), "got {}", zh_item.target_text);
+        assert!(zh_item
+            .tokens
+            .iter()
+            .filter(|t| t.kind == "zh")
+            .all(|t| t.pinyin.as_deref().is_some_and(|p| !p.is_empty())));
         let _ = fs::remove_dir_all(&dir);
     }
 }

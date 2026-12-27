@@ -343,6 +343,7 @@ export interface RankInfo {
   nextTierRp: number;
   progress: number;
   colorToken: string;
+  blockedByExam?: boolean;
 }
 
 export interface RankTierInfo {
@@ -515,6 +516,7 @@ export interface PassedRankExam {
 }
 
 export interface RankExamSession {
+  examId: string;
   targetTierId: RankTierId | string;
   targetTierName: string;
   targetTitle: string;
@@ -529,6 +531,8 @@ export interface RankExamSession {
 }
 
 export interface RankExamSubmission {
+  examId?: string;
+  sessionId?: string;
   targetTierId: RankTierId | string;
   avgCpm: number;
   accuracy: number;
@@ -731,6 +735,10 @@ export interface WordbankData {
   description?: string;
 }
 
+export type PracticeMode = 'standard' | '15s' | '30s' | '60s' | 'survival';
+
+export type PaceTarget = 'off' | '200' | '300' | '400' | 'pb' | 'ghost';
+
 export interface PracticePrefs {
   showHands: boolean;
   activeHandOnly: boolean;
@@ -740,6 +748,11 @@ export interface PracticePrefs {
   autoMode: boolean;
   selectedBankId: string;
   speedUnit: SpeedUnit;
+  autoCoachEngine?: 'adaptive' | 'classic';
+  speakWord?: boolean;
+  dictationMode?: boolean;
+  paceTarget?: PaceTarget;
+  practiceMode?: PracticeMode;
 }
 
 export interface PracticeViewProps {
@@ -753,6 +766,9 @@ export interface PracticeViewProps {
   active?: boolean;
   equipped?: EquippedCosmetics;
   rewards?: RewardItem[];
+  recentPbCpm?: number;
+  isZen?: boolean;
+  onToggleZen?: () => void;
   onSessionCompleted?: () => void;
   /** @deprecated Alias of onSessionCompleted */
   onSessionSynced?: () => void;

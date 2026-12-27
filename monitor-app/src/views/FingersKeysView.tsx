@@ -2,11 +2,13 @@ import { Activity, Gauge, Target } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { KeyboardHeatmap } from '../components/KeyboardHeatmap';
 import type { ConfusionPairStat, FingerKeyStats } from '../types';
+import { getFingerInfo } from '../typing/fingerMap';
 import { computeStabilityRatio, formatConsistencyLabel } from '../utils/analytics';
 import {
   type AnsiHeatmapKeyDef,
   type HeatmapMetric,
   type MergedKeyStat,
+  computeKeyDragScore,
   formatPercent,
   safeFinite
 } from '../utils/dashboard';
@@ -65,13 +67,13 @@ export function FingersKeysView({
       .filter((k) => {
         if (!k.count) return false;
         if (metric === 'errorRate') return k.errorCount > 0;
-        if (metric === 'drag') return (k.relativeLatencyRatio ?? 0) > 0;
+        if (metric === 'drag') return computeKeyDragScore(k) > 0;
         return (k.p50LatencyMs ?? k.avgLatencyMs) > 0;
       })
       .sort((a, b) => {
         if (metric === 'errorRate') return b.errorRate - a.errorRate || b.count - a.count;
         if (metric === 'drag') {
-          return (b.relativeLatencyRatio ?? 0) - (a.relativeLatencyRatio ?? 0);
+          return computeKeyDragScore(b) - computeKeyDragScore(a) || b.count - a.count;
         }
         return (b.p50LatencyMs ?? b.avgLatencyMs) - (a.p50LatencyMs ?? a.avgLatencyMs);
       })
@@ -174,7 +176,7 @@ export function FingersKeysView({
                 : data.consistency >= 60
                   ? '节奏基本稳定'
                   : '忽快忽慢需稳节奏'
-              : '样本不足'}
+              : '样本短'}
           </small>
         </div>
         <div className="card finger-kpi-tile">
@@ -293,7 +295,7 @@ export function FingersKeysView({
                     {metric === 'errorRate'
                       ? formatPercent(k.errorRate)
                       : metric === 'drag'
-                        ? `${(k.relativeLatencyRatio ?? 0).toFixed(2)}×`
+                        ? `${computeKeyDragScore(k).toFixed(1)} 分`
                         : `${Math.round(k.p50LatencyMs ?? k.avgLatencyMs)} ms`}
                   </b>
                 </div>
@@ -342,13 +344,16 @@ export function FingersKeysView({
                       <button
                         type="button"
                         className="btn-secondary is-compact"
-                        onClick={() =>
-                          onStartPractice(
-                            c.category === '漏按 Shift'
-                              ? 'right-shift'
-                              : `confusion:${c.expected}:${c.actual}`
-                          )
-                        }
+                        onClick={() => {
+                          if (c.category === '漏按 Shift' || c.category === '误按 Shift/大写') {
+                            const sf = getFingerInfo(c.expected).shiftFinger;
+                            onStartPractice(sf === '左1' ? 'left-shift' : 'right-shift');
+                          } else {
+                            onStartPractice(
+                              `confusion:${encodeURIComponent(c.expected)}:${encodeURIComponent(c.actual)}`
+                            );
+                          }
+                        }}
                       >
                         专练此对
                       </button>

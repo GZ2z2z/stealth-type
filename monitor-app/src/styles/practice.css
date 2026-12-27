@@ -882,7 +882,7 @@
   flex-wrap: wrap;
   align-items: flex-end;
   column-gap: 3px;
-  row-gap: 8px;
+  row-gap: 15px;
   width: 100%;
   transition:
     opacity 240ms var(--ease, cubic-bezier(0.22, 1, 0.36, 1)),
@@ -1058,7 +1058,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  row-gap: 14px;
+  row-gap: 15px;
   width: 100%;
   font-family: var(--st-font-studio);
   font-variant-ligatures: none;

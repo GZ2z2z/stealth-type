@@ -28,7 +28,14 @@ const SMART_HINT_DELAY_MS = 900;
 class StealthTypeController implements vscode.Disposable {
   private readonly context: vscode.ExtensionContext;
   private readonly renderer = new StealthRenderer();
-  private readonly imeGuard = new WindowsImeGuard();
+  private readonly imeGuard = new WindowsImeGuard({
+    onDisabled: () => {
+      vscode.window.setStatusBarMessage(
+        'StealthType: 自动切换英文输入法不可用（可能受系统策略限制），请手动切至英文输入法练习',
+        5000
+      );
+    }
+  });
   private readonly telemetry: TelemetryClient;
   private readonly statusBar: vscode.StatusBarItem;
   private readonly disposables: vscode.Disposable[] = [];
@@ -117,14 +124,19 @@ class StealthTypeController implements vscode.Disposable {
         this.syncContextKeys();
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
+        let refocusedAnchor = false;
         if (this.active && editor && this.anchorUri && editor.document.uri.toString() === this.anchorUri) {
           this.anchorEditor = editor;
           this.renderCurrent();
+          refocusedAnchor = true;
         } else if (this.active) {
           this.session?.pause();
           this.clearSmartHintTimer();
         }
         this.syncContextKeys();
+        if (refocusedAnchor && this.isCurrentlyOnInputLine()) {
+          this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish(), true);
+        }
       }),
       vscode.window.onDidChangeVisibleTextEditors((editors) => {
         if (!this.active || !this.anchorUri) {
@@ -585,14 +597,29 @@ class StealthTypeController implements vscode.Disposable {
     }
   }
 
-  private activateSessionKeyCapture(): void {
+  private activateSessionKeyCapture(): boolean {
     if (this.sessionKeyCapture) {
-      return;
+      return true;
     }
-    this.sessionKeyCapture = registerSessionKeyCapture({
+    const capture = registerSessionKeyCapture({
       shouldIntercept: () => this.isCurrentlyOnInputLine(),
       onText: (text) => this.handleTypedText(text)
     });
+    if (!capture.ok) {
+      this.sessionKeyCapture = null;
+      if (capture.conflictCommand === 'type') {
+        void vscode.window.showWarningMessage(
+          'StealthType：检测到其他扩展（如 VSCodeVim/Neovim）占用了编辑器 type 命令，无法启动行内拦截。请暂时切换模式或使用桌面独立练习室。'
+        );
+      } else {
+        void vscode.window.showWarningMessage(
+          `StealthType：检测到其他扩展占用了编辑器 ${capture.conflictCommand ?? '输入'} 命令，无法启动行内拦截。请暂时切换模式或使用桌面独立练习室。`
+        );
+      }
+      return false;
+    }
+    this.sessionKeyCapture = capture;
+    return true;
   }
 
   private deactivateSessionKeyCapture(): void {
@@ -637,6 +664,17 @@ class StealthTypeController implements vscode.Disposable {
       return;
     }
 
+    if (!this.activateSessionKeyCapture()) {
+      this.active = false;
+      this.anchorEditor = null;
+      this.anchorUri = null;
+      this.promptLine = -1;
+      this.inputLine = -1;
+      this.syncContextKeys();
+      this.updateStatusBar();
+      return;
+    }
+
     const indentMatch = activeLineText.match(/^[ \t]*/);
     this.indentSpaces = indentMatch ? indentMatch[0] : '';
 
@@ -647,7 +685,6 @@ class StealthTypeController implements vscode.Disposable {
     this.active = true;
 
     this.imeGuard.warmUp(this.getAutoSwitchEnglish());
-    this.activateSessionKeyCapture();
 
     // Move cursor to Line L+2 (end of line so blank lines stay indented and code lines stay intact)
     const inputText = editor.document.lineAt(this.inputLine).text;
@@ -808,6 +845,9 @@ class StealthTypeController implements vscode.Disposable {
       return;
     }
     const outcomes = this.session.handleTextBurst(text);
+    if (/[^\x20-\x7e]/.test(text)) {
+      this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish(), true);
+    }
     let lastHadError = false;
     for (const outcome of outcomes) {
       if (outcome.ignored) {

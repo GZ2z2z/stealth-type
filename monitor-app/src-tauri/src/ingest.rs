@@ -16,6 +16,8 @@ pub const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_HTTP_BATCH_EVENTS: usize = 5_000;
 const JSONL_CHUNK_BYTES: usize = 512 * 1024;
 const JSONL_MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
+const JSONL_COMPACT_THRESHOLD_BYTES: u64 = 8 * 1024 * 1024;
+const JSONL_COMPACT_KEEP_BYTES: u64 = 1024 * 1024;
 const HTTP_WORKER_THREADS: usize = 4;
 
 pub fn write_reset_epoch(data_dir: &Path, epoch: u64) -> std::io::Result<()> {
@@ -97,6 +99,19 @@ fn read_epoch_in_tx(tx: &Transaction<'_>) -> Result<u64, String> {
         .unwrap_or(0))
 }
 
+fn is_sync_enabled_in_tx(tx: &Transaction<'_>) -> Result<bool, String> {
+    Ok(tx
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'sync_enabled'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .map(|v| matches!(v.trim(), "true" | "1"))
+        .unwrap_or(false))
+}
+
 fn ingest_events_in_tx(
     tx: &Transaction<'_>,
     current_epoch: u64,
@@ -106,6 +121,7 @@ fn ingest_events_in_tx(
 ) -> Result<usize, String> {
     let mut inserted = 0usize;
     let now_ms = chrono::Utc::now().timestamp_millis();
+    let should_enqueue = queue_for_sync && is_sync_enabled_in_tx(tx)?;
 
     for (idx_in_batch, ev) in raw_events.iter().enumerate() {
         let ev_epoch = ev.get("epoch").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -291,7 +307,7 @@ fn ingest_events_in_tx(
 
         if changed > 0 {
             inserted += changed;
-            if queue_for_sync {
+            if should_enqueue {
                 if let Ok(payload_json) = serde_json::to_string(ev) {
                     tx.execute(
                         "INSERT OR IGNORE INTO sync_outbox (event_id, epoch, payload_json, created_at)
@@ -386,6 +402,78 @@ fn append_events_jsonl(data_dir: &Path, events: &[Value], indices: &[usize]) -> 
     Ok(())
 }
 
+fn compact_events_jsonl_if_needed(db: &AppDb, data_dir: &Path) -> Result<bool, String> {
+    let events_path = data_dir.join("events.jsonl");
+    if !events_path.exists() {
+        return Ok(false);
+    }
+    let file_len = fs::metadata(&events_path)
+        .map_err(|e| e.to_string())?
+        .len();
+    if file_len <= JSONL_COMPACT_THRESHOLD_BYTES {
+        return Ok(false);
+    }
+
+    let offset = db
+        .get_meta("events_offset")?
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    if offset < file_len {
+        return Ok(false);
+    }
+
+    // Keep the most recent ~1 MiB starting strictly on a clean line boundary
+    // so VS Code's weakness.ts tail reader retains recent context without unbounded growth.
+    let seek_pos = file_len.saturating_sub(JSONL_COMPACT_KEEP_BYTES);
+    let mut file = File::open(&events_path).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(seek_pos))
+        .map_err(|e| e.to_string())?;
+    let mut tail = Vec::with_capacity((file_len - seek_pos) as usize);
+    file.read_to_end(&mut tail).map_err(|e| e.to_string())?;
+    drop(file);
+
+    let retained: &[u8] = if seek_pos == 0 {
+        &tail
+    } else if let Some(first_nl) = tail.iter().position(|&b| b == b'\n') {
+        &tail[(first_nl + 1)..]
+    } else {
+        &[]
+    };
+
+    let tmp_path = data_dir.join("events.jsonl.compact.tmp");
+    {
+        let mut tmp = File::create(&tmp_path).map_err(|e| e.to_string())?;
+        tmp.write_all(retained).map_err(|e| e.to_string())?;
+        tmp.sync_all().map_err(|e| e.to_string())?;
+    }
+
+    if fs::rename(&tmp_path, &events_path).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return Ok(false);
+    }
+
+    let new_len = retained.len() as u64;
+    let conn = db.lock_conn()?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let sync_enabled = is_sync_enabled_in_tx(&tx)?;
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('events_offset', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![new_len.to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    if !sync_enabled {
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('jsonl_compacted_while_unsynced', '1')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 pub fn ingest_local_events_batch(
     db: &AppDb,
     data_dir: &Path,
@@ -437,6 +525,12 @@ pub fn ingest_local_events_batch(
             );
         }
     }
+    if let Err(err) = compact_events_jsonl_if_needed(db, data_dir) {
+        eprintln!(
+            "[StealthType] warning: failed to compact events.jsonl: {}",
+            err
+        );
+    }
     Ok(inserted)
 }
 
@@ -462,6 +556,7 @@ pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
     }
 
     if file_len == offset {
+        let _ = compact_events_jsonl_if_needed(db, data_dir);
         return Ok(0);
     }
 
@@ -513,6 +608,10 @@ pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
             pending.clear();
             db.set_meta("events_offset", &offset.to_string())?;
         }
+    }
+
+    if offset >= file_len {
+        let _ = compact_events_jsonl_if_needed(db, data_dir);
     }
 
     Ok(total_inserted)
@@ -1078,6 +1177,101 @@ mod tests {
         drop(conn);
         assert_eq!(count, 1);
         assert_eq!(tok.as_deref(), Some("sample"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn outbox_only_enqueues_when_sync_enabled() {
+        let db = AppDb::open_memory().unwrap();
+        assert_eq!(ingest_events_batch(&db, &[sample_key("off-1", 0)]).unwrap(), 1);
+        let cnt_off: i64 = db
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cnt_off, 0);
+
+        db.set_meta("sync_enabled", "false").unwrap();
+        assert_eq!(ingest_events_batch(&db, &[sample_key("off-2", 0)]).unwrap(), 1);
+        let cnt_false: i64 = db
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cnt_false, 0);
+
+        db.set_meta("sync_enabled", "true").unwrap();
+        assert_eq!(ingest_events_batch(&db, &[sample_key("on-1", 0)]).unwrap(), 1);
+        db.set_meta("sync_enabled", "1").unwrap();
+        assert_eq!(ingest_events_batch(&db, &[sample_key("on-2", 0)]).unwrap(), 1);
+        let cnt_on: i64 = db
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cnt_on, 2);
+
+        // Pulled remote events never enqueue even when sync is enabled
+        assert_eq!(
+            ingest_events_batch_with_source(&db, &[sample_key("rem-1", 0)], false).unwrap(),
+            1
+        );
+        let cnt_after_remote: i64 = db
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cnt_after_remote, 2);
+    }
+
+    #[test]
+    fn poll_jsonl_compacts_large_fully_ingested_file_on_line_boundary() {
+        let dir = temp_dir("compact");
+        let db = AppDb::open_memory().unwrap();
+        let path = dir.join("events.jsonl");
+
+        // Create a >8 MiB JSONL file with valid lines
+        let template_line = "{\"id\":\"c-000000\",\"ts\":1700000000000,\"sessionId\":\"s1\",\"epoch\":0,\"type\":\"keystroke\",\"bankId\":\"en-common\",\"lineId\":\"l1\",\"idx\":0,\"expected\":\"a\",\"actual\":\"a\",\"correct\":true,\"wasCorrected\":false,\"finger\":\"左1\",\"shiftFinger\":null,\"possibleShiftMiss\":false,\"latencyMs\":100}\n";
+        let line_len = template_line.len();
+        let repeat_count = ((JSONL_COMPACT_THRESHOLD_BYTES as usize) + 512 * 1024) / line_len + 1;
+        {
+            let mut f = std::io::BufWriter::new(File::create(&path).unwrap());
+            for n in 0..repeat_count {
+                let s = format!("{{\"id\":\"c-{:06}\",\"ts\":1700000000000,\"sessionId\":\"s1\",\"epoch\":0,\"type\":\"keystroke\",\"bankId\":\"en-common\",\"lineId\":\"l1\",\"idx\":0,\"expected\":\"a\",\"actual\":\"a\",\"correct\":true,\"wasCorrected\":false,\"finger\":\"左1\",\"shiftFinger\":null,\"possibleShiftMiss\":false,\"latencyMs\":100}}\n", n);
+                f.write_all(s.as_bytes()).unwrap();
+            }
+            f.flush().unwrap();
+        }
+        let orig_len = fs::metadata(&path).unwrap().len();
+        assert!(orig_len > JSONL_COMPACT_THRESHOLD_BYTES);
+
+        // If offset < file_len, compaction must NOT run
+        assert!(!compact_events_jsonl_if_needed(&db, &dir).unwrap());
+        assert_eq!(fs::metadata(&path).unwrap().len(), orig_len);
+
+        // Simulate all lines already persisted in SQLite
+        db.set_meta("events_offset", &orig_len.to_string()).unwrap();
+        assert_eq!(poll_jsonl(&db, &dir).unwrap(), 0);
+
+        let new_len = fs::metadata(&path).unwrap().len();
+        assert!(new_len <= JSONL_COMPACT_KEEP_BYTES);
+        assert!(new_len > 0);
+        assert_eq!(
+            db.get_meta("events_offset").unwrap().as_deref(),
+            Some(new_len.to_string().as_str())
+        );
+        assert_eq!(
+            db.get_meta("jsonl_compacted_while_unsynced")
+                .unwrap()
+                .as_deref(),
+            Some("1")
+        );
+        let retained = fs::read_to_string(&path).unwrap();
+        assert!(retained.ends_with('\n'));
+        for line in retained.lines() {
+            let parsed: Value = serde_json::from_str(line).expect("retained line must be valid JSON");
+            assert!(parsed.get("id").is_some());
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

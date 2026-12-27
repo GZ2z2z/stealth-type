@@ -13,12 +13,13 @@ export function promptLayout(item: WordbankItem, bankId = ''): PromptLayout {
     return item.tokens.some(t => t.kind === 'en' || t.kind === 'num') ? 'mixed' : 'hanzi';
   }
   const text = item.targetText;
-  if (item.tokens.some(t => t.gloss)) return 'vocabulary';
   if (bankId === 'left-shift' || bankId === 'right-shift') return 'shift';
   if (bankId === 'num-ladder' || bankId === 'num-pure') return 'numbers';
   if (['sym-pure', 'pinky-symbols', 'numbers-symbols'].includes(bankId)) return 'symbols';
+  if (bankId === 'en-dev-vocab' || bankId === 'en-tech') return 'code';
   if (/^[\d\s]+$/.test(text)) return 'numbers';
   if (!/[a-z]/i.test(text)) return 'symbols';
-  if (bankId === 'en-tech' || /=>|::|[{}_=]|\w+\(|[<>][\w/]+>/.test(text)) return 'code';
+  if (/=>|::|[{}_=]|\w+\(|[<>][\w/]+>/.test(text)) return 'code';
+  if (item.tokens.some(t => t.gloss)) return 'vocabulary';
   return 'english';
 }

@@ -163,7 +163,10 @@ impl ServerConfig {
     }
 
     pub fn usage_text() -> &'static str {
-        "stealth-type-server 0.6.2 - Windows-native remote cloud sync server for StealthType
+        concat!(
+            "stealth-type-server ",
+            env!("CARGO_PKG_VERSION"),
+            " - Windows-native remote cloud sync server for StealthType
 
 USAGE:
   stealth-type-server [OPTIONS]
@@ -176,6 +179,7 @@ OPTIONS:
                           (if omitted, reads or auto-generates <data-dir>/server-token.txt)
   -h, --help              Show this help message
   -V, --version           Show version"
+        )
     }
 }
 

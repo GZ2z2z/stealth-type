@@ -256,13 +256,15 @@ export function ProgressionView({
               </div>
             </div>
             <div className="rank-hero-sub tabular">
-              <span>
-                {data.rank.rp.toLocaleString()} / {data.rank.nextTierRp.toLocaleString()} RP
+              <span title="段位分 RP 仅统计纯练习、每日坚持与段位晋级考试">
+                {nextExam && (nextExam.blockedByExam || data.rank.blockedByExam)
+                  ? `段位分已达标 · 还需通过 ${nextExam.targetTierName} 晋级考`
+                  : `段位分 ${data.rank.rp.toLocaleString()} / ${data.rank.nextTierRp.toLocaleString()} RP（纯练习与考试）`}
               </span>
               <span>·</span>
-              <span>{nextExam && nextExam.requiredRp > data.rank.rp
-                ? '距' + nextExam.targetTierName + '还差 ' + (nextExam.requiredRp - data.rank.rp).toLocaleString() + ' RP'
-                : '累计 ' + data.totalXp.toLocaleString() + ' XP'}</span>
+              <span title="账号等级 XP 累计全部练习、签到、任务与成就活动">
+                账号等级 {data.totalXp.toLocaleString()} XP（全活动累计）
+              </span>
               <span>·</span>
               <span>
                 连胜 {data.streakDays} 天（最高 {data.bestStreakDays} 天）

@@ -1,4 +1,4 @@
-import { adoptPack, attachAudio } from './typing/mixer';
+import { adoptPack, attachAudio, getMixSnapshot, updateMix } from './typing/mixer';
 import { sharedSoundEngine as fx, qualityOrder } from './typing/soundEngine';
 import type { Update } from '@tauri-apps/plugin-updater';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
@@ -82,13 +82,55 @@ function ViewLoadingFallback() {
 export function App() {
   const [tab, setTab] = useState<NavTab>('overview');
   const [practiceMounted, setPracticeMounted] = useState(false);
+  const [isZen, setIsZen] = useState(false);
   const [themeError, setThemeError] = useState('');
   const scroll = useRef<HTMLElement>(null);
 
   useEffect(() => {
     scroll.current?.scrollTo(0, 0);
     if (tab === 'practice') setPracticeMounted(true);
+    else setIsZen(false);
   }, [tab]);
+
+  // Global keyboard shortcuts: Ctrl+1..6 views, Ctrl+M master mute, Ctrl+Shift+Z Zen mode
+  useEffect(() => {
+    const primaryTabs: NavTab[] = ['overview', 'practice', 'progression', 'fingers', 'wordbanks', 'history'];
+    const onGlobalKey = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+          return;
+        }
+      }
+      if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (tabRef.current !== 'practice') {
+          setTab('practice');
+          setIsZen(true);
+        } else {
+          setIsZen((z) => !z);
+        }
+        return;
+      }
+      if (e.shiftKey) return;
+      const lower = e.key.toLowerCase();
+      if (lower === 'm') {
+        e.preventDefault();
+        const cur = getMixSnapshot();
+        updateMix({ muted: !cur.muted });
+        return;
+      }
+      const num = Number.parseInt(e.key, 10);
+      if (num >= 1 && num <= primaryTabs.length) {
+        e.preventDefault();
+        setTab(primaryTabs[num - 1]);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
 
   // Freeze decorative loops during scroll bursts without rerendering cards.
   useEffect(() => {
@@ -949,9 +991,14 @@ export function App() {
   }, []);
 
   const equipped = progression?.equipped ?? DEFAULT_EQUIPPED_COSMETICS;
+  const recentPbCpm = (() => {
+    if (!overview) return 0;
+    const maxDay = overview.trendSeries.reduce((best, p) => (p.avgCpm > best ? p.avgCpm : best), 0);
+    return Math.round(Math.max(maxDay, overview.avgCpm || 0));
+  })();
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${isZen && tab === 'practice' ? ' is-zen' : ''}`}>
       <Navigation
         active={tab}
         onSelect={setTab}
@@ -1004,6 +1051,9 @@ export function App() {
                   active={tab === 'practice'}
                   equipped={equipped}
                   rewards={progression?.rewards}
+                  recentPbCpm={recentPbCpm}
+                  isZen={isZen && tab === 'practice'}
+                  onToggleZen={() => setIsZen((z) => !z)}
                   onSessionCompleted={handleSessionCompleted}
                   onSessionSynced={handleSessionCompleted}
                   examTierId={examLaunch.tierId}
@@ -1042,6 +1092,7 @@ export function App() {
                     error={overviewError}
                     theme={resolvedTheme}
                     active={tab === 'overview'}
+                    isPreview={isPreview}
                     rangeDays={overviewRange}
                     speedUnit={speedUnit}
                     busyKey={progressionBusyKey}

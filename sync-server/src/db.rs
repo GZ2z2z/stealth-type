@@ -52,7 +52,10 @@ pub struct PushSuccess {
 #[derive(Debug, Clone)]
 pub enum PushOutcome {
     Accepted(PushSuccess),
-    EpochMismatch { server_reset_epoch: u64 },
+    EpochMismatch {
+        server_reset_epoch: u64,
+        server_growth_started_at: i64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -239,8 +242,18 @@ impl SyncDb {
         let server_epoch = read_reset_epoch(&tx)?;
 
         if req.reset_epoch < server_epoch {
+            let server_growth_started_at: i64 = tx
+                .query_row(
+                    "SELECT updated_at FROM progression_meta WHERE key = 'growth'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or(0);
             return Ok(PushOutcome::EpochMismatch {
                 server_reset_epoch: server_epoch,
+                server_growth_started_at,
             });
         }
 
@@ -256,6 +269,43 @@ impl SyncDb {
                 params![req.reset_epoch as i64],
             )
             .map_err(|e| e.to_string())?;
+            // Preserve progression_unlocks and progression_equipped per preservation manifest,
+            // while clearing old-epoch check-ins, claims, and rank exams so they cannot resurrect.
+            tx.execute_batch(
+                "DELETE FROM progression_checkins;
+                 DELETE FROM progression_claims;
+                 DELETE FROM progression_rank_exams;",
+            )
+            .map_err(|e| e.to_string())?;
+            let existing_started: i64 = tx
+                .query_row(
+                    "SELECT updated_at FROM progression_meta WHERE key = 'growth'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or(0);
+            let incoming_has_newer_growth = req
+                .progression
+                .as_ref()
+                .is_some_and(|p| p.growth_started_at > existing_started);
+            if !incoming_has_newer_growth {
+                let min_new_started = now_ms.max(existing_started.saturating_add(1));
+                let unlocked_spent: i64 = tx
+                    .query_row(
+                        "SELECT COALESCE(SUM(cost_coins), 0) FROM progression_unlocks",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO progression_meta (key, value_json, updated_at)
+                     VALUES ('growth', ?1, ?2)",
+                    params![unlocked_spent.max(0).to_string(), min_new_started],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             req.reset_epoch
         } else {
             server_epoch
@@ -643,10 +693,163 @@ mod tests {
             ..push0
         };
         match db.push_sync(&push_stale, 3_000).unwrap() {
-            PushOutcome::EpochMismatch { server_reset_epoch } => {
+            PushOutcome::EpochMismatch {
+                server_reset_epoch,
+                server_growth_started_at,
+            } => {
                 assert_eq!(server_reset_epoch, 2);
+                assert!(server_growth_started_at > 0);
             }
             _ => panic!("expected epoch mismatch"),
         }
+    }
+
+    #[test]
+    fn epoch_bump_clears_old_progression_prevents_resurrection_and_settles_unlocks() {
+        use crate::merge::{
+            CheckinSync, ClaimedRewardSync, EquippedItemSync, SyncRankExam, UnlockedItemSync,
+        };
+        use std::collections::BTreeMap;
+
+        let db = SyncDb::open_memory().unwrap();
+        let mut equipped = BTreeMap::new();
+        equipped.insert(
+            "key_effect".to_string(),
+            EquippedItemSync {
+                item_id: "soft_glow".to_string(),
+                updated_at: 1_000,
+            },
+        );
+        let initial_claims: Vec<ClaimedRewardSync> = (0..53)
+            .map(|i| ClaimedRewardSync {
+                claim_key: format!("reward:{}", i),
+                kind: "achievement".to_string(),
+                xp_awarded: 100,
+                coins_awarded: 40,
+                claimed_at: 1_000 + i,
+            })
+            .collect();
+        let initial_prog = ProgressionSyncState {
+            growth_started_at: 0,
+            growth_coin_credit: 0,
+            checkins: vec![CheckinSync {
+                date: "2026-12-27".to_string(),
+                claimed_at: 1_000,
+                xp_awarded: 60,
+                coins_awarded: 20,
+                streak_day: 1,
+                used_shield: false,
+            }],
+            claimed_rewards: initial_claims,
+            unlocked_items: vec![UnlockedItemSync {
+                item_id: "soft_glow".to_string(),
+                category: "key_effect".to_string(),
+                cost_coins: 160,
+                unlocked_at: 1_000,
+            }],
+            equipped_items: equipped,
+            streak_shields: Default::default(),
+            passed_exams: vec![SyncRankExam {
+                target_tier_id: "silver".to_string(),
+                passed_at: 1_000,
+                best_cpm: 120.0,
+                best_accuracy: 0.92,
+            }],
+        };
+
+        let push_ep0 = PushRequest {
+            device_id: "dev-a".to_string(),
+            device_name: "PC-A".to_string(),
+            platform: "windows".to_string(),
+            app_version: "1.2.2".to_string(),
+            reset_epoch: 0,
+            events: vec![sample_event("e-0", 0)],
+            progression: Some(initial_prog.clone()),
+        };
+        assert!(matches!(
+            db.push_sync(&push_ep0, 2_000).unwrap(),
+            PushOutcome::Accepted(_)
+        ));
+
+        // Device A clears locally (epoch 1, growth_started_at = 5000, settled credit = 160)
+        let cleared_prog = ProgressionSyncState {
+            growth_started_at: 5_000,
+            growth_coin_credit: 160,
+            checkins: vec![],
+            claimed_rewards: vec![],
+            unlocked_items: initial_prog.unlocked_items.clone(),
+            equipped_items: initial_prog.equipped_items.clone(),
+            streak_shields: Default::default(),
+            passed_exams: vec![],
+        };
+        let push_ep1 = PushRequest {
+            device_id: "dev-a".to_string(),
+            device_name: "PC-A".to_string(),
+            platform: "windows".to_string(),
+            app_version: "1.2.2".to_string(),
+            reset_epoch: 1,
+            events: vec![],
+            progression: Some(cleared_prog),
+        };
+        assert!(matches!(
+            db.push_sync(&push_ep1, 5_000).unwrap(),
+            PushOutcome::Accepted(_)
+        ));
+
+        // Verify old events, checkins, claims, exams are wiped while unlocks & equipped survive
+        let pulled = db.pull_sync(0, 100).unwrap();
+        assert_eq!(pulled.reset_epoch, 1);
+        assert!(pulled.events.is_empty());
+        assert_eq!(pulled.progression.growth_started_at, 5_000);
+        assert_eq!(pulled.progression.growth_coin_credit, 160);
+        assert!(pulled.progression.checkins.is_empty());
+        assert!(pulled.progression.claimed_rewards.is_empty());
+        assert!(pulled.progression.passed_exams.is_empty());
+        assert_eq!(pulled.progression.unlocked_items.len(), 1);
+        assert_eq!(pulled.progression.unlocked_items[0].item_id, "soft_glow");
+        assert_eq!(
+            pulled.progression.equipped_items["key_effect"].item_id,
+            "soft_glow"
+        );
+
+        // Even if a client at epoch 1 pushes stale growth_started_at=0 progression, it cannot resurrect
+        let stale_prog_push = PushRequest {
+            device_id: "dev-b".to_string(),
+            device_name: "PC-B".to_string(),
+            platform: "windows".to_string(),
+            app_version: "1.2.2".to_string(),
+            reset_epoch: 1,
+            events: vec![],
+            progression: Some(initial_prog),
+        };
+        assert!(matches!(
+            db.push_sync(&stale_prog_push, 6_000).unwrap(),
+            PushOutcome::Accepted(_)
+        ));
+        let pulled2 = db.pull_sync(0, 100).unwrap();
+        assert!(pulled2.progression.checkins.is_empty());
+        assert!(pulled2.progression.claimed_rewards.is_empty());
+        assert!(pulled2.progression.passed_exams.is_empty());
+        assert_eq!(pulled2.progression.unlocked_items.len(), 1);
+
+        // Epoch bump with progression=None advances growth_started_at strictly and settles unlocked cost
+        let push_ep2_none = PushRequest {
+            device_id: "dev-a".to_string(),
+            device_name: "PC-A".to_string(),
+            platform: "windows".to_string(),
+            app_version: "1.2.2".to_string(),
+            reset_epoch: 2,
+            events: vec![],
+            progression: None,
+        };
+        assert!(matches!(
+            db.push_sync(&push_ep2_none, 7_000).unwrap(),
+            PushOutcome::Accepted(_)
+        ));
+        let pulled3 = db.pull_sync(0, 100).unwrap();
+        assert_eq!(pulled3.reset_epoch, 2);
+        assert_eq!(pulled3.progression.growth_started_at, 7_000);
+        assert_eq!(pulled3.progression.growth_coin_credit, 160);
+        assert_eq!(pulled3.progression.unlocked_items.len(), 1);
     }
 }

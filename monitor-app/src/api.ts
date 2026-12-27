@@ -69,12 +69,25 @@ export const api = {
     }
     return invoke<WordbankOverview>('get_wordbank_stats');
   },
-  getSessions: async (limit = 50, offset = 0): Promise<SessionSummaryRow[]> => {
+  getSessions: async (
+    limit = 50,
+    offset = 0,
+    source?: 'desktop' | 'vscode',
+    bankId?: string
+  ): Promise<SessionSummaryRow[]> => {
     if (!isTauriEnv()) {
       const mod = await loadPreviewModule();
-      return mod.getPreviewSessions();
+      return mod.getPreviewSessions(limit, offset, source, bankId);
     }
-    return invoke<SessionSummaryRow[]>('get_sessions', { limit, offset });
+    const payload: {
+      limit: number;
+      offset: number;
+      source?: 'desktop' | 'vscode';
+      bankId?: string;
+    } = { limit, offset };
+    if (source) payload.source = source;
+    if (bankId) payload.bankId = bankId;
+    return invoke<SessionSummaryRow[]>('get_sessions', payload);
   },
   getSessionDetail: async (sessionId: string): Promise<LineDetailRow[]> => {
     if (!isTauriEnv()) {

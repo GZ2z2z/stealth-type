@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildLineView, getDisplayWidth } from '../src/layout';
-import { TypingSession } from '../src/session';
+import { calcEffectiveCpm, TypingSession } from '../src/session';
 import { normalizeItem } from '../src/wordbanks';
 
 test('getDisplayWidth counts fullwidth CJK/punct as 2 and ASCII as 1', () => {
@@ -218,7 +218,9 @@ test('finishSession aggregates completed lines and partial line errors accuratel
   assert.equal(summary.errorCount, 0);
   assert.equal(summary.correctedCount, 0);
   assert.equal(summary.accuracy, 1);
-  assert.ok(summary.avgCpm > 0);
+  // 4 chars across 3 intervals of 500ms (1500ms) -> effectiveChars = 3 -> 120.0 CPM / 24.0 WPM
+  assert.equal(summary.avgCpm, 120);
+  assert.equal(summary.avgWpm, 24);
   assert.ok(Math.abs(summary.avgWpm - summary.avgCpm / 5) < 1e-6);
 });
 
@@ -240,19 +242,21 @@ test('tracks bigram transitions, sameFinger flag, and error detection lag on bac
   now += 150;
   session.handleInput('t'); // now cursor=3, error at idx 1 still unfixed
 
-  // Backspace idx 2 ('t'), then backspace idx 1 ('e') -> lagChars for idx 1 = 2 (noticed 2 chars later!)
+  // Backspace idx 2 ('t'), then backspace idx 1 ('e') -> 1 extra char typed past error at idx 1!
   now += 200;
   session.handleBackspace();
   now += 100;
   session.handleBackspace();
 
   now += 150;
-  session.handleInput('r');
+  const retypedR = session.handleInput('r');
+  assert.equal(retypedR.event?.bigram, undefined);
+  assert.equal(retypedR.event?.sameFinger, false);
   now += 150;
   const done = session.handleInput('f');
   assert.equal(done.lineCompleted, true);
   assert.equal(done.completedLine?.lineId, 'l1');
-  assert.equal(done.completedLine?.avgErrorLagChars, 2);
+  assert.equal(done.completedLine?.avgErrorLagChars, 1);
 });
 
 test('finishSession preserves full-length lines with unfixed errors, fixes accuracy denominator, and is idempotent', () => {
@@ -309,6 +313,9 @@ test('getLiveCpm does not double-count completed line, backspace updates lastKey
   assert.equal(done.event?.latencyMs, 3500);
   assert.equal(done.completedLine?.durationMs, 6000);
 
+  // 2 chars, 1 line, 6000ms -> effectiveChars = 1 -> 10.0 CPM / 2.0 WPM
+  assert.equal(done.completedLine?.cpm, 10);
+  assert.equal(done.completedLine?.wpm, 2);
   // Right after line completion, getLiveCpm must match line CPM (no double-counting!)
   assert.equal(session.getLiveCpm(), done.completedLine?.cpm);
 
@@ -330,4 +337,210 @@ test('getLiveCpm does not double-count completed line, backspace updates lastKey
   const pasteMultiline = session.handleTextBurst('hi\nthere');
   assert.equal(pasteMultiline.length, 1);
   assert.equal(pasteMultiline[0].ignored, true);
+});
+
+test('avgErrorLagChars reports 0 on immediate fix and avoids double-counting on partial backspacing', () => {
+  let now = 1000;
+  const session = new TypingSession('b1', '测试', () => now);
+  session.startLine(normalizeItem({ text: 'abcdef' }, 'en'), 'l1');
+
+  // Immediate fix: error at idx 0, immediately backspace -> lag = 0
+  session.handleInput('x');
+  now += 100;
+  session.handleBackspace();
+  now += 100;
+  session.handleInput('a');
+
+  // Error at idx 1, keep going idx 2 & 3 (2 extra chars past idx 1)
+  now += 100;
+  session.handleInput('y'); // idx 1 error
+  now += 100;
+  session.handleInput('z'); // idx 2 error
+  now += 100;
+  session.handleInput('w'); // idx 3 error (cursor = 4)
+
+  // Partial backspace only removes idx 3 -> records earliestErr=1 with lag = 4 - 1 - 1 = 2
+  now += 100;
+  session.handleBackspace();
+  // Retype wrong idx 3 and backspace again -> earliestErr is STILL 1, must NOT double-count!
+  now += 100;
+  session.handleInput('q');
+  now += 100;
+  session.handleBackspace();
+
+  // Now backspace idx 2 & 1 and finish cleanly
+  now += 100;
+  session.handleBackspace();
+  now += 100;
+  session.handleBackspace();
+  for (const ch of ['b', 'c', 'd', 'e', 'f']) {
+    now += 100;
+    const out = session.handleInput(ch);
+    if (out.lineCompleted) {
+      // Average of [0, 2] = 1 (would be 4/3 = 1.33 if idx 1 were double-counted)
+      assert.equal(out.completedLine?.avgErrorLagChars, 1);
+    }
+  }
+});
+
+test('handleTextBurst distributes elapsed delta across burst characters instead of collapsing to 0ms', () => {
+  let now = 1000;
+  const session = new TypingSession('b1', '测试', () => now);
+  session.startLine(normalizeItem({ text: 'abcd' }, 'en'), 'l1');
+
+  session.handleInput('a');
+  now += 300;
+  const outcomes = session.handleTextBurst('bcd');
+  assert.equal(outcomes.length, 3);
+  assert.deepEqual(
+    outcomes.map((o) => o.event?.latencyMs),
+    [100, 100, 100]
+  );
+  assert.equal(outcomes[2].lineCompleted, true);
+  assert.equal(outcomes[2].completedLine?.durationMs, 300);
+});
+
+test('cross-engine parity: 4x20-char lines @ 620ms intervals yield exact 96.8 CPM', () => {
+  let now = 1000;
+  const session = new TypingSession('en-common', '英文常用', () => now);
+  const text = 'abcdefghijklmnopqrst'; // 20 chars
+
+  for (let lineIdx = 0; lineIdx < 4; lineIdx++) {
+    session.startLine(normalizeItem({ text }, 'en'), `l-${lineIdx}`);
+    for (let i = 0; i < text.length; i++) {
+      if (i > 0) {
+        now += 620;
+      }
+      const out = session.handleInput(text[i]);
+      if (i === text.length - 1) {
+        assert.equal(out.lineCompleted, true);
+        assert.equal(out.completedLine?.durationMs, 19 * 620);
+        assert.equal(out.completedLine?.cpm, 96.8);
+        assert.equal(out.completedLine?.wpm, 19.4);
+      }
+    }
+    assert.equal(session.getLiveCpm(), 96.8);
+    now += 1000;
+  }
+
+  const summary = session.finishSession();
+  assert.equal(summary.totalChars, 80);
+  assert.equal(summary.durationMs, 4 * 19 * 620);
+  assert.equal(summary.avgCpm, 96.8);
+  assert.equal(summary.avgWpm, 19.4);
+});
+
+test('cross-engine parity: 10/30/60-char lines @ 250ms intervals yield exact 240.0 CPM', () => {
+  for (const len of [10, 30, 60]) {
+    let now = 1000;
+    const session = new TypingSession('en-common', '英文常用', () => now);
+    const text = 'a'.repeat(len);
+    session.startLine(normalizeItem({ text }, 'en'), `l-${len}`);
+    for (let i = 0; i < len; i++) {
+      if (i > 0) {
+        now += 250;
+      }
+      const out = session.handleInput(text[i]);
+      if (i === len - 1) {
+        assert.equal(out.lineCompleted, true);
+        assert.equal(out.completedLine?.durationMs, (len - 1) * 250);
+        assert.equal(out.completedLine?.cpm, 240);
+        assert.equal(out.completedLine?.wpm, 48);
+      }
+    }
+    assert.equal(session.getLiveCpm(), 240);
+    const summary = session.finishSession();
+    assert.equal(summary.avgCpm, 240);
+    assert.equal(summary.avgWpm, 48);
+  }
+});
+
+test('effective CPM edge cases: 1-char line, <200ms, empty, partial lines, invalid inputs', () => {
+  // Direct helper bounds (no NaN, Infinity, or negative numbers)
+  assert.equal(calcEffectiveCpm(0, 500, 1), 0);
+  assert.equal(calcEffectiveCpm(-5, 500, 1), 0);
+  assert.equal(calcEffectiveCpm(10, 0, 1), 0);
+  assert.equal(calcEffectiveCpm(10, 199, 1), 0);
+  assert.equal(calcEffectiveCpm(1, 500, 1), 120); // chars <= lineCount falls back to chars
+  assert.equal(calcEffectiveCpm(2, 1000, 2), 120);
+  assert.equal(calcEffectiveCpm(Number.NaN, 500, 1), 0);
+  assert.equal(calcEffectiveCpm(10, Number.POSITIVE_INFINITY, 1), 0);
+
+  // 1-char line completed immediately (0ms) -> 0 CPM
+  let now = 1000;
+  const oneCharFast = new TypingSession('b1', '测试', () => now);
+  oneCharFast.startLine(normalizeItem({ text: 'a' }, 'en'), 'single-fast');
+  const fastDone = oneCharFast.handleInput('a');
+  assert.equal(fastDone.completedLine?.cpm, 0);
+  assert.equal(fastDone.completedLine?.wpm, 0);
+  assert.equal(oneCharFast.finishSession().avgCpm, 0);
+
+  // 1-char line with error + backspace + fix (500ms) -> chars <= lineCount -> 120 CPM
+  const oneCharRetry = new TypingSession('b1', '测试', () => now);
+  oneCharRetry.startLine(normalizeItem({ text: 'a' }, 'en'), 'single-retry');
+  oneCharRetry.handleInput('x');
+  now += 250;
+  oneCharRetry.handleBackspace();
+  now += 250;
+  const retryDone = oneCharRetry.handleInput('a');
+  assert.equal(retryDone.completedLine?.cpm, 120);
+  assert.equal(oneCharRetry.finishSession().avgCpm, 120);
+
+  // Empty line / no keystrokes -> 0 CPM
+  const emptySess = new TypingSession('b1', '测试', () => now);
+  emptySess.startLine({ promptText: '', targetText: '', hanziCount: 0, tokens: [] }, 'empty');
+  assert.equal(emptySess.getLiveCpm(), 0);
+  assert.equal(emptySess.finishSession().avgCpm, 0);
+
+  // Completed line + untouched next line, first keystroke (0ms), partial progress, error-only partial
+  const text20 = 'abcdefghijklmnopqrst';
+  const multi = new TypingSession('b1', '测试', () => now);
+  multi.startLine(normalizeItem({ text: text20 }, 'en'), 'm1');
+  for (let i = 0; i < text20.length; i++) {
+    if (i > 0) {
+      now += 620;
+    }
+    multi.handleInput(text20[i]);
+  }
+  assert.equal(multi.getLiveCpm(), 96.8);
+
+  multi.startLine(normalizeItem({ text: text20 }, 'en'), 'm2');
+  assert.equal(multi.getLiveCpm(), 96.8); // untouched line 2
+
+  multi.handleInput('a'); // first keystroke on line 2 (0ms) must not spike CPM
+  assert.equal(multi.getLiveCpm(), 96.8);
+
+  for (let i = 1; i < 5; i++) {
+    now += 620;
+    multi.handleInput(text20[i]);
+  }
+  assert.equal(multi.getLiveCpm(), 96.8);
+  const partialSummary = multi.finishSession();
+  assert.equal(partialSummary.avgCpm, 96.8);
+  assert.equal(partialSummary.avgWpm, 19.4);
+
+  // Error-only partial line after a completed line adds duration without subtracting a phantom char
+  const errPartial = new TypingSession('b1', '测试', () => now);
+  errPartial.startLine(normalizeItem({ text: text20 }, 'en'), 'e1');
+  for (let i = 0; i < text20.length; i++) {
+    if (i > 0) {
+      now += 620;
+    }
+    errPartial.handleInput(text20[i]);
+  }
+  errPartial.startLine(normalizeItem({ text: text20 }, 'en'), 'e2');
+  errPartial.handleInput('z');
+  now += 620;
+  errPartial.handleInput('y');
+  assert.equal(errPartial.getLiveCpm(), 91.9); // 19 * 60000 / 12400 = 91.9
+  assert.equal(errPartial.finishSession().avgCpm, 91.9);
+
+  // Single partial line with 2 correct chars @ 250ms -> exact 240.0 CPM
+  const singlePartial = new TypingSession('b1', '测试', () => now);
+  singlePartial.startLine(normalizeItem({ text: 'abcd' }, 'en'), 'p1');
+  singlePartial.handleInput('a');
+  now += 250;
+  singlePartial.handleInput('b');
+  assert.equal(singlePartial.getLiveCpm(), 240);
+  assert.equal(singlePartial.finishSession().avgCpm, 240);
 });

@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  MIN_CONSISTENCY_SAMPLES,
+  calcFixedDurationCpm,
+  calcSmoothAccuracyFactor,
   computeConsistencyScore,
   computeSessionConsistency,
   computeStabilityRatio,
+  estimateLineScaledXp,
+  estimateSessionXp,
   formatConsistencyLabel,
   percentileSorted
 } from '../src/utils/analytics';
+import {
+  findSlowestSegment,
+  getGhostCharIndex,
+  type GhostEntry
+} from '../src/utils/ghostReplay';
 
 test('percentileSorted handles empty, singleton, and interpolated arrays', () => {
   assert.equal(percentileSorted([], 0.5), 0);
@@ -49,5 +59,58 @@ test('formatters handle stability ratio and empty consistency', () => {
   assert.equal(computeStabilityRatio(140, 280), 2);
   assert.equal(computeStabilityRatio(0, 200), null);
   assert.equal(formatConsistencyLabel(null), '--');
+  assert.equal(formatConsistencyLabel(null, '样本短'), '样本短');
   assert.equal(formatConsistencyLabel(87.34), '87.3%');
+});
+
+test('computeSessionConsistency returns null for short samples (< 10)', () => {
+  const shortSamples = Array.from({ length: MIN_CONSISTENCY_SAMPLES - 1 }, (_, i) => ({
+    ts: i * 250,
+    latencyMs: 250
+  }));
+  const res = computeSessionConsistency(shortSamples);
+  assert.equal(res.consistency, null);
+  assert.equal(res.ikiP50Ms, 250);
+});
+
+test('fixed-clock sprint CPM and smooth XP formula match Rust contract', () => {
+  assert.equal(calcFixedDurationCpm(6, 15_000), 24);
+  assert.equal(calcFixedDurationCpm(0, 15_000), 0);
+
+  // Smooth accuracy factor: 0.18 at <=0.88, 0.30 at 0.94, 0.42 at 1.00
+  assert.ok(Math.abs(calcSmoothAccuracyFactor(0.8) - 0.18) < 1e-9);
+  assert.ok(Math.abs(calcSmoothAccuracyFactor(0.88) - 0.18) < 1e-9);
+  assert.ok(Math.abs(calcSmoothAccuracyFactor(0.94) - 0.3) < 1e-9);
+  assert.ok(Math.abs(calcSmoothAccuracyFactor(1.0) - 0.42) < 1e-9);
+
+  // 80 chars cap & smooth scaling
+  assert.equal(estimateLineScaledXp(120, 1.0), Math.round(80 * 0.42));
+  assert.equal(estimateLineScaledXp(50, 0.88), Math.round(50 * 0.18));
+  assert.equal(estimateSessionXp(100, 50, 0.94), 5 + Math.round(50 * 0.3));
+  assert.equal(estimateSessionXp(100, 34), 5 + 34);
+});
+
+test('ghost replay tracks exact recorded timestamps and finds slowest segment', () => {
+  const entry: GhostEntry = {
+    key: 'en:deadbeef',
+    bankId: 'en',
+    targetLength: 6,
+    timestamps: [0, 150, 300, 900, 1050, 1200],
+    totalMs: 1200,
+    cpm: 250,
+    savedAt: 1000
+  };
+  assert.equal(getGhostCharIndex(entry, 0), 0);
+  assert.equal(getGhostCharIndex(entry, 299), 1);
+  assert.equal(getGhostCharIndex(entry, 300), 2);
+  assert.equal(getGhostCharIndex(entry, 899), 2);
+  assert.equal(getGhostCharIndex(entry, 900), 3);
+  assert.equal(getGhostCharIndex(entry, 5000), 5);
+
+  const slowest = findSlowestSegment('abcdef', entry.timestamps);
+  assert.ok(slowest !== null);
+  assert.equal(slowest.startIdx, 0);
+  assert.equal(slowest.endIdx, 3);
+  assert.equal(slowest.text, 'abcd');
+  assert.equal(slowest.durationMs, 900);
 });

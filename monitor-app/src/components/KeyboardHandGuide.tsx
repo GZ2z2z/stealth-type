@@ -69,6 +69,7 @@ export interface KeyboardHandGuideProps {
   showHands: boolean;
   activeHandOnly: boolean;
   showFingerHint: boolean;
+  hideTargetHint?: boolean;
   hintMode: 'always' | 'smart' | 'off';
   idleTimedOut?: boolean;
   lastWasError?: boolean;
@@ -79,6 +80,8 @@ export interface KeyboardHandGuideProps {
   deskTheme?: DeskThemeId | string;
   keyEffect?: KeyEffectId | string;
   keyboardStyle?: string;
+  liveCpm?: number;
+  flowLevel?: number;
   active?: boolean;
   theme?: 'light' | 'dark';
 }
@@ -109,25 +112,45 @@ const KEY_RECT_MAP = new Map<string, ReturnType<typeof getKeyRect>>(
 
 const KEY_DEF_MAP = new Map<string, KeyDef>(KEYBOARD_KEYS.map((k) => [k.id, k]));
 
-function getTargetCoordForKey(keyId: string): { x: number; y: number } | null {
+function computeKeyCrownOffset(
+  row: number,
+  skirtDepth: number,
+  profile: Construction['profile'],
+  is2dFlat: boolean
+): number {
+  const relief = profile === 'sculpt' || profile === 'step' ? Math.abs(2 - row) * 1.4 : 0;
+  const bottomSkirt = is2dFlat ? 1.6 : Math.max(2.0, skirtDepth + relief + 0.4);
+  return bottomSkirt * 0.42;
+}
+
+function getTargetCoordForKey(
+  keyId: string,
+  crownOpts?: { skirtDepth: number; profile: Construction['profile']; is2dFlat: boolean }
+): { x: number; y: number } | null {
   const rect = KEY_RECT_MAP.get(keyId);
   if (!rect) return null;
+  const def = KEY_DEF_MAP.get(keyId);
+  const crownOffset =
+    crownOpts && def
+      ? computeKeyCrownOffset(def.row, crownOpts.skirtDepth, crownOpts.profile, crownOpts.is2dFlat)
+      : 0;
+  const y = rect.cy - crownOffset;
   if (keyId === 'shift-left') {
-    return { x: rect.x + rect.w * 0.7, y: rect.cy };
+    return { x: rect.x + rect.w * 0.7, y };
   }
   if (keyId === 'shift-right') {
-    return { x: rect.x + rect.w * 0.3, y: rect.cy };
+    return { x: rect.x + rect.w * 0.3, y };
   }
   if (keyId === 'backspace') {
-    return { x: rect.x + rect.w * 0.42, y: rect.cy };
+    return { x: rect.x + rect.w * 0.42, y };
   }
   if (keyId === 'enter') {
-    return { x: rect.x + rect.w * 0.36, y: rect.cy };
+    return { x: rect.x + rect.w * 0.36, y };
   }
   if (keyId === ' ') {
-    return { x: 378, y: rect.cy };
+    return { x: 378, y };
   }
-  return { x: rect.cx, y: rect.cy };
+  return { x: rect.cx, y };
 }
 
 function isAlphaKey(def: KeyDef): boolean {
@@ -207,6 +230,7 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   showHands,
   activeHandOnly,
   showFingerHint,
+  hideTargetHint = false,
   hintMode,
   idleTimedOut = false,
   lastWasError = false,
@@ -217,9 +241,12 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   deskTheme = 'porcelain',
   keyEffect = 'none',
   keyboardStyle = 'kbd_3d_studio',
+  liveCpm = 0,
+  flowLevel = 0,
   active = true,
   theme = 'light'
 }: KeyboardHandGuideProps) {
+  const { vfxIntensity } = useVisuals();
   const uid = useId().replace(/:/g, '');
   const [recentTaps, setRecentTaps] = useState<Record<string, { correct: boolean; seq: number }>>({});
   const [hoveredKeyId, setHoveredKeyId] = useState<string | null>(null);
@@ -231,10 +258,68 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const effectRef = useRef<KeyEffectCanvasHandle | null>(null);
   const prevHeldKeysRef = useRef<Set<string>>(new Set());
+  const keyCoordCacheRef = useRef<{
+    centers: Map<string, { x: number; y: number }>;
+    shellOffset: { left: number; top: number; width: number; height: number } | null;
+  }>({ centers: new Map(), shellOffset: null });
 
   const resolvedKeyEffect = normalizeKeyEffect(keyEffect);
   const handsVisible = showHands && !hand3dUnavailable;
   const svgH = handsVisible ? SVG_H_WITH_HANDS : SVG_H_COMPACT;
+
+  const refreshKeyCoordCache = useCallback(() => {
+    const stage = stageRef.current;
+    const shell = shellRef.current;
+    if (!stage || !shell) return;
+    const stageBox = stage.getBoundingClientRect();
+    const shellBox = shell.getBoundingClientRect();
+    const centers = new Map<string, { x: number; y: number }>();
+    const nodes = shell.querySelectorAll<SVGGElement>('[data-switch]');
+    nodes.forEach((node) => {
+      const id = node.getAttribute('data-switch');
+      if (!id) return;
+      const box = node.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) {
+        centers.set(id, {
+          x: box.left + box.width / 2 - stageBox.left,
+          y: box.top + box.height / 2 - stageBox.top
+        });
+      }
+    });
+    keyCoordCacheRef.current = {
+      centers,
+      shellOffset:
+        shellBox.width > 0 && shellBox.height > 0
+          ? {
+              left: shellBox.left - stageBox.left,
+              top: shellBox.top - stageBox.top,
+              width: shellBox.width,
+              height: shellBox.height
+            }
+          : null
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const stage = stageRef.current;
+    const shell = shellRef.current;
+    if (!stage || !shell) return;
+    let rafId = requestAnimationFrame(refreshKeyCoordCache);
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            cancelAnimationFrame(rafId);
+            rafId = requestAnimationFrame(refreshKeyCoordCache);
+          })
+        : null;
+    ro?.observe(stage);
+    ro?.observe(shell);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [active, keyboardStyle, svgH, handsVisible, refreshKeyCoordCache]);
 
   // Defer WebGLRenderer + PBR shader compilation until after the typing canvas and
   // 2D keyboard have painted cleanly, avoiding a first-open blank/stutter frame.
@@ -260,23 +345,20 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   const triggerKeyEffect = useCallback(
     (keyId: string, tone: KeyEffectTone) => {
       if (resolvedKeyEffect === 'none' || !active) return;
-      const stage = stageRef.current;
-      const shell = shellRef.current;
       const fx = effectRef.current;
       const rect = KEY_RECT_MAP.get(keyId);
-      if (!stage || !shell || !fx || !rect) return;
-      const stageBox = stage.getBoundingClientRect();
-      const key = shell.querySelector<SVGGElement>('[data-switch="' + CSS.escape(keyId) + '"]');
-      if (key) {
-        const box = key.getBoundingClientRect();
-        if (box.width) fx.trigger(box.left + box.width / 2 - stageBox.left, box.top + box.height / 2 - stageBox.top, tone);
+      if (!fx || !rect) return;
+      const cache = keyCoordCacheRef.current;
+      const cached = cache.centers.get(keyId);
+      if (cached) {
+        fx.trigger(cached.x, cached.y, tone);
         return;
       }
-      const shellBox = shell.getBoundingClientRect();
-      if (shellBox.width <= 0 || shellBox.height <= 0) return;
-      const px = shellBox.left - stageBox.left + (rect.cx / SVG_W) * shellBox.width;
-      const py = shellBox.top - stageBox.top + (rect.cy / svgH) * shellBox.height;
-      fx.trigger(px, py, tone);
+      if (cache.shellOffset) {
+        const px = cache.shellOffset.left + (rect.cx / SVG_W) * cache.shellOffset.width;
+        const py = cache.shellOffset.top + (rect.cy / svgH) * cache.shellOffset.height;
+        fx.trigger(px, py, tone);
+      }
     },
     [active, resolvedKeyEffect, svgH]
   );
@@ -372,7 +454,8 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   }, [expectedChar]);
 
   const hintsActive =
-    hintMode === 'always' || (hintMode === 'smart' && (idleTimedOut || lastWasError));
+    !hideTargetHint &&
+    (hintMode === 'always' || (hintMode === 'smart' && (idleTimedOut || lastWasError)));
 
   const showBackspacePrompt = needsBackspace;
   const activeTargetKeyId = showBackspacePrompt
@@ -397,13 +480,28 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   const shift3dFinger: FingerCode | null =
     !showBackspacePrompt && hintsActive && fingerInfo ? fingerInfo.shiftFinger : null;
 
+  const styleSpec = useMemo(() => resolveKeyboardStyle(keyboardStyle), [keyboardStyle]);
+  const board = boards[styleSpec.id];
+  const crownOpts = useMemo(
+    () => ({
+      skirtDepth: styleSpec.skirtDepthPx,
+      profile: board.profile,
+      is2dFlat: styleSpec.family === '2d'
+    }),
+    [styleSpec.skirtDepthPx, board.profile, styleSpec.family]
+  );
+  const homeCrownOffset = useMemo(
+    () => computeKeyCrownOffset(2, crownOpts.skirtDepth, crownOpts.profile, crownOpts.is2dFlat),
+    [crownOpts]
+  );
+
   const targetCoord = useMemo(
-    () => (activeTargetKeyId ? getTargetCoordForKey(activeTargetKeyId) : null),
-    [activeTargetKeyId]
+    () => (activeTargetKeyId ? getTargetCoordForKey(activeTargetKeyId, crownOpts) : null),
+    [activeTargetKeyId, crownOpts]
   );
   const shiftCoord = useMemo(
-    () => (activeShiftKeyId ? getTargetCoordForKey(activeShiftKeyId) : null),
-    [activeShiftKeyId]
+    () => (activeShiftKeyId ? getTargetCoordForKey(activeShiftKeyId, crownOpts) : null),
+    [activeShiftKeyId, crownOpts]
   );
 
   const handLastPressed = useMemo(() => {
@@ -412,8 +510,8 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
     if(!keyId) return null;
     const finger=KEY_DEF_MAP.get(keyId)?.finger;
     if (!finger) return null;
-    return { finger, coord:getTargetCoordForKey(keyId), correct:lastPressed.correct, seq:lastPressed.seq };
-  }, [lastPressed]);
+    return { finger, coord:getTargetCoordForKey(keyId, crownOpts), correct:lastPressed.correct, seq:lastPressed.seq };
+  }, [lastPressed, crownOpts]);
 
   const caption = showBackspacePrompt
     ? '请按 Backspace 退格修正红色错键 · 右手小指 (右5)'
@@ -422,8 +520,6 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
       : null;
 
   const displayUppercaseAlpha = Boolean(activeShiftKeyId || heldShiftKeyId || capsLockOn);
-  const styleSpec = useMemo(() => resolveKeyboardStyle(keyboardStyle), [keyboardStyle]);
-  const board = boards[styleSpec.id];
   const stylePalette = theme === 'dark' ? styleSpec.dark : styleSpec.light;
   const baseFeedback = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
   const palette: PaletteStops = useMemo(
@@ -591,6 +687,7 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
                   lastPressed={handLastPressed}
                   theme={theme}
                   handMaterial={handMaterial}
+                  keyCrownOffset={homeCrownOffset}
                   active={active}
                   onUnavailable={handle3dUnavailable}
                 />
@@ -610,6 +707,9 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
           ref={effectRef}
           effect={resolvedKeyEffect}
           theme={theme}
+          intensity={vfxIntensity / 100}
+          cpm={liveCpm}
+          flowLevel={flowLevel}
           className="st-kbd-effect-canvas"
         />
       )}
@@ -628,11 +728,13 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
           </>
         ) : (
           <span className="st-kbd-caption-muted">
-            {hintMode === 'smart'
-              ? '卡顿或错键时自动提示指法'
-              : showHands && hand3dUnavailable
-                ? '3D 手势不可用，已切换为 3D 机械键盘引导'
-                : '指法提示已隐藏'}
+            {hideTargetHint
+              ? '默写模式 · 已隐藏键盘与手势提示'
+              : hintMode === 'smart'
+                ? '卡顿或错键时自动提示指法'
+                : showHands && hand3dUnavailable
+                  ? '3D 手势不可用，已切换为 3D 机械键盘引导'
+                  : '指法提示已隐藏'}
           </span>
         )}
       </div>

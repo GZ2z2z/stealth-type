@@ -41,9 +41,12 @@
   --text-primary: #1a1d24;
   --text-secondary: #4a5160;
   --text-muted: #687082;
+  --ink: var(--text-primary);
+  --ink-muted: var(--text-muted);
 
   --border-hairline: rgba(15, 23, 42, 0.08);
   --border-strong: rgba(15, 23, 42, 0.14);
+  --border: var(--border-hairline);
 
   --accent: #e8531b;
   --accent-hover: #c64313;
@@ -116,9 +119,12 @@
   --text-primary: #f2f4f8;
   --text-secondary: #c7cdd8;
   --text-muted: #8f98a8;
+  --ink: var(--text-primary);
+  --ink-muted: var(--text-muted);
 
   --border-hairline: rgba(255, 255, 255, 0.085);
   --border-strong: rgba(255, 255, 255, 0.16);
+  --border: var(--border-hairline);
 
   --accent: #ff7845;
   --accent-hover: #ff9268;
@@ -170,16 +176,36 @@
   box-sizing: border-box;
 }
 
-/* Hide all scrollbars globally while preserving smooth wheel/touch/keyboard scrolling */
+/* Subtle ultra-thin translucent scrollbars that preserve scroll position affordance */
 * {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+*:hover {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 *::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+*:hover::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+}
+
+*:hover::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
 }
 
 html,

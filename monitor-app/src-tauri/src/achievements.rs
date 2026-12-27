@@ -118,9 +118,9 @@ pub enum MetricKey {
     FingerL2Keys,
     FingerL3Keys,
     FingerL4Keys,
-    FingerR1Keys,
     FingerR2Keys,
     FingerR3Keys,
+    FingerR4Keys,
     SameFingerCorrectKeys,
     // wordbank (18)
     BuiltinBanks,
@@ -236,9 +236,9 @@ pub struct AchievementMetrics {
     pub finger_l2_keys: i64,
     pub finger_l3_keys: i64,
     pub finger_l4_keys: i64,
-    pub finger_r1_keys: i64,
     pub finger_r2_keys: i64,
     pub finger_r3_keys: i64,
+    pub finger_r4_keys: i64,
     pub same_finger_correct_keys: i64,
 
     pub builtin_banks: i64,
@@ -355,9 +355,9 @@ impl AchievementMetrics {
             MetricKey::FingerL2Keys => self.finger_l2_keys,
             MetricKey::FingerL3Keys => self.finger_l3_keys,
             MetricKey::FingerL4Keys => self.finger_l4_keys,
-            MetricKey::FingerR1Keys => self.finger_r1_keys,
             MetricKey::FingerR2Keys => self.finger_r2_keys,
             MetricKey::FingerR3Keys => self.finger_r3_keys,
+            MetricKey::FingerR4Keys => self.finger_r4_keys,
             MetricKey::SameFingerCorrectKeys => self.same_finger_correct_keys,
 
             MetricKey::BuiltinBanks => self.builtin_banks,
@@ -584,13 +584,13 @@ const S_EXAM_CPM: &[StageSpec] = &[
     s(580, 1_100, 480, "legendary"),
 ];
 const S_TOTAL_RP: &[StageSpec] = &[
-    s(10_000, 120, 55, "common"),
-    s(30_000, 240, 105, "rare"),
-    s(70_000, 400, 175, "epic"),
-    s(150_000, 650, 285, "epic"),
-    s(310_000, 960, 420, "legendary"),
-    s(630_000, 1_350, 595, "legendary"),
-    s(1_270_000, 1_900, 840, "legendary"),
+    s(5_000, 120, 55, "common"),
+    s(15_000, 240, 105, "rare"),
+    s(35_000, 400, 175, "epic"),
+    s(80_000, 650, 285, "epic"),
+    s(160_000, 960, 420, "legendary"),
+    s(300_000, 1_350, 595, "legendary"),
+    s(500_000, 1_900, 840, "legendary"),
 ];
 const S_DAILY_Q: &[StageSpec] = &[
     s(5, 90, 40, "common"),
@@ -1064,7 +1064,7 @@ const S_BANK_ALL: &[StageSpec] = &[
     s(12, 220, 96, "rare"),
     s(24, 460, 200, "epic"),
     s(32, 680, 298, "legendary"),
-    s(48, 1_050, 460, "legendary"),
+    s(40, 1_050, 460, "legendary"),
 ];
 const S_BANK_ZH_EN: &[StageSpec] = &[
     s(5, 70, 30, "common"),
@@ -1214,18 +1214,18 @@ macro_rules! fam {
 
 /// Exactly 108 distinct staged achievement families:
 /// rank (10) + speed (16) + accuracy (16) + streak (18) + finger (18) + wordbank (18) + hidden (12) = 108.
-pub const ACHIEVEMENT_FAMILIES: [AchievementFamilyDef; 108] = [
+pub static ACHIEVEMENT_FAMILIES: [AchievementFamilyDef; 108] = [
     // ==================== rank (10) ====================
     fam!("ach_rank_climb", "rank", "段位登攀之路", "通过晋级考核并达到对应段位（第 {n} 阶）", "段", "crown", Some("ach_rank_challenger"), MetricKey::RankIdx, S_RANK, None),
-    fam!("ach_level_milestone", "rank", "成长等级跃迁", "成长等级达到 Lv.{n}", "级", "sun", Some("ach_level_50"), MetricKey::Level, S_LEVEL, Some(15)),
+    fam!("ach_level_milestone", "rank", "成长等级跃迁", "成长等级达到 Lv.{n}", "级", "sun", Some("ach_level_50"), MetricKey::Level, S_LEVEL, None),
     fam!("ach_rank_exam_pass", "rank", "晋级考场通关", "累计通过 {n} 场段位晋级考核", "场", "graduation-cap", None, MetricKey::ExamPassCount, S_EXAM_PASS, None),
     fam!("ach_rank_exam_high_acc", "rank", "高准度过考", "以 ≥ 95% 一次准确率通过 {n} 场晋级考核", "场", "shield-check", None, MetricKey::ExamHighAccCount, S_EXAM_ACC, None),
     fam!("ach_rank_exam_fast", "rank", "考场速通王者", "任一已通过晋级考核速度达到 {n} CPM", "CPM", "zap", None, MetricKey::ExamBestAvgCpm, S_EXAM_CPM, None),
-    fam!("ach_total_rp_milestone", "rank", "累计 RP 巅峰", "当前累计段位积分达到 {n} RP", "RP", "trophy", None, MetricKey::TotalRp, S_TOTAL_RP, Some(250_000)),
+    fam!("ach_total_rp_milestone", "rank", "累计 RP 巅峰", "当前累计段位积分达到 {n} RP（仅计练习与晋级考）", "RP", "trophy", None, MetricKey::TotalRp, S_TOTAL_RP, None),
     fam!("ach_quests_daily_claimed", "rank", "每日悬赏猎人", "累计领取 {n} 次每日任务奖励", "次", "check-circle", None, MetricKey::DailyQuestsClaimed, S_DAILY_Q, Some(120)),
     fam!("ach_quests_weekly_claimed", "rank", "周常征伐官", "累计领取 {n} 次每周挑战奖励", "次", "award", None, MetricKey::WeeklyQuestsClaimed, S_WEEKLY_Q, Some(30)),
     fam!("ach_milestones_claimed", "rank", "里程碑收割者", "累计领取 {n} 项生涯里程碑奖励", "项", "medal", None, MetricKey::MilestonesClaimed, S_MS_CLAIM, None),
-    fam!("ach_ach_stages_claimed", "rank", "勋章猎手", "累计领取 {n} 个成就阶段奖励", "阶", "sparkles", None, MetricKey::AchStagesClaimed, S_ACH_CLAIM, Some(100)),
+    fam!("ach_ach_stages_claimed", "rank", "勋章猎手", "累计领取 {n} 个成就阶段奖励", "阶", "sparkles", None, MetricKey::AchStagesClaimed, S_ACH_CLAIM, None),
 
     // ==================== speed (16) ====================
     fam!("ach_speed_peak", "speed", "单行极速巅峰", "单行有效速度达到 {n} CPM", "CPM", "zap", Some("ach_speed_600"), MetricKey::PeakCpm, S_SPEED_PEAK, None),
@@ -1251,14 +1251,14 @@ pub const ACHIEVEMENT_FAMILIES: [AchievementFamilyDef; 108] = [
     fam!("ach_acc_98_lines", "accuracy", "精工控键", "累计完成 {n} 行准确率 ≥ 98% 的练习", "行", "gem", Some("ach_acc_98_100"), MetricKey::LinesGe98, S_ACC98, Some(400)),
     fam!("ach_acc_career", "accuracy", "生涯准心", "累计 ≥ 20 行且生涯一次准确率达到 {n}%", "%", "shield-check", Some("ach_acc_career_97"), MetricKey::CareerAccPct, S_ACC_CAREER, None),
     fam!("ach_acc_perfect_run", "accuracy", "连贯零误", "连续 {n} 行达成 100% 零失误冲刺", "行", "sparkles", Some("ach_acc_streak_15"), MetricKey::MaxPerfectRun, S_PERF_RUN, None),
-    fam!("ach_acc_no_backspace", "accuracy", "盲打无退格", "累计完成 {n} 行零误且零退格的练习", "行", "target", None, MetricKey::NoBackspaceLines, S_STD_COUNT_5, Some(250)),
+    fam!("ach_acc_no_backspace", "accuracy", "盲打无退格", "累计完成 {n} 行字符 ≥ 25 且零误零退格的练习", "行", "target", None, MetricKey::NoBackspaceLines, S_STD_COUNT_5, Some(250)),
     fam!("ach_acc_low_lag", "accuracy", "瞬时纠错", "累计完成 {n} 行平均滞后 ≤ 1.5 键的纠错练习", "行", "crosshair", None, MetricKey::LowLagLines, S_STD_COUNT_10, Some(200)),
     fam!("ach_acc_zh_98", "accuracy", "汉字工整", "中文词库完成 {n} 行准确率 ≥ 98% 的练习", "行", "feather", None, MetricKey::ZhLinesGe98, S_STD_COUNT_5, Some(200)),
     fam!("ach_acc_en_98", "accuracy", "英文零拼错", "英文词库完成 {n} 行准确率 ≥ 98% 的练习", "行", "book", None, MetricKey::EnLinesGe98, S_STD_COUNT_5, Some(200)),
     fam!("ach_acc_code_97", "accuracy", "零 Bug 编码", "技术/编程词库完成 {n} 行准确率 ≥ 97% 的练习", "行", "code", None, MetricKey::CodeLinesGe97, S_STD_COUNT_5, Some(150)),
     fam!("ach_acc_num_98", "accuracy", "财务级数字", "数字词库完成 {n} 行准确率 ≥ 98% 的练习", "行", "hash", None, MetricKey::NumLinesGe98, S_STD_COUNT_5, Some(150)),
     fam!("ach_acc_sym_95", "accuracy", "符号精确", "符号词库完成 {n} 行准确率 ≥ 95% 的练习", "行", "puzzle", None, MetricKey::SymLinesGe95, S_STD_COUNT_5, Some(150)),
-    fam!("ach_acc_shift_clean", "accuracy", "Shift 零误判", "累计完成 {n} 行零 Shift 误判的练习", "行", "arrow-up-circle", None, MetricKey::ShiftCleanLines, S_STD_COUNT_10, Some(200)),
+    fam!("ach_acc_shift_clean", "accuracy", "Shift 零误判", "累计完成 {n} 行含 Shift 键且零误判的练习", "行", "arrow-up-circle", None, MetricKey::ShiftCleanLines, S_STD_COUNT_10, Some(200)),
     fam!("ach_acc_long_perfect", "accuracy", "长句无瑕", "完成 {n} 行字符 ≥ 40 且 100% 零失误练习", "行", "scroll", None, MetricKey::LongPerfectLines, S_LONG_PERF, Some(60)),
     fam!("ach_acc_session_98", "accuracy", "整局稳如磐石", "单次 ≥ 5 行会话准确率 ≥ 98% 累计 {n} 局", "局", "medal", None, MetricKey::SessionsGe98, S_SESS_ACC, Some(50)),
     fam!("ach_acc_keystroke_99", "accuracy", "万键少错", "单日 ≥ 500 键且击键准度 ≥ 98% 累计 {n} 天", "天", "calendar-check", None, MetricKey::CleanDays98, S_CLEAN_DAYS, Some(30)),
@@ -1266,7 +1266,7 @@ pub const ACHIEVEMENT_FAMILIES: [AchievementFamilyDef; 108] = [
     // ==================== streak (18) ====================
     fam!("ach_streak_checkins", "streak", "累计签到打卡", "累计完成 {n} 次每日签到打卡", "天", "calendar-check", Some("ach_streak_check_30"), MetricKey::TotalCheckins, S_CHECKINS, Some(60)),
     fam!("ach_streak_days", "streak", "连续打卡长跑", "历史最长连续练习或打卡达到 {n} 天", "天", "flame", Some("ach_streak_90"), MetricKey::BestStreakDays, S_STREAK, Some(60)),
-    fam!("ach_daily_keys", "streak", "单日击键爆发", "单日累计击键达到 {n} 次", "键", "keyboard", Some("ach_daily_10000"), MetricKey::BestSingleDayKeys, S_DAILY_KEYS, Some(10_000)),
+    fam!("ach_daily_keys", "streak", "单日击键爆发", "单日累计击键达到 {n} 次", "键", "keyboard", Some("ach_daily_10000"), MetricKey::BestSingleDayKeys, S_DAILY_KEYS, None),
     fam!("ach_total_lines", "streak", "累计练习行数", "生涯累计完成 {n} 行练习", "行", "file-text", Some("ach_lines_1500"), MetricKey::TotalLines, S_TOTAL_LINES, Some(2_000)),
     fam!("ach_total_sessions", "streak", "会话打卡次数", "生涯累计完成 {n} 次有效练习会话", "次", "layers", None, MetricKey::TotalSessions, S_SESSIONS, Some(500)),
     fam!("ach_total_minutes", "streak", "专注敲击时长", "生涯累计专注练习时长达到 {n} 分钟", "分", "clock", None, MetricKey::TotalMinutes, S_MINUTES, Some(1_200)),
@@ -1298,9 +1298,9 @@ pub const ACHIEVEMENT_FAMILIES: [AchievementFamilyDef; 108] = [
     fam!("ach_finger_l2_master", "finger", "左无名指精炼", "左无名指（左2）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerL2Keys, S_F_MID, Some(20_000)),
     fam!("ach_finger_l3_master", "finger", "左中指精炼", "左中指（左3）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerL3Keys, S_F_STRONG, Some(30_000)),
     fam!("ach_finger_l4_master", "finger", "左食指精炼", "左食指（左4）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerL4Keys, S_F_INDEX, Some(45_000)),
-    fam!("ach_finger_r1_master", "finger", "右食指精炼", "右食指（右1）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerR1Keys, S_F_INDEX, Some(45_000)),
-    fam!("ach_finger_r2_master", "finger", "右中指精炼", "右中指（右2）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerR2Keys, S_F_STRONG, Some(30_000)),
-    fam!("ach_finger_r3_master", "finger", "右无名指精炼", "右无名指（右3）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerR3Keys, S_F_MID, Some(20_000)),
+    fam!("ach_finger_r1_master", "finger", "右食指精炼", "右食指（右2）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerR2Keys, S_F_INDEX, Some(45_000)),
+    fam!("ach_finger_r2_master", "finger", "右中指精炼", "右中指（右3）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerR3Keys, S_F_STRONG, Some(30_000)),
+    fam!("ach_finger_r3_master", "finger", "右无名指精炼", "右无名指（右4）累计有效敲击 {n} 次", "键", "hand", None, MetricKey::FingerR4Keys, S_F_MID, Some(20_000)),
     fam!("ach_finger_same_finger", "finger", "同指连击克星", "同指连续按键正确命中累计 {n} 次", "次", "target", None, MetricKey::SameFingerCorrectKeys, S_SAME_F, Some(2_500)),
 
     // ==================== wordbank (18) ====================
@@ -1326,7 +1326,7 @@ pub const ACHIEVEMENT_FAMILIES: [AchievementFamilyDef; 108] = [
     // ==================== hidden (12) ====================
     fam!("ach_spec_lunch_break", "hidden", "午休小练", "在 12:00–13:59 午间时段完成 {n} 行练习", "行", "sandwich", Some("ach_spec_lunch_break"), MetricKey::LunchLines, S_TIME_1, Some(100)),
     fam!("ach_spec_evening", "hidden", "晚间专注", "在 19:00–21:59 晚间时段完成 {n} 行练习", "行", "sunset", Some("ach_spec_evening"), MetricKey::EveningLines, S_TIME_EVE, Some(150)),
-    fam!("ach_spec_night_owl", "hidden", "深夜敲击者", "在 23:00–04:59 深夜时段完成 {n} 行练习", "行", "moon", Some("ach_spec_night_owl"), MetricKey::NightOwlLines, S_TIME_1, Some(100)),
+    fam!("ach_spec_night_owl", "hidden", "深夜敲击者", "在 23:00–04:59 深夜时段完成 {n} 行练习", "行", "moon", Some("ach_spec_night_owl"), MetricKey::NightOwlLines, S_TIME_1, None),
     fam!("ach_spec_early_bird", "hidden", "晨间唤醒者", "在 05:00–07:59 清晨时段完成 {n} 行练习", "行", "sunrise", Some("ach_spec_early_bird"), MetricKey::EarlyBirdLines, S_TIME_1, Some(100)),
     fam!("ach_spec_weekend_warrior", "hidden", "周末不停键", "在周六或周日累计完成 {n} 行练习", "行", "gamepad", Some("ach_spec_weekend_warrior"), MetricKey::WeekendLines, S_WEEKEND, Some(250)),
     fam!("ach_spec_dual_end", "hidden", "双端联动", "VS Code 插件与桌面端各完成 {n} 行练习", "行", "link", Some("ach_spec_dual_end"), MetricKey::DualEndMinLines, S_DUAL, None),
@@ -1357,7 +1357,9 @@ fn roman(stage: u32) -> String {
     .to_string()
 }
 
-pub fn stage_spec_for(fam: &AchievementFamilyDef, stage: u32) -> Option<(i64, i64, i64, &'static str, Option<&'static str>, bool)> {
+pub type StageSpecResolved = (i64, i64, i64, &'static str, Option<&'static str>, bool);
+
+pub fn stage_spec_for(fam: &AchievementFamilyDef, stage: u32) -> Option<StageSpecResolved> {
     let idx = stage.checked_sub(1)? as usize;
     if let Some(st) = fam.stages.get(idx) {
         return Some((st.target, st.xp, st.coin, st.rarity, st.title_override, false));
@@ -1366,11 +1368,8 @@ pub fn stage_spec_for(fam: &AchievementFamilyDef, stage: u32) -> Option<(i64, i6
     let last = fam.stages.last()?;
     let k = (idx - (fam.stages.len() - 1)) as i64;
     let target = last.target.saturating_add(k.saturating_mul(step));
-    let xp_mult = 1.0 + 0.12 * (k.min(20) as f64);
-    let coin_mult = 1.0 + 0.10 * (k.min(20) as f64);
-    let xp = ((last.xp as f64) * xp_mult).round() as i64;
-    let coin = ((last.coin as f64) * coin_mult).round() as i64;
-    Some((target, xp, coin, "legendary", None, true))
+    // Flat, non-inflationary prestige stipend for ∞ loops (0 RP so ranks stay healthy)
+    Some((target, 0, 60, "legendary", None, true))
 }
 
 fn is_stage_reached(fam: &AchievementFamilyDef, current: i64, target: i64) -> bool {

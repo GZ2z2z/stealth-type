@@ -668,6 +668,29 @@ mod tests {
         assert_eq!(merged.growth_coin_credit, 715);
         assert!(merged.checkins.is_empty() && merged.claimed_rewards.is_empty() && merged.passed_exams.is_empty());
         assert_eq!(merged.unlocked_items.len(), old.unlocked_items.len());
+
+        // Older period arriving later with checkins/claims/exams must not resurrect or overwrite credit,
+        // while newer unlocks/equipped still merge cleanly.
+        let mut late_old = old.clone();
+        late_old.growth_started_at = 2000;
+        late_old.growth_coin_credit = 9999;
+        late_old.unlocked_items.push(UnlockedItemSync {
+            item_id: "soft_glow".to_string(),
+            category: "key_effect".to_string(),
+            cost_coins: 160,
+            unlocked_at: 3000,
+        });
+        merge_progression_in_tx(&tx, &late_old).unwrap();
+        let after_late = read_progression(&tx).unwrap();
+        assert_eq!(after_late.growth_started_at, 4000);
+        assert_eq!(after_late.growth_coin_credit, 715);
+        assert!(after_late.checkins.is_empty());
+        assert!(after_late.claimed_rewards.is_empty());
+        assert!(after_late.passed_exams.is_empty());
+        assert!(after_late
+            .unlocked_items
+            .iter()
+            .any(|u| u.item_id == "soft_glow"));
     }
 
     #[test]

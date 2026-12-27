@@ -3698,7 +3698,7 @@ button:active:not(:disabled) {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  row-gap: 10px;
+  row-gap: 15px;
 }
 .st-en-col {
   display: inline-flex;
@@ -3784,17 +3784,36 @@ button:active:not(:disabled) {
 .pv-adaptive-strip {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
-  padding: 6px 12px;
+  width: 100%;
+  text-align: left;
+  padding: 4px 10px;
   border-radius: 10px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-hairline);
   font-size: 12px;
   color: var(--text-secondary);
-  margin-top: 6px;
+  margin-top: 0;
+  margin-bottom: 6px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.pv-adaptive-strip:hover,
+.pv-adaptive-strip:focus-visible {
+  border-color: var(--accent);
+}
+.pv-adaptive-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pv-adaptive-strip.is-expanded .pv-adaptive-text {
+  white-space: normal;
 }
 .pv-adaptive-chip {
+  flex: 0 0 auto;
   color: var(--accent);
   font-weight: 600;
 }

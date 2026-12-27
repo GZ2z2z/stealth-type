@@ -103,3 +103,49 @@ test('applyLineDelta invalidates block splits, non-col0 merges onto promptLine, 
   assert.equal(affectsAnchorLineContent(10, sameLine), true);
   assert.equal(affectsAnchorLineContent(10, [{ startLine: 2, endLine: 2, newLineCount: 1 }]), false);
 });
+
+test('applyLineDelta tracks running anchor coordinates across sequential multi-change events', () => {
+  // Change 1 shifts promptLine 10 -> 12 (+2 above); change 2 splits the SHIFTED promptLine 12 -> MUST invalidate
+  assert.deepEqual(
+    applyLineDelta(10, [
+      { startLine: 2, endLine: 2, newLineCount: 3 },
+      { startLine: 12, endLine: 12, startCharacter: 3, endCharacter: 3, newLineCount: 2 }
+    ]),
+    { promptLine: 10, inputLine: 11, invalidated: true }
+  );
+
+  // Change 1 deletes line 9 (promptLine 10 -> 9); change 2 splits shifted promptLine 9 -> MUST invalidate
+  assert.deepEqual(
+    applyLineDelta(10, [
+      { startLine: 9, endLine: 10, startCharacter: 0, endCharacter: 0, newLineCount: 1 },
+      { startLine: 9, endLine: 9, startCharacter: 2, endCharacter: 2, newLineCount: 2 }
+    ]),
+    { promptLine: 10, inputLine: 11, invalidated: true }
+  );
+
+  // Change 1 shifts 10 -> 12; change 2 edits content on shifted promptLine 12
+  const shiftThenEdit = [
+    { startLine: 2, endLine: 2, newLineCount: 3 },
+    { startLine: 12, endLine: 12, startCharacter: 0, endCharacter: 2, newLineCount: 1 }
+  ];
+  assert.deepEqual(applyLineDelta(10, shiftThenEdit), { promptLine: 12, inputLine: 13, invalidated: false });
+  assert.equal(affectsAnchorLineContent(10, shiftThenEdit), true);
+
+  // Reverse document order (VS Code TextEditor.edit): change below anchor first, then insert above
+  assert.deepEqual(
+    applyLineDelta(10, [
+      { startLine: 12, endLine: 12, startCharacter: 0, endCharacter: 0, newLineCount: 2 },
+      { startLine: 2, endLine: 2, newLineCount: 3 }
+    ]),
+    { promptLine: 12, inputLine: 13, invalidated: false }
+  );
+
+  // Intermediate negative promptLine invalidates even if a later change adds lines back
+  assert.deepEqual(
+    applyLineDelta(1, [
+      { startLine: 0, endLine: 0, newLineCount: -2 },
+      { startLine: 0, endLine: 0, newLineCount: 5 }
+    ]),
+    { promptLine: 1, inputLine: 2, invalidated: true }
+  );
+});

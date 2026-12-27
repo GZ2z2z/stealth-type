@@ -134,8 +134,9 @@ pub fn validate_config(cfg: &SshTunnelConfig) -> Result<(), String> {
     if cfg.host.starts_with('-')
         || cfg.username.starts_with('-')
         || cfg.remote_host.starts_with('-')
+        || cfg.identity_file.starts_with('-')
     {
-        return Err("主机名或用户名不能以 '-' 开头".to_string());
+        return Err("主机名、用户名或私钥路径不能以 '-' 开头".to_string());
     }
     if cfg.host.contains(char::is_whitespace)
         || cfg.username.contains(char::is_whitespace)
@@ -556,6 +557,15 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_config(&bad).is_err());
+
+        let bad_key = SshTunnelConfig {
+            enabled: true,
+            host: "example.com".to_string(),
+            username: "user".to_string(),
+            identity_file: "-oProxyCommand=calc".to_string(),
+            ..Default::default()
+        };
+        assert!(validate_config(&bad_key).is_err());
 
         let ok = SshTunnelConfig {
             enabled: true,

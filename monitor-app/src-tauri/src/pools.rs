@@ -1,6 +1,7 @@
 use crate::wordbanks::{PromptToken, WordbankData, WordbankItem, WordbankMeta};
 use flate2::read::GzDecoder;
 use serde::de::DeserializeOwned;
+use std::collections::HashMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -63,6 +64,25 @@ pub fn en_pool() -> &'static [EnPoolEntry] {
 pub fn en_ngrams() -> &'static [EnNgramEntry] {
     static CACHE: OnceLock<Vec<EnNgramEntry>> = OnceLock::new();
     CACHE.get_or_init(|| decompress_json(EN_NGRAMS_GZ))
+}
+
+fn format_ngram_gloss(sample_word: &str, zh_gloss: &str) -> String {
+    match (!sample_word.is_empty(), !zh_gloss.is_empty()) {
+        (true, true) => format!("{} · {}", sample_word, zh_gloss),
+        (true, false) => sample_word.to_string(),
+        (false, true) => zh_gloss.to_string(),
+        (false, false) => String::new(),
+    }
+}
+
+fn en_ngram_glosses() -> &'static [String] {
+    static CACHE: OnceLock<Vec<String>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        en_ngrams()
+            .iter()
+            .map(|e| format_ngram_gloss(&e.1, &e.2))
+            .collect()
+    })
 }
 
 pub fn en_dev() -> &'static [EnDevEntry] {
@@ -138,6 +158,36 @@ impl SimpleRng {
             let j = self.next_usize(i + 1);
             slice.swap(i, j);
         }
+    }
+
+    /// Samples `k` distinct indices from `0..n` without replacement using
+    /// partial/sparse Fisher-Yates (O(k) time and memory when `k < n / 2`).
+    pub fn sample_indices(&mut self, n: usize, k: usize) -> Vec<usize> {
+        let take = k.min(n);
+        if take == 0 {
+            return Vec::new();
+        }
+        if take >= n / 2 {
+            let mut indices: Vec<usize> = (0..n).collect();
+            for i in 0..take {
+                let j = i + self.next_usize(n - i);
+                indices.swap(i, j);
+            }
+            indices.truncate(take);
+            return indices;
+        }
+        let mut swapped: HashMap<usize, usize> = HashMap::with_capacity(take);
+        let mut out = Vec::with_capacity(take);
+        for i in 0..take {
+            let j = i + self.next_usize(n - i);
+            let val_j = swapped.get(&j).copied().unwrap_or(j);
+            let val_i = swapped.get(&i).copied().unwrap_or(i);
+            if j != i {
+                swapped.insert(j, val_i);
+            }
+            out.push(val_j);
+        }
+        out
     }
 }
 
@@ -343,7 +393,7 @@ pub const POOL_BANK_SPECS: &[PoolBankSpec] = &[
         name: "英文名言 Quotes",
         mode: "en",
         layer: "corpus",
-        description: "2,313 条真实英文名言与经典句式（自然大小写与标点）",
+        description: "1,729 条精炼英文名言与经典句式（自然大小写与标点）",
         has_gloss: false,
     },
     PoolBankSpec {
@@ -360,13 +410,14 @@ pub fn pool_spec(id: &str) -> Option<&'static PoolBankSpec> {
     POOL_BANK_SPECS.iter().find(|s| s.id == id)
 }
 
-pub fn pool_size(id: &str) -> usize {
+fn compute_pool_size(id: &str) -> usize {
     match id {
         "en-ngrams" => en_ngrams().len(),
         "zh-pinyin-contrast" => zh_pool()
             .iter()
             .filter(|e| {
                 e.4 & (ZH_SIBILANT | ZH_L_N | ZH_AN_ANG | ZH_EN_ENG | ZH_IN_ING | ZH_F_H | ZH_U_V | ZH_POLYPHONE) != 0
+                    && e.3 <= 12_000
             })
             .count(),
         "en-top-200" => en_pool().len().min(200),
@@ -390,10 +441,24 @@ pub fn pool_size(id: &str) -> usize {
         "zh-words-25k" => zh_pool().len().min(25_000),
         "zh-words-50k" => zh_pool().len(),
         "zh-idioms" => zh_idioms().len(),
-        "en-quotes" => en_quotes().len(),
+        "en-quotes" => en_quotes().iter().filter(|q| q.0.len() <= 88).count(),
         "zh-poetry" => zh_poetry().len(),
         _ => 0,
     }
+}
+
+pub fn pool_size(id: &str) -> usize {
+    static SIZE_CACHE: OnceLock<HashMap<&'static str, usize>> = OnceLock::new();
+    SIZE_CACHE
+        .get_or_init(|| {
+            POOL_BANK_SPECS
+                .iter()
+                .map(|s| (s.id, compute_pool_size(s.id)))
+                .collect()
+        })
+        .get(id)
+        .copied()
+        .unwrap_or(0)
 }
 
 pub fn list_pool_metas() -> Vec<WordbankMeta> {
@@ -432,17 +497,21 @@ fn make_item(tokens: Vec<PromptToken>) -> Option<WordbankItem> {
     })
 }
 
-fn pack_en_tokens_into_lines(
-    entries: &[(&str, &str)],
+fn pack_en_indexed<'a, F>(
+    total: usize,
+    get_entry: F,
     rng: &mut SimpleRng,
     target_lines: usize,
     max_line_chars: usize,
-) -> Vec<WordbankItem> {
-    if entries.is_empty() {
+) -> Vec<WordbankItem>
+where
+    F: Fn(usize) -> (&'a str, &'a str),
+{
+    if total == 0 || target_lines == 0 {
         return Vec::new();
     }
-    let mut indices: Vec<usize> = (0..entries.len()).collect();
-    rng.shuffle(&mut indices);
+    let initial_need = target_lines.saturating_mul(6).min(total);
+    let mut indices = rng.sample_indices(total, initial_need);
     let mut out = Vec::with_capacity(target_lines);
     let mut cursor = 0usize;
     while out.len() < target_lines {
@@ -451,10 +520,11 @@ fn pack_en_tokens_into_lines(
         let mut words_in_line = 0usize;
         while words_in_line < 6 {
             if cursor >= indices.len() {
-                rng.shuffle(&mut indices);
+                let remaining = (target_lines - out.len()).saturating_mul(6).max(6).min(total);
+                indices = rng.sample_indices(total, remaining);
                 cursor = 0;
             }
-            let (word, gloss) = entries[indices[cursor]];
+            let (word, gloss) = get_entry(indices[cursor]);
             cursor += 1;
             let add_len = word.len() + usize::from(!tokens.is_empty());
             if !tokens.is_empty() && cur_len + add_len > max_line_chars {
@@ -491,17 +561,26 @@ fn pack_en_tokens_into_lines(
     out
 }
 
+fn pack_en_tokens_into_lines<'a>(
+    entries: &[(&'a str, &'a str)],
+    rng: &mut SimpleRng,
+    target_lines: usize,
+    max_line_chars: usize,
+) -> Vec<WordbankItem> {
+    pack_en_indexed(entries.len(), |i| entries[i], rng, target_lines, max_line_chars)
+}
+
 fn pack_zh_tokens_into_lines(
     entries: &[&ZhPoolEntry],
     rng: &mut SimpleRng,
     target_lines: usize,
     words_per_line: usize,
 ) -> Vec<WordbankItem> {
-    if entries.is_empty() {
+    if entries.is_empty() || target_lines == 0 || words_per_line == 0 {
         return Vec::new();
     }
-    let mut indices: Vec<usize> = (0..entries.len()).collect();
-    rng.shuffle(&mut indices);
+    let initial_need = target_lines.saturating_mul(words_per_line).min(entries.len());
+    let mut indices = rng.sample_indices(entries.len(), initial_need);
     let mut out = Vec::with_capacity(target_lines);
     let mut cursor = 0usize;
     while out.len() < target_lines {
@@ -509,7 +588,11 @@ fn pack_zh_tokens_into_lines(
         let mut cur_len = 0usize;
         for j in 0..words_per_line {
             if cursor >= indices.len() {
-                rng.shuffle(&mut indices);
+                let remaining = (target_lines - out.len())
+                    .saturating_mul(words_per_line)
+                    .max(words_per_line)
+                    .min(entries.len());
+                indices = rng.sample_indices(entries.len(), remaining);
                 cursor = 0;
             }
             let e = entries[indices[cursor]];
@@ -519,9 +602,9 @@ fn pack_zh_tokens_into_lines(
             }
             if j > 0 {
                 tokens.push(PromptToken {
-                    display: "，".to_string(),
-                    keys: ",".to_string(),
-                    kind: "punct".to_string(),
+                    display: " ".to_string(),
+                    keys: " ".to_string(),
+                    kind: "space".to_string(),
                     pinyin: None,
                     gloss: None,
                 });
@@ -644,24 +727,35 @@ pub fn make_plain_en_item(text: &str) -> Option<WordbankItem> {
 }
 
 pub fn build_pool_bank(bank_id: &str, session_lines: usize) -> Option<WordbankData> {
+    build_pool_bank_exact(bank_id, session_lines.clamp(15, 60))
+}
+
+fn build_pool_bank_exact(bank_id: &str, session_lines: usize) -> Option<WordbankData> {
     let spec = pool_spec(bank_id)?;
     let mut rng = SimpleRng::from_entropy();
-    let lines = session_lines.clamp(15, 60);
+    let lines = session_lines.max(1);
 
     let items: Vec<WordbankItem> = match bank_id {
         "en-ngrams" => {
-            let pairs: Vec<(&str, &str)> = en_ngrams()
-                .iter()
-                .map(|e| (e.0.as_str(), e.2.as_str()))
-                .collect();
-            pack_en_tokens_into_lines(&pairs, &mut rng, lines, 52)
+            let ngrams = en_ngrams();
+            let glosses = en_ngram_glosses();
+            pack_en_indexed(
+                ngrams.len(),
+                |i| (ngrams[i].0.as_str(), glosses[i].as_str()),
+                &mut rng,
+                lines,
+                52,
+            )
         }
         "en-dev-vocab" => {
-            let pairs: Vec<(&str, &str)> = en_dev()
-                .iter()
-                .map(|e| (e.0.as_str(), e.1.as_str()))
-                .collect();
-            pack_en_tokens_into_lines(&pairs, &mut rng, lines, 56)
+            let dev = en_dev();
+            pack_en_indexed(
+                dev.len(),
+                |i| (dev[i].0.as_str(), dev[i].1.as_str()),
+                &mut rng,
+                lines,
+                56,
+            )
         }
         "en-top-200" | "en-top-1k" | "en-top-5k" | "en-top-10k" | "en-top-25k" | "en-top-50k" => {
             let limit = match bank_id {
@@ -674,11 +768,13 @@ pub fn build_pool_bank(bank_id: &str, session_lines: usize) -> Option<WordbankDa
             };
             let pool = en_pool();
             let take = limit.min(pool.len());
-            let pairs: Vec<(&str, &str)> = pool[..take]
-                .iter()
-                .map(|e| (e.0.as_str(), e.1.as_str()))
-                .collect();
-            pack_en_tokens_into_lines(&pairs, &mut rng, lines, 56)
+            pack_en_indexed(
+                take,
+                |i| (pool[i].0.as_str(), pool[i].1.as_str()),
+                &mut rng,
+                lines,
+                56,
+            )
         }
         "en-cet4" | "en-cet6" | "en-ky" | "en-ielts" | "en-toefl" | "en-gre" | "en-business"
         | "en-double" | "en-misspelled" => {
@@ -732,24 +828,20 @@ pub fn build_pool_bank(bank_id: &str, session_lines: usize) -> Option<WordbankDa
             pack_zh_tokens_into_lines(&entries, &mut rng, lines, 3)
         }
         "en-quotes" => {
-            let mut quotes: Vec<&EnQuoteEntry> = en_quotes()
+            let quotes: Vec<&EnQuoteEntry> = en_quotes()
                 .iter()
                 .filter(|q| q.0.len() <= 88)
                 .collect();
-            rng.shuffle(&mut quotes);
-            quotes
+            rng.sample_indices(quotes.len(), lines)
                 .into_iter()
-                .take(lines)
-                .filter_map(|q| make_plain_en_item(&q.0))
+                .filter_map(|i| make_plain_en_item(&quotes[i].0))
                 .collect()
         }
         "zh-poetry" => {
-            let mut poems: Vec<&ZhPoetryEntry> = zh_poetry().iter().collect();
-            rng.shuffle(&mut poems);
-            poems
+            let poems = zh_poetry();
+            rng.sample_indices(poems.len(), lines)
                 .into_iter()
-                .take(lines)
-                .filter_map(parse_poetry_item)
+                .filter_map(|i| parse_poetry_item(&poems[i]))
                 .collect()
         }
         _ => return None,
@@ -842,8 +934,8 @@ pub fn build_full_benchmark(
         ("zh-idioms", 2),
         ("zh-poetry", 2),
     ] {
-        if let Some(b) = build_pool_bank(bid, 15) {
-            pool_picks.extend(b.items.into_iter().take(take));
+        if let Some(b) = build_pool_bank_exact(bid, take) {
+            pool_picks.extend(b.items);
         }
     }
     for (bid, take) in [
@@ -857,9 +949,7 @@ pub fn build_full_benchmark(
     ] {
         if let Some(b) = static_banks.get(bid) {
             if !b.items.is_empty() {
-                let mut idxs: Vec<usize> = (0..b.items.len()).collect();
-                rng.shuffle(&mut idxs);
-                for idx in idxs.into_iter().take(take) {
+                for idx in rng.sample_indices(b.items.len(), take) {
                     pool_picks.push(b.items[idx].clone());
                 }
             }
@@ -913,5 +1003,98 @@ mod tests {
         let empty_static = HashMap::new();
         let bench = build_full_benchmark(&empty_static, 15);
         assert!(bench.items.len() >= 10);
+    }
+
+    #[test]
+    fn pool_sizes_match_filters_ngrams_show_sample_and_zh_uses_spaces() {
+        let quotes_expected = en_quotes().iter().filter(|q| q.0.len() <= 88).count();
+        assert_eq!(pool_size("en-quotes"), quotes_expected);
+        assert!(quotes_expected < en_quotes().len());
+
+        let mask =
+            ZH_SIBILANT | ZH_L_N | ZH_AN_ANG | ZH_EN_ENG | ZH_IN_ING | ZH_F_H | ZH_U_V | ZH_POLYPHONE;
+        let contrast_expected = zh_pool()
+            .iter()
+            .filter(|e| e.4 & mask != 0 && e.3 <= 12_000)
+            .count();
+        assert_eq!(pool_size("zh-pinyin-contrast"), contrast_expected);
+
+        let ngrams_bank = build_pool_bank("en-ngrams", 15).unwrap();
+        let has_sample_and_gloss = ngrams_bank
+            .items
+            .iter()
+            .flat_map(|it| it.tokens.iter())
+            .any(|t| t.gloss.as_deref().is_some_and(|g| g.contains(" · ")));
+        assert!(has_sample_and_gloss, "en-ngrams gloss must include sample_word · zh_gloss");
+
+        let zh_bank = build_pool_bank("zh-words-5k", 15).unwrap();
+        assert!(
+            zh_bank
+                .items
+                .iter()
+                .any(|it| it.tokens.iter().any(|t| t.kind == "space" && t.keys == " ")),
+            "zh-words-5k should separate words with ASCII spaces"
+        );
+        assert!(
+            zh_bank
+                .items
+                .iter()
+                .all(|it| it.tokens.iter().all(|t| t.display != "，")),
+            "zh-words-5k should not insert forced Chinese commas between unrelated words"
+        );
+
+        let exact = build_pool_bank_exact("en-top-1k", 3).unwrap();
+        assert_eq!(exact.items.len(), 3);
+    }
+
+    #[test]
+    fn sample_indices_returns_distinct_in_range_indices() {
+        let mut rng = SimpleRng(42);
+        for (n, k) in [(100, 10), (10, 6), (10, 10), (10, 20), (1, 1), (0, 5)] {
+            let picks = rng.sample_indices(n, k);
+            assert_eq!(picks.len(), k.min(n));
+            let mut seen = std::collections::HashSet::new();
+            for idx in picks {
+                assert!(idx < n);
+                assert!(seen.insert(idx), "duplicate sampled index");
+            }
+        }
+    }
+
+    #[test]
+    fn zh_pools_have_v_keys_u_v_mask_and_poetry_polyphones() {
+        let pool_by_w: HashMap<&str, &ZhPoolEntry> =
+            zh_pool().iter().map(|e| (e.0.as_str(), e)).collect();
+        for (word, expected_keys) in [
+            ("女人", "nvren"),
+            ("律师", "lvshi"),
+            ("绿色", "lvse"),
+            ("策略", "celve"),
+            ("旅游", "lvyou"),
+        ] {
+            let e = pool_by_w.get(word).expect("word missing from zh_pool");
+            assert_eq!(e.2, expected_keys, "wrong keys for {}", word);
+            assert_ne!(e.4 & ZH_U_V, 0, "ZH_U_V bit missing for {}", word);
+        }
+
+        let poetry = zh_poetry();
+        for (phrase, exp_py, exp_keys) in [
+            ("长安", "cháng ān", "changan"),
+            ("未还", "wèi huán", "weihuan"),
+            ("重阳", "chóng yáng", "chongyang"),
+            ("单于", "chán yú", "chanyu"),
+            ("音乐", "yīn yuè", "yinyue"),
+            ("早还家", "zǎo huán jiā", "zaohuanjia"),
+            ("长恨", "cháng hèn", "changhen"),
+        ] {
+            let hits: Vec<&ZhPoetryEntry> =
+                poetry.iter().filter(|e| e.0.contains(phrase)).collect();
+            assert!(!hits.is_empty(), "missing poetry phrase {}", phrase);
+            for h in hits {
+                assert!(h.1.contains(exp_py), "expected {} in {} ({})", exp_py, h.1, h.0);
+                assert!(h.2.contains(exp_keys), "expected {} in {} ({})", exp_keys, h.2, h.0);
+                assert!(h.2.is_ascii(), "non-ASCII keys in {}", h.0);
+            }
+        }
     }
 }

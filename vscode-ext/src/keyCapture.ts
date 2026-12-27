@@ -58,35 +58,68 @@ export function registerStaticKeyCapture(
   };
 }
 
+export interface SessionKeyCaptureResult extends vscode.Disposable {
+  ok: boolean;
+  conflictCommand?: string;
+  error?: string;
+}
+
 export function registerSessionKeyCapture(
   handlers: Pick<KeyCaptureHandlers, 'shouldIntercept' | 'onText'>,
   commandsApi: KeyCaptureCommandsApi = getDefaultCommandsApi()
-): vscode.Disposable {
-  const subs: vscode.Disposable[] = [
-    commandsApi.registerCommand('type', (args: { text?: string }) => {
-      if (!handlers.shouldIntercept()) {
-        return commandsApi.executeCommand('default:type', args);
-      }
-      const text = typeof args?.text === 'string' ? args.text : '';
-      if (text.length > 0) {
-        handlers.onText(text);
-      }
-      return undefined;
-    }),
-    commandsApi.registerCommand('replacePreviousChar', (args: { text?: string; replaceCharCnt?: number }) => {
-      if (!handlers.shouldIntercept()) {
-        return commandsApi.executeCommand('default:replacePreviousChar', args);
-      }
-      // Swallow stray IME composition updates while practicing so code stays untouched
-      return undefined;
-    })
-  ];
+): SessionKeyCaptureResult {
+  const subs: vscode.Disposable[] = [];
+  const disposeAll = () => {
+    while (subs.length > 0) {
+      subs.pop()?.dispose();
+    }
+  };
+
+  try {
+    subs.push(
+      commandsApi.registerCommand('type', (args: { text?: string }) => {
+        if (!handlers.shouldIntercept()) {
+          return commandsApi.executeCommand('default:type', args);
+        }
+        const text = typeof args?.text === 'string' ? args.text : '';
+        if (text.length > 0) {
+          handlers.onText(text);
+        }
+        return undefined;
+      })
+    );
+  } catch (err) {
+    disposeAll();
+    return {
+      ok: false,
+      conflictCommand: 'type',
+      error: err instanceof Error ? err.message : String(err),
+      dispose: () => {}
+    };
+  }
+
+  try {
+    subs.push(
+      commandsApi.registerCommand('replacePreviousChar', (args: { text?: string; replaceCharCnt?: number }) => {
+        if (!handlers.shouldIntercept()) {
+          return commandsApi.executeCommand('default:replacePreviousChar', args);
+        }
+        // Swallow stray IME composition updates while practicing so code stays untouched
+        return undefined;
+      })
+    );
+  } catch (err) {
+    disposeAll();
+    return {
+      ok: false,
+      conflictCommand: 'replacePreviousChar',
+      error: err instanceof Error ? err.message : String(err),
+      dispose: () => {}
+    };
+  }
 
   return {
-    dispose: () => {
-      for (const s of subs) {
-        s.dispose();
-      }
-    }
+    ok: true,
+    dispose: disposeAll
   };
 }

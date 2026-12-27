@@ -80,6 +80,7 @@ test('registerSessionKeyCapture registers type/replacePreviousChar only during s
     api
   );
 
+  assert.equal(disp.ok, true);
   assert.equal(handlers.has('type'), true);
   assert.equal(handlers.has('replacePreviousChar'), true);
 
@@ -103,4 +104,48 @@ test('registerSessionKeyCapture registers type/replacePreviousChar only during s
   disp.dispose();
   assert.equal(handlers.has('type'), false);
   assert.equal(handlers.has('replacePreviousChar'), false);
+});
+
+test('registerSessionKeyCapture handles command conflicts gracefully without throwing or leaking', () => {
+  const { api, handlers } = createFakeCommandsApi();
+  const conflictApi: KeyCaptureCommandsApi = {
+    registerCommand: (command, callback) => {
+      if (command === 'type') {
+        throw new Error("command 'type' already exists");
+      }
+      return api.registerCommand(command, callback);
+    },
+    executeCommand: api.executeCommand
+  };
+
+  const res = registerSessionKeyCapture(
+    { shouldIntercept: () => true, onText: () => {} },
+    conflictApi
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.conflictCommand, 'type');
+  assert.match(res.error ?? '', /already exists/);
+  assert.equal(handlers.size, 0);
+  res.dispose();
+
+  // Conflict on replacePreviousChar must roll back already-registered 'type' command
+  const partialApi: KeyCaptureCommandsApi = {
+    registerCommand: (command, callback) => {
+      if (command === 'replacePreviousChar') {
+        throw new Error("command 'replacePreviousChar' already exists");
+      }
+      return api.registerCommand(command, callback);
+    },
+    executeCommand: api.executeCommand
+  };
+
+  const res2 = registerSessionKeyCapture(
+    { shouldIntercept: () => true, onText: () => {} },
+    partialApi
+  );
+  assert.equal(res2.ok, false);
+  assert.equal(res2.conflictCommand, 'replacePreviousChar');
+  assert.equal(handlers.has('type'), false);
+  assert.equal(handlers.size, 0);
+  res2.dispose();
 });

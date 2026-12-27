@@ -60,11 +60,22 @@ export interface KeystrokeOutcome {
   completedLine?: LineCompleteEventData;
 }
 
-function calcCpm(chars: number, durationMs: number): number {
-  if (chars <= 0 || durationMs < 200) {
+/**
+ * Computes CPM matching the measurable inter-key intervals across `lineCount` lines.
+ * Subtracting `lineCount` (when `chars > lineCount`) eliminates the N/(N-1) first-keystroke
+ * inflation across Desktop, VS Code, Overview, and Rank Exams.
+ */
+export function calcEffectiveCpm(chars: number, durationMs: number, lineCount = 1): number {
+  if (!Number.isFinite(chars) || !Number.isFinite(durationMs) || chars <= 0 || durationMs < 200) {
     return 0;
   }
-  return Math.round(((chars * 60000) / durationMs) * 10) / 10;
+  const safeLineCount = Number.isFinite(lineCount) && lineCount > 0 ? Math.floor(lineCount) : 0;
+  const effectiveChars = safeLineCount > 0 && chars > safeLineCount ? chars - safeLineCount : chars;
+  if (effectiveChars <= 0) {
+    return 0;
+  }
+  const cpm = Math.round(((effectiveChars * 60000) / durationMs) * 10) / 10;
+  return Number.isFinite(cpm) && cpm > 0 ? cpm : 0;
 }
 
 export class TypingSession {
@@ -86,10 +97,13 @@ export class TypingSession {
   private lineFinalized = false;
   private lastKeyTs: number | null = null;
   private inBackspaceStreak = false;
+  private justBackspaced = false;
+  private laggedErrorIndices = new Set<number>();
   private lineErrorLags: number[] = [];
 
   private sessionDurationMs = 0;
   private sessionChars = 0;
+  private sessionLineCount = 0;
   private sessionKeystrokes = 0;
   private sessionErrors = 0;
   private sessionCorrected = 0;
@@ -121,11 +135,14 @@ export class TypingSession {
     this.lineFinalized = false;
     this.lastKeyTs = null;
     this.inBackspaceStreak = false;
+    this.justBackspaced = false;
+    this.laggedErrorIndices.clear();
     this.lineErrorLags = [];
   }
 
   public pause(): void {
     this.lastKeyTs = null;
+    this.justBackspaced = false;
   }
 
   public getCurrentItem(): WordbankItem | null {
@@ -150,7 +167,9 @@ export class TypingSession {
     }
     const totalChars = this.lineFinalized ? this.sessionChars : this.sessionChars + currentCorrect;
     const totalMs = this.lineFinalized ? this.sessionDurationMs : this.sessionDurationMs + this.lineActiveMs;
-    return calcCpm(totalChars, totalMs);
+    const activeLineCount =
+      this.sessionLineCount + (!this.lineFinalized && currentCorrect > 0 ? 1 : 0);
+    return calcEffectiveCpm(totalChars, totalMs, activeLineCount);
   }
 
   public handleBackspace(): boolean {
@@ -174,14 +193,19 @@ export class TypingSession {
           break;
         }
       }
-      if (earliestErr !== -1) {
-        this.lineErrorLags.push(this.cursorIndex - earliestErr);
+      if (earliestErr !== -1 && !this.laggedErrorIndices.has(earliestErr)) {
+        this.laggedErrorIndices.add(earliestErr);
+        this.lineErrorLags.push(Math.max(0, this.cursorIndex - 1 - earliestErr));
       }
       this.inBackspaceStreak = true;
     }
     this.cursorIndex--;
+    if (this.states[this.cursorIndex] === 'error') {
+      this.laggedErrorIndices.delete(this.cursorIndex);
+    }
     this.typedChars.pop();
     this.states[this.cursorIndex] = 'pending';
+    this.justBackspaced = true;
     return true;
   }
 
@@ -192,9 +216,45 @@ export class TypingSession {
     if (text.length > MAX_BURST_CHARS || /[\r\n]/.test(text)) {
       return [{ accepted: false, ignored: true, lineCompleted: false }];
     }
+    if (text.length === 1) {
+      return [this.handleInput(text)];
+    }
+
+    const printableChars: string[] = [];
+    for (const ch of text) {
+      const code = ch.charCodeAt(0);
+      if (ch.length === 1 && code >= 0x20 && code <= 0x7e) {
+        printableChars.push(ch);
+      }
+    }
+    const maxUsable =
+      this.item && !this.lineFinalized
+        ? Math.max(0, this.item.targetText.length - this.cursorIndex)
+        : 0;
+    const effectiveCount = Math.min(printableChars.length, maxUsable);
+    const burstNow = this.nowFn();
+    let totalBurstDelta = 0;
+    let hasSpread = false;
+    if (effectiveCount > 0 && this.lastKeyTs !== null) {
+      const delta = Math.max(0, burstNow - this.lastKeyTs);
+      if (delta <= IDLE_PAUSE_THRESHOLD_MS) {
+        totalBurstDelta = delta;
+        hasSpread = true;
+      }
+    }
+    const baseLatency = effectiveCount > 0 ? Math.floor(totalBurstDelta / effectiveCount) : 0;
+    const remLatency = effectiveCount > 0 ? totalBurstDelta % effectiveCount : 0;
+    let validIdx = 0;
+
     const outcomes: KeystrokeOutcome[] = [];
     for (const ch of text) {
-      const outcome = this.handleInput(ch);
+      const isPrintable = ch.length === 1 && ch.charCodeAt(0) >= 0x20 && ch.charCodeAt(0) <= 0x7e;
+      let latencyOverride: number | undefined;
+      if (isPrintable && hasSpread && validIdx < effectiveCount) {
+        latencyOverride = baseLatency + (validIdx < remLatency ? 1 : 0);
+        validIdx++;
+      }
+      const outcome = this.processChar(ch, burstNow, latencyOverride);
       outcomes.push(outcome);
       if (outcome.lineCompleted) {
         break;
@@ -204,6 +264,10 @@ export class TypingSession {
   }
 
   public handleInput(ch: string): KeystrokeOutcome {
+    return this.processChar(ch);
+  }
+
+  private processChar(ch: string, timestampOverride?: number, latencyOverrideMs?: number): KeystrokeOutcome {
     if (!this.item || this.lineFinalized || this.cursorIndex >= this.item.targetText.length) {
       return { accepted: false, ignored: true, lineCompleted: false };
     }
@@ -215,9 +279,12 @@ export class TypingSession {
       return { accepted: false, ignored: true, lineCompleted: false };
     }
 
-    const now = this.nowFn();
+    const now = timestampOverride ?? this.nowFn();
     let latencyMs = 0;
-    if (this.lastKeyTs !== null) {
+    if (latencyOverrideMs !== undefined) {
+      latencyMs = latencyOverrideMs;
+      this.lineActiveMs += latencyMs;
+    } else if (this.lastKeyTs !== null) {
       const delta = Math.max(0, now - this.lastKeyTs);
       if (delta <= IDLE_PAUSE_THRESHOLD_MS) {
         latencyMs = delta;
@@ -226,12 +293,15 @@ export class TypingSession {
     }
     this.lastKeyTs = now;
     this.inBackspaceStreak = false;
+    const suppressBigram = this.justBackspaced;
+    this.justBackspaced = false;
 
     const expected = this.item.targetText[this.cursorIndex];
     const prevExpected = this.cursorIndex > 0 ? this.item.targetText[this.cursorIndex - 1] : null;
     const fingerInfo = getFingerInfo(expected);
-    const bigram = prevExpected !== null ? `${prevExpected}${expected}` : undefined;
+    const bigram = !suppressBigram && prevExpected !== null ? `${prevExpected}${expected}` : undefined;
     const sameFinger =
+      !suppressBigram &&
       prevExpected !== null &&
       prevExpected !== ' ' &&
       expected !== ' ' &&
@@ -273,7 +343,7 @@ export class TypingSession {
         const charCount = this.item.targetText.length;
         const correctedCount = this.missedIndices.size;
         const firstTryCorrect = Math.max(0, charCount - correctedCount);
-        const cpm = calcCpm(charCount, this.lineActiveMs);
+        const cpm = calcEffectiveCpm(charCount, this.lineActiveMs, 1);
         const wpm = Math.round((cpm / 5) * 10) / 10;
         const accuracy = charCount > 0 ? firstTryCorrect / charCount : 1;
         const keystrokeAccuracy = this.lineKeystrokes > 0 ? charCount / this.lineKeystrokes : 1;
@@ -304,6 +374,9 @@ export class TypingSession {
         this.sessionKeystrokes += this.lineKeystrokes;
         this.sessionErrors += this.lineErrors;
         this.sessionCorrected += correctedCount;
+        if (charCount > 0) {
+          this.sessionLineCount += 1;
+        }
 
         // Clear line accumulators so subsequent getLiveCpm() / finishSession() never double-counts
         this.lineKeystrokes = 0;
@@ -373,6 +446,9 @@ export class TypingSession {
       this.sessionErrors += this.lineErrors;
       this.sessionCorrected += partialCorrected;
       this.sessionUnfixedMissed += unfixedMissed;
+      if (partialCorrect > 0) {
+        this.sessionLineCount += 1;
+      }
 
       this.lineKeystrokes = 0;
       this.lineErrors = 0;
@@ -381,7 +457,7 @@ export class TypingSession {
       this.lineFinalized = true;
     }
 
-    const avgCpm = calcCpm(this.sessionChars, this.sessionDurationMs);
+    const avgCpm = calcEffectiveCpm(this.sessionChars, this.sessionDurationMs, this.sessionLineCount);
     const avgWpm = Math.round((avgCpm / 5) * 10) / 10;
     const attemptedDistinct = this.sessionChars + this.sessionUnfixedMissed;
     const firstTry = Math.max(0, this.sessionChars - this.sessionCorrected);

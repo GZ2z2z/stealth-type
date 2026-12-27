@@ -40,6 +40,7 @@ import {
   countUnclaimedProgression,
   countUnclaimedGrowth,
   countUnclaimedAchievements,
+  computeKeyDragScore,
   formatRankLabel,
   formatTodayGrowthResetHint,
   KEY_EFFECT_IDS,
@@ -318,6 +319,12 @@ test('KeyboardHeatmap ANSI layout rows sum to exact 15u and zero-latency keys st
     getKeyHeatTier({ count: 10, err: 0, errRate: 0, lat: 220, hasLatency: true, p50: 220, p90: 310, relRatio: 1.7 }, 'drag'),
     'severe'
   );
+  // Drag score combines both errorRate and relativeLatencyRatio (matching finger dragScore formula)
+  assert.equal(computeKeyDragScore({ errorRate: 0.1, relativeLatencyRatio: 1.5 }), 54);
+  assert.equal(
+    getKeyHeatTier({ count: 10, err: 2, errRate: 0.2, lat: 140, hasLatency: true, p50: 140, p90: 180, relRatio: 1.0 }, 'drag'),
+    'severe'
+  );
 });
 
 test('previewData aligns with all 17 canonical wordbanks and 10 fingers', () => {
@@ -539,21 +546,21 @@ test('key effects require purchase and the selected one survives view reloads', 
 
 test('promotion requires all mixed prompts, RP, speed and accuracy, granting rewards once', () => {
   const p = getPreviewProgression();
-  assert.deepEqual(p.rankLadder.map(t => t.minRp), [0, 10000, 30000, 70000, 150000, 310000, 630000, 1270000]);
+  assert.deepEqual(p.rankLadder.map(t => t.minRp), [0, 5000, 15000, 35000, 80000, 160000, 300000, 500000]);
   assert.equal(p.rank.division, 'I');
   assert.throws(() => getPreviewRankExam('master'));
   const exam = getPreviewRankExam('diamond');
   assert.equal(new Set(exam.bankIds).size, 6);
   const submission = {
     targetTierId: exam.targetTierId,
-    avgCpm: 250,
+    avgCpm: 230,
     accuracy: 0.945,
     keystrokeAccuracy: 0.94,
     linesCompleted: 6,
     durationMs: 80000,
     totalKeystrokes: 340
   };
-  for (const change of [{ linesCompleted: 5 }, { avgCpm: 249 }, { accuracy: 0.944 }]) {
+  for (const change of [{ linesCompleted: 5 }, { avgCpm: 229 }, { accuracy: 0.944 }]) {
     assert.equal(submitPreviewRankExam({ ...submission, ...change }).passed, false);
   }
   const result = submitPreviewRankExam(submission);

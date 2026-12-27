@@ -53,6 +53,9 @@ describe('Wordbank prompt layout', () => {
     assert.equal(promptLayout(vocab), 'vocabulary');
     assert.equal(promptLayout(makeItem('a story; a poem')), 'english');
     assert.equal(promptLayout(makeItem('let value = f(3);')), 'code');
+    const devVocab = makeItem('callback');
+    devVocab.tokens[0].gloss = '回调函数';
+    assert.equal(promptLayout(devVocab, 'en-dev-vocab'), 'code');
     assert.equal(promptLayout(makeItem('123 456')), 'numbers');
     assert.equal(promptLayout(makeItem('f4 j5 ;0'), 'num-ladder'), 'numbers');
     assert.equal(promptLayout(makeItem('[]{}!?')), 'symbols');
@@ -90,8 +93,108 @@ describe('SessionEngine', () => {
     assert.equal(r3.completedLine?.durationMs, 500);
     assert.equal(r3.completedLine?.accuracy, 1);
     assert.equal(r3.completedLine?.keystrokeAccuracy, 1);
-    assert.equal(r3.completedLine?.cpm, 360);
+    // 3 chars spaced 250ms apart = 2 intervals over 500ms = 240 CPM (zero N/(N-1) inflation)
+    assert.equal(r3.completedLine?.cpm, 240);
+    assert.equal(r3.snapshot.rawCpm, 240);
     assert.equal(r3.snapshot.maxStreak, 3);
+
+    // Finalized lines must reject further input or backspace
+    assert.equal(engine.handleBackspace(), null);
+    assert.equal(engine.handleInput('x').ignored, true);
+  });
+
+  it('resets combo & suppresses bigram on Backspace, records 0-based error lag without double counting, and computes strictExamTiming', () => {
+    let now = 50000;
+    const engine = new SessionEngine('en-common', '英文高频', { nowFn: () => now });
+    engine.startLine(makeItem('abcd'), 'line-lag');
+
+    engine.handleInput('a'); // streak 1
+    now += 200;
+    engine.handleInput('x'); // error at idx 1, streak 0
+    now += 200;
+    engine.handleInput('y'); // error at idx 2
+    now += 150;
+    const bs1 = engine.handleBackspace(); // removes 'y' at idx 2, earliestErr=1 -> lag = 3 - 1 - 1 = 1
+    assert.ok(bs1);
+    assert.equal(bs1.comboStreak, 0);
+    assert.equal(bs1.avgErrorLagChars, 1);
+    now += 100;
+    const bs2 = engine.handleBackspace(); // removes 'x' at idx 1, same earliestErr=1 must NOT double-count
+    assert.ok(bs2);
+    assert.equal(bs2.avgErrorLagChars, 1);
+    now += 120;
+    const afterEdit = engine.handleInput('b'); // bigram must be suppressed after Backspace
+    assert.equal(afterEdit.event?.bigram, undefined);
+    assert.equal(afterEdit.event?.sameFinger, false);
+    assert.equal(afterEdit.snapshot.rawCpm > afterEdit.snapshot.liveCpm, true);
+
+    // Strict exam timing keeps wall-clock continuous across pauses and inter-line gaps
+    const examEngine = new SessionEngine('exam-gold', '晋级考', {
+      nowFn: () => now,
+      strictExamTiming: true
+    });
+    examEngine.startLine(makeItem('ab'), 'exam-1');
+    examEngine.handleInput('a');
+    examEngine.pause();
+    now += 12_000;
+    const examDone1 = examEngine.handleInput('b');
+    assert.equal(examDone1.completedLine?.durationMs, 12_000);
+    now += 8_000;
+    examEngine.startLine(makeItem('cd'), 'exam-2');
+    examEngine.handleInput('c');
+    now += 500;
+    examEngine.handleInput('d');
+    const examFinish = examEngine.finishSession();
+    assert.equal(examFinish.summary.durationMs, 20_500);
+    // 4 chars across one continuous exam clock => 3 intervals / 20.5s
+    assert.equal(examFinish.summary.avgCpm, Math.round(((3 * 60000) / 20_500) * 10) / 10);
+  });
+
+  it('computes fixed-duration Sprint CPM and matches uniform 4x20-char @ 620ms = 96.8 CPM', () => {
+    let sprintNow = 0;
+    const sprintEngine = new SessionEngine('en-common', '英文高频', { nowFn: () => sprintNow });
+    sprintEngine.startLine(makeItem('abcdef'), 'sprint-1');
+    for (const ch of 'abcdef') {
+      sprintNow += 500;
+      sprintEngine.handleInput(ch);
+    }
+    const sprintResult = sprintEngine.finishSession({ fixedDurationMs: 15_000 });
+    assert.equal(sprintResult.summary.durationMs, 15_000);
+    assert.equal(sprintResult.endEvent.durationMs, 15_000);
+    assert.equal(sprintResult.summary.avgCpm, 24);
+    assert.equal(sprintResult.endEvent.avgCpm, 24);
+
+    let ms = 0;
+    const uniformEngine = new SessionEngine('test', 'test', { nowFn: () => ms });
+    const text = 'abcdefghijklmnopqrst';
+    for (let i = 0; i < 4; i += 1) {
+      uniformEngine.startLine(makeItem(text), String(i));
+      for (const key of text) {
+        ms += 620;
+        uniformEngine.handleInput(key);
+      }
+    }
+    assert.equal(uniformEngine.finishSession().summary.avgCpm, 96.8);
+
+    // Continuous strictExamTiming 4x20-char @ 620ms: Line 1, Line 2..4, and session avg all match 96.8 CPM
+    let examMs = 0;
+    const continuousExam = new SessionEngine('exam-parity', 'exam-parity', {
+      nowFn: () => examMs,
+      strictExamTiming: true
+    });
+    const lineCpms: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      continuousExam.startLine(makeItem(text), `exam-${i}`);
+      for (const key of text) {
+        examMs += 620;
+        const out = continuousExam.handleInput(key);
+        if (out.completedLine) {
+          lineCpms.push(out.completedLine.cpm);
+        }
+      }
+    }
+    assert.deepEqual(lineCpms, [96.8, 96.8, 96.8, 96.8]);
+    assert.equal(continuousExam.finishSession().summary.avgCpm, 96.8);
   });
 
   it('sets needsBackspace when parked at line end with an unfixed error and flushes on finishSession()', () => {
@@ -174,7 +277,8 @@ describe('SessionEngine', () => {
     assert.equal(fixed.event?.wasCorrected, true);
     // Latency reflects only post-backspace delay (180ms), not the 1380ms combined gap
     assert.equal(fixed.event?.latencyMs, 180);
-    assert.equal(fixed.snapshot.avgErrorLagChars, 1);
+    // Immediate backspace after an error records 0 lag chars (contract.md)
+    assert.equal(fixed.snapshot.avgErrorLagChars, 0);
 
     // Idle > threshold must not inflate duration or latency
     now += IDLE_PAUSE_THRESHOLD_MS + 1000;
@@ -217,7 +321,9 @@ describe('SessionEngine', () => {
     assert.equal(summary.durationMs, 1400);
     // First-try accuracy = (8 - 1) / 8 = 0.875
     assert.equal(summary.accuracy, 0.875);
-    assert.ok(summary.avgCpm > 300);
+    // 2 lines (8 chars - 2 = 6 effective intervals) over 1400ms => 257.1 CPM
+    assert.equal(summary.avgCpm, 257.1);
+    assert.ok(summary.rawCpm > summary.avgCpm);
   });
 });
 

@@ -18,6 +18,7 @@ import {
   Frame,
   Hand,
   Keyboard,
+  Lock,
   Moon,
   Palette,
   Play,
@@ -74,6 +75,53 @@ const CATEGORY_LABEL: Record<RewardCategory, string> = {
   rank_frame: '段位框',
   consumable: '实用道具'
 };
+
+const RANK_TIER_ORDER = [
+  'bronze',
+  'silver',
+  'gold',
+  'platinum',
+  'diamond',
+  'master',
+  'grandmaster',
+  'challenger'
+] as const;
+
+const RANK_TIER_LABELS: Record<string, string> = {
+  bronze: '青铜',
+  silver: '白银',
+  gold: '黄金',
+  platinum: '铂金',
+  diamond: '钻石',
+  master: '大师',
+  grandmaster: '宗师',
+  challenger: '王者'
+};
+
+function formatUnlockRequirement(req: string | null | undefined): string | null {
+  if (!req) return null;
+  if (req.startsWith('rank:')) {
+    const tier = req.slice(5);
+    const label = RANK_TIER_LABELS[tier];
+    return label ? `需达到${label}段位` : req;
+  }
+  return req;
+}
+
+function isUnlockRequirementMet(
+  req: string | null | undefined,
+  currentTierId: string
+): boolean {
+  if (!req) return true;
+  if (req.startsWith('rank:')) {
+    const reqTier = req.slice(5);
+    const reqIdx = RANK_TIER_ORDER.indexOf(reqTier as (typeof RANK_TIER_ORDER)[number]);
+    const curIdx = RANK_TIER_ORDER.indexOf(currentTierId as (typeof RANK_TIER_ORDER)[number]);
+    if (reqIdx === -1) return true;
+    return curIdx >= reqIdx;
+  }
+  return true;
+}
 
 const PREVIEW_KEYS = [
   { code: 'KeyW', label: 'W', tone: 'accent' as KeyEffectTone },
@@ -452,18 +500,28 @@ export function ShopView({
       );
     }
 
+    const reqLabel = formatUnlockRequirement(item.unlockRequirement);
+    const reqMet = isUnlockRequirementMet(item.unlockRequirement, progression.rank.tierId);
+    const blockedByReq = !item.unlocked && !reqMet;
+
     return (
       <button
         type="button"
         className="shopv-btn-buy"
-        disabled={isBusy || !canAfford}
-        title={canAfford ? `消耗 ${item.costCoins} 积分兑换` : '键力积分不足'}
+        disabled={isBusy || !canAfford || blockedByReq}
+        title={
+          blockedByReq
+            ? (reqLabel ?? '暂未满足解锁条件')
+            : canAfford
+              ? `消耗 ${item.costCoins} 积分兑换`
+              : '键力积分不足'
+        }
         onClick={(e) => {
           e.stopPropagation();
           void handlePurchase(item);
         }}
       >
-        {isBusy ? '兑换中…' : `消耗 ${item.costCoins} 积分兑换`}
+        {isBusy ? '兑换中…' : blockedByReq ? (reqLabel ?? '未解锁') : `消耗 ${item.costCoins} 积分兑换`}
       </button>
     );
   };
@@ -840,6 +898,15 @@ export function ShopView({
                           {item.badgeText && (
                             <span className={`shopv-badge-pill rarity-${rarity}`}>
                               {item.badgeText}
+                            </span>
+                          )}
+                          {!item.unlocked && item.unlockRequirement && (
+                            <span
+                              className="shopv-badge-pill"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                            >
+                              <Lock size={10} aria-hidden="true" />
+                              {formatUnlockRequirement(item.unlockRequirement)}
                             </span>
                           )}
                           {isShield && (

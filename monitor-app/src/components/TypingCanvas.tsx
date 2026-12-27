@@ -12,6 +12,11 @@ export interface TypingCanvasProps {
   layout: PromptLayout;
   showPinyin: boolean;
   showGloss?: boolean;
+  dictationMode?: boolean;
+  fontSize?: 'sm' | 'md' | 'lg';
+  caretStyle?: 'underline' | 'bar' | 'block';
+  paceCharIndex?: number | null;
+  flowLevel?: 0 | 1 | 2 | 3;
   errorShakeSeq: number;
   paused: boolean;
   onStageClick: () => void;
@@ -46,10 +51,11 @@ function positionTokens(item: WordbankItem): PositionedToken[] {
 
 function stripToneMarks(s: string): string {
   return s
+    .normalize('NFC')
+    .replace(/[ǖǘǚǜü]/g, 'v')
+    .replace(/[ǕǗǙǛÜ]/g, 'V')
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/ü/g, 'v')
-    .replace(/Ü/g, 'V');
+    .replace(/[\u0300-\u036f]/g, '');
 }
 
 function alignPinyinChars(pinyin: string, keys: string): string[] {
@@ -198,6 +204,7 @@ const ZhStackedLine = memo(function ZhStackedLine({
                 <span className="st-zh-hanzi" aria-hidden="true">␣</span>
                 <span
                   className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}`}
+                  data-char-idx={idx}
                   data-active-cursor={isActive ? 'true' : undefined}
                 >
                   {st === 'error' ? shownWrong : '␣'}
@@ -241,6 +248,7 @@ const ZhStackedLine = memo(function ZhStackedLine({
                       className={`st-zh-pinyin-char state-${st}${isActive ? ' is-cursor' : ''}${
                         st === 'error' ? ` ${shakeClass}` : ''
                       }${!shouldShowPinyin ? ' is-hidden' : ''}`}
+                      data-char-idx={absIdx}
                       data-wrong={wrongBadge}
                       data-active-cursor={isActive ? 'true' : undefined}
                     >
@@ -263,6 +271,7 @@ const MonoLine = memo(function MonoLine({
   typedChars,
   cursorIndex,
   showGloss,
+  dictationMode = false,
   errorShakeSeq
 }: {
   item: WordbankItem;
@@ -270,13 +279,15 @@ const MonoLine = memo(function MonoLine({
   typedChars?: string[];
   cursorIndex: number;
   showGloss: boolean;
+  dictationMode?: boolean;
   errorShakeSeq: number;
 }) {
   const positioned = useMemo(() => positionTokens(item), [item]);
   const shakeClass = errorShakeSeq % 2 === 0 ? 'st-shake-a' : 'st-shake-b';
+  const effectiveShowGloss = showGloss || dictationMode;
   const hasAnyGloss = useMemo(
-    () => showGloss && item.tokens.some((t) => Boolean(t.gloss)),
-    [showGloss, item.tokens]
+    () => effectiveShowGloss && item.tokens.some((t) => Boolean(t.gloss?.trim())),
+    [effectiveShowGloss, item.tokens]
   );
 
   // Group contiguous non-space tokens into soft highlightable words
@@ -319,6 +330,7 @@ const MonoLine = memo(function MonoLine({
                     className={`st-mono-char is-space state-${st}${isActive ? ' is-cursor' : ''}${
                       st === 'error' ? ` ${shakeClass}` : ''
                     }`}
+                    data-char-idx={absIdx}
                     data-active-cursor={isActive ? 'true' : undefined}
                   >
                     {st === 'error' ? wrongChar : isActive ? '␣' : '\u00a0'}
@@ -331,8 +343,9 @@ const MonoLine = memo(function MonoLine({
 
         const wordActive = cursorIndex >= grp.start && cursorIndex < grp.end;
         const wordGloss = hasAnyGloss
-          ? (grp.items.find((p) => p.token.gloss)?.token.gloss ?? '')
+          ? (grp.items.find((p) => Boolean(p.token.gloss?.trim()))?.token.gloss?.trim() ?? '')
           : '';
+        const tokenHasGloss = Boolean(wordGloss);
         const wordChars = grp.items.map((pt) =>
           Array.from(pt.token.keys).map((expectedCh, kOffset) => {
             const absIdx = pt.start + kOffset;
@@ -340,17 +353,24 @@ const MonoLine = memo(function MonoLine({
             const isActive = cursorIndex === absIdx;
             const wrongBadge =
               st === 'error' ? formatWrongBadge(typedChars?.[absIdx]) : undefined;
+            const hideForDictation =
+              dictationMode &&
+              tokenHasGloss &&
+              st === 'pending' &&
+              absIdx > grp.start &&
+              /[A-Za-z]/.test(expectedCh);
 
             return (
               <span
                 key={absIdx}
                 className={`st-mono-char state-${st}${isActive ? ' is-cursor' : ''}${
                   st === 'error' ? ` ${shakeClass}` : ''
-                }`}
+                }${hideForDictation ? ' is-dictated' : ''}`}
+                data-char-idx={absIdx}
                 data-wrong={wrongBadge}
                 data-active-cursor={isActive ? 'true' : undefined}
               >
-                {expectedCh}
+                {hideForDictation ? '_' : expectedCh}
               </span>
             );
           })
@@ -386,6 +406,11 @@ export const TypingCanvas = memo(function TypingCanvas({
   layout,
   showPinyin,
   showGloss = true,
+  dictationMode = false,
+  fontSize = 'md',
+  caretStyle = 'underline',
+  paceCharIndex = null,
+  flowLevel = 0,
   errorShakeSeq,
   paused,
   onStageClick
@@ -398,6 +423,7 @@ export const TypingCanvas = memo(function TypingCanvas({
   const density = length > 62 ? 'dense' : length <= 24 ? 'short' : 'normal';
 
   const caretRef = useRef<HTMLSpanElement>(null);
+  const paceCaretRef = useRef<HTMLSpanElement>(null);
   const placeCursor = useRef<(() => void) | null>(null);
   const hasItems = Boolean(item);
   useLayoutEffect(() => {
@@ -420,12 +446,47 @@ export const TypingCanvas = memo(function TypingCanvas({
       if (cursorIndex === 0) el.scrollTop = 0;
       else if (bottom > el.scrollTop + el.clientHeight - 22) el.scrollTop = bottom - el.clientHeight + 22;
       else if (top < el.scrollTop) el.scrollTop = Math.max(0, top);
-      caret.style.width = Math.max(5, cursor.offsetWidth - 2) + 'px';
-      caret.style.transform = 'translate3d(' + (x + 1) + 'px,' + (bottom - 3) + 'px,0)';
+      if (caretStyle === 'bar') {
+        caret.style.width = '2.5px';
+        caret.style.height = `${Math.max(14, cursor.offsetHeight - 4)}px`;
+        caret.style.transform = `translate3d(${x}px,${y + 2}px,0)`;
+      } else if (caretStyle === 'block') {
+        caret.style.width = `${Math.max(8, cursor.offsetWidth)}px`;
+        caret.style.height = `${Math.max(16, cursor.offsetHeight - 2)}px`;
+        caret.style.transform = `translate3d(${x}px,${y + 1}px,0)`;
+      } else {
+        caret.style.width = `${Math.max(5, cursor.offsetWidth - 2)}px`;
+        caret.style.height = '3px';
+        caret.style.transform = `translate3d(${x + 1}px,${bottom - 3}px,0)`;
+      }
     };
     placeCursor.current = place;
     place();
-  }, [currentIndex, cursorIndex, items, showPinyin, showGloss, paused]);
+  }, [currentIndex, cursorIndex, items, showPinyin, showGloss, dictationMode, fontSize, caretStyle, paused]);
+
+  useLayoutEffect(() => {
+    const el = canvasRef.current;
+    const pace = paceCaretRef.current;
+    if (!el || !pace) return;
+    if (paceCharIndex === null || paceCharIndex < 0 || paused || !item) {
+      pace.hidden = true;
+      return;
+    }
+    const clampedIdx = Math.min(Math.max(0, item.targetText.length - 1), paceCharIndex);
+    const target = el.querySelector<HTMLElement>(`[data-char-idx="${clampedIdx}"]`);
+    if (!target || !el.clientWidth) {
+      pace.hidden = true;
+      return;
+    }
+    let x = 0, y = 0;
+    for (let node: HTMLElement | null = target; node && node !== el; node = node.offsetParent as HTMLElement | null) {
+      x += node.offsetLeft;
+      y += node.offsetTop;
+    }
+    pace.hidden = false;
+    pace.style.height = `${Math.max(14, target.offsetHeight - 4)}px`;
+    pace.style.transform = `translate3d(${x}px,${y + 2}px,0)`;
+  }, [paceCharIndex, currentIndex, items, paused, item, fontSize, showPinyin, showGloss, dictationMode]);
 
   useLayoutEffect(() => {
     const el = canvasRef.current;
@@ -447,22 +508,31 @@ export const TypingCanvas = memo(function TypingCanvas({
 
   const lineProps = { item, charStates, typedChars, cursorIndex, errorShakeSeq };
   return (
-    <div className="st-prompt" data-layout={layout} data-density={density} onClick={onStageClick}>
+    <div
+      className="st-prompt"
+      data-layout={layout}
+      data-density={density}
+      data-font-size={fontSize}
+      data-caret={caretStyle}
+      data-flow={flowLevel > 0 ? String(flowLevel) : undefined}
+      onClick={onStageClick}
+    >
       <div ref={canvasRef} className={`st-canvas${paused ? ' is-paused' : ''}`}
         role="region" aria-label="练习文本区域">
-        <span className="typing-caret" ref={caretRef} aria-hidden="true"/>
+        <span className={`typing-caret is-${caretStyle}`} ref={caretRef} aria-hidden="true"/>
+        <span className="pace-caret" ref={paceCaretRef} hidden aria-hidden="true"/>
         <div className="st-canvas-lines">
           {isZh
             ? <ZhStackedLine key={currentIndex} {...lineProps} showPinyin={showPinyin}/>
-            : <MonoLine key={currentIndex} {...lineProps} showGloss={showGloss}/>}
+            : <MonoLine key={currentIndex} {...lineProps} showGloss={showGloss} dictationMode={dictationMode}/>}
         </div>
       </div>
-      {next && <div className="st-next" aria-label="下一题">
+      {next && !dictationMode && <div className="st-next" aria-label="下一题">
         <span>下一题</span><b>{next.promptText}</b>
       </div>}
       {paused && (
         <div className="st-canvas-pause-cue">
-          <span>点击此处继续输入 · Esc 暂停</span>
+          <span>已暂停 · 直接打字或按 Esc 继续</span>
         </div>
       )}
     </div>

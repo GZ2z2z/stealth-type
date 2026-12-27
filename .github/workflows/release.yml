@@ -161,3 +161,14 @@ jobs:
           [System.IO.File]::WriteAllText($jsonPath, $out, [System.Text.UTF8Encoding]::new($false))
           gh release upload $tag $jsonPath -R $repo --clobber
           Write-Host "Updated latest.json URL -> $directUrl"
+
+      - name: Build and upload sync-server binary
+        if: startsWith(github.ref, 'refs/tags/v') && steps.check_release.outputs.exists != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cargo test --release --manifest-path sync-server/Cargo.toml
+          cargo build --release --manifest-path sync-server/Cargo.toml
+          gh release upload "${{ github.ref_name }}" "sync-server/target/release/stealth-type-server.exe" -R "${{ github.repository }}" --clobber
+          Write-Host "Uploaded stealth-type-server.exe for ${{ github.ref_name }}"

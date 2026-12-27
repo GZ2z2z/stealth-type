@@ -305,6 +305,42 @@ export function pickRandomBank(
   return pool[idx];
 }
 
+interface ShuffleBagState {
+  signature: string;
+  queue: number[];
+}
+
+const shuffleBags = new Map<string, ShuffleBagState>();
+
+export function clearShuffleBags(): void {
+  shuffleBags.clear();
+}
+
+function bankSignature(bank: Wordbank): string {
+  const len = bank.items.length;
+  const first = bank.items[0]?.promptText ?? '';
+  const last = bank.items[len - 1]?.promptText ?? '';
+  return `${len}\0${first}\0${last}`;
+}
+
+function buildShuffledQueue(length: number, lastIndex: number, rng: () => number): number[] {
+  const queue = Array.from({ length }, (_, i) => i);
+  for (let i = queue.length - 1; i > 0; i--) {
+    const j = Math.floor(clampUnitRandom(rng()) * (i + 1));
+    const tmp = queue[i];
+    queue[i] = queue[j];
+    queue[j] = tmp;
+  }
+  // queue is popped from the end, so avoid repeating lastIndex on the very next draw
+  if (queue.length > 1 && queue[queue.length - 1] === lastIndex) {
+    const swapIdx = Math.floor(clampUnitRandom(rng()) * (queue.length - 1));
+    const tmp = queue[queue.length - 1];
+    queue[queue.length - 1] = queue[swapIdx];
+    queue[swapIdx] = tmp;
+  }
+  return queue;
+}
+
 export function pickRandomItem(
   bank: Wordbank,
   lastIndex: number,
@@ -316,9 +352,25 @@ export function pickRandomItem(
   if (bank.items.length === 1) {
     return { item: bank.items[0], index: 0 };
   }
-  let idx = Math.floor(clampUnitRandom(rng()) * bank.items.length);
+  const sig = bankSignature(bank);
+  let bag = shuffleBags.get(bank.id);
+  if (!bag || bag.signature !== sig || bag.queue.length === 0) {
+    bag = {
+      signature: sig,
+      queue: buildShuffledQueue(bank.items.length, lastIndex, rng)
+    };
+    shuffleBags.set(bank.id, bag);
+  }
+  let idx = bag.queue.pop()!;
   if (idx === lastIndex) {
-    idx = (idx + 1) % bank.items.length;
+    if (bag.queue.length > 0) {
+      const alt = bag.queue[0];
+      bag.queue[0] = idx;
+      idx = alt;
+    } else {
+      bag.queue = buildShuffledQueue(bank.items.length, lastIndex, rng);
+      idx = bag.queue.pop()!;
+    }
   }
   return { item: bank.items[idx], index: idx };
 }

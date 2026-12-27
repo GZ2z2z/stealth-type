@@ -112,7 +112,8 @@ struct PushRequest<'a> {
     app_version: &'a str,
     reset_epoch: u64,
     events: &'a [Value],
-    progression: &'a ProgressionSyncState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progression: Option<&'a ProgressionSyncState>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +134,8 @@ struct PushResponse {
 struct ConflictResponse {
     #[serde(default)]
     server_reset_epoch: u64,
+    #[serde(default)]
+    server_growth_started_at: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,6 +162,29 @@ fn default_device_name() -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "StealthType-PC".to_string())
+}
+
+const INSECURE_HTTP_WARNING: &str =
+    "⚠️ 警告：非本机地址使用明文 HTTP 存在令牌与击键泄露风险，建议改用 SSH 隧道或 HTTPS";
+
+pub fn is_insecure_remote_http_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(after_bracket) = host_port.strip_prefix('[') {
+        after_bracket.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return !ip.is_loopback();
+    }
+    true
 }
 
 pub fn normalize_server_url(raw: &str) -> Result<String, String> {
@@ -315,9 +341,18 @@ pub fn update_sync_config(db: &AppDb, input: SyncConfig) -> Result<SyncStatus, S
     };
 
     let next_state = if input.enabled { "idle" } else { "disabled" };
+    let was_enabled = db
+        .get_meta("sync_enabled")?
+        .map(|v| matches!(v.trim(), "true" | "1"))
+        .unwrap_or(false);
     {
         let conn = db.lock_conn()?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        if input.enabled && !was_enabled {
+            // Re-run idempotent backfill on next sync so events practiced while sync was off are caught up.
+            tx.execute("DELETE FROM meta WHERE key = 'sync_backfilled_v1'", [])
+                .map_err(|e| e.to_string())?;
+        }
         let pairs = [
             (
                 "sync_enabled",
@@ -411,6 +446,10 @@ pub fn test_sync_connection(server_url: &str, token: &str) -> Result<SyncTestRes
                 });
             }
             if !trimmed_token.is_empty() && !parsed.authenticated {
+                let mut message = "服务端在线，但访问令牌（Token）校验未通过".to_string();
+                if is_insecure_remote_http_url(&base) {
+                    message.push_str(&format!("（{}）", INSECURE_HTTP_WARNING));
+                }
                 return Ok(SyncTestResult {
                     ok: false,
                     latency_ms,
@@ -418,10 +457,10 @@ pub fn test_sync_connection(server_url: &str, token: &str) -> Result<SyncTestRes
                     devices_count: parsed.devices_count,
                     total_events: parsed.total_events,
                     authenticated: false,
-                    message: "服务端在线，但访问令牌（Token）校验未通过".to_string(),
+                    message,
                 });
             }
-            let message = if parsed.authenticated {
+            let mut message = if parsed.authenticated {
                 format!("连接成功 · 延迟 {} ms", latency_ms)
             } else {
                 format!(
@@ -429,6 +468,9 @@ pub fn test_sync_connection(server_url: &str, token: &str) -> Result<SyncTestRes
                     latency_ms
                 )
             };
+            if is_insecure_remote_http_url(&base) {
+                message.push_str(&format!(" · {}", INSECURE_HTTP_WARNING));
+            }
             Ok(SyncTestResult {
                 ok: true,
                 latency_ms,
@@ -525,9 +567,18 @@ fn backfill_legacy_events(db: &AppDb, data_dir: &Path) -> Result<usize, String> 
         .and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     let epoch = db.get_reset_epoch()?;
     let path = data_dir.join("events.jsonl");
+    let last_pulled_seq = db
+        .get_meta("sync_last_pulled_seq")?
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let compacted_unsynced = db
+        .get_meta("jsonl_compacted_while_unsynced")?
+        .map(|v| v == "1")
+        .unwrap_or(false);
     let mut conn = db.lock_conn()?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let mut added = 0;
+    let now = Local::now().timestamp_millis();
     if offset > 0 && path.try_exists().map_err(|e| e.to_string())? {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut insert = tx.prepare(
@@ -539,7 +590,6 @@ fn backfill_legacy_events(db: &AppDb, data_dir: &Path) -> Result<usize, String> 
              WHEN 'session_end' THEN EXISTS(SELECT 1 FROM sessions WHERE id=?6 AND ended_at IS NOT NULL)
              ELSE 0 END"
         ).map_err(|e| e.to_string())?;
-        let now = Local::now().timestamp_millis();
         let mut reader = BufReader::new(file.take(offset));
         let mut line = Vec::new();
         loop {
@@ -562,6 +612,184 @@ fn backfill_legacy_events(db: &AppDb, data_dir: &Path) -> Result<usize, String> 
             added += insert.execute(params![id, epoch, payload, now, kind, session])
                 .map_err(|e| e.to_string())?;
         }
+    }
+    if compacted_unsynced && last_pulled_seq == 0 {
+        // No remote pulls have ever occurred in this DB, so every local SQLite row belongs
+        // to this device and can safely recover events trimmed by events.jsonl compaction.
+        let mut insert_raw = tx
+            .prepare(
+                "INSERT OR IGNORE INTO sync_outbox(event_id, epoch, payload_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .map_err(|e| e.to_string())?;
+        {
+            let mut s_stmt = tx
+                .prepare(
+                    "SELECT id, started_at, ended_at, duration_ms, bank_id, bank_name, language_id,
+                            total_chars, total_keystrokes, error_count, corrected_count,
+                            avg_cpm, avg_wpm, accuracy, keystroke_accuracy
+                     FROM sessions",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = s_stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, i64>(7)?,
+                        r.get::<_, i64>(8)?,
+                        r.get::<_, i64>(9)?,
+                        r.get::<_, i64>(10)?,
+                        r.get::<_, f64>(11)?,
+                        r.get::<_, f64>(12)?,
+                        r.get::<_, f64>(13)?,
+                        r.get::<_, f64>(14)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows.flatten() {
+                let (sid, started_at, ended_at, duration_ms, bank_id, bank_name, language_id, total_chars, total_keystrokes, error_count, corrected_count, avg_cpm, avg_wpm, accuracy, keystroke_accuracy) = row;
+                let ss_id = format!("bf-ss-{}", sid);
+                let ss = serde_json::json!({
+                    "id": ss_id, "ts": started_at, "sessionId": sid, "epoch": epoch,
+                    "type": "session_start", "bankId": bank_id, "bankName": bank_name,
+                    "languageId": language_id
+                });
+                if let Ok(payload) = serde_json::to_string(&ss) {
+                    added += insert_raw
+                        .execute(params![ss_id, epoch as i64, payload, now])
+                        .map_err(|e| e.to_string())?;
+                }
+                if let Some(end_ts) = ended_at {
+                    let se_id = format!("bf-se-{}", sid);
+                    let se = serde_json::json!({
+                        "id": se_id, "ts": end_ts, "sessionId": sid, "epoch": epoch,
+                        "type": "session_end", "durationMs": duration_ms, "totalChars": total_chars,
+                        "totalKeystrokes": total_keystrokes, "errorCount": error_count,
+                        "correctedCount": corrected_count, "avgCpm": avg_cpm, "avgWpm": avg_wpm,
+                        "accuracy": accuracy, "keystrokeAccuracy": keystroke_accuracy
+                    });
+                    if let Ok(payload) = serde_json::to_string(&se) {
+                        added += insert_raw
+                            .execute(params![se_id, epoch as i64, payload, now])
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+        }
+        {
+            let mut k_stmt = tx
+                .prepare(
+                    "SELECT id, session_id, ts, bank_id, line_id, idx, expected, actual,
+                            correct, was_corrected, finger, shift_finger, possible_shift_miss,
+                            latency_ms, bigram, same_finger, token_text
+                     FROM keystrokes",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = k_stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                        r.get::<_, i64>(8)? != 0,
+                        r.get::<_, i64>(9)? != 0,
+                        r.get::<_, String>(10)?,
+                        r.get::<_, Option<String>>(11)?,
+                        r.get::<_, i64>(12)? != 0,
+                        r.get::<_, i64>(13)?,
+                        r.get::<_, Option<String>>(14)?,
+                        r.get::<_, i64>(15)? != 0,
+                        r.get::<_, Option<String>>(16)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows.flatten() {
+                let (id, sid, ts, bank_id, line_id, idx, exp, act, correct, was_corrected, finger, shift_finger, shift_miss, lat, bigram, same_finger, token_text) = row;
+                let ev = serde_json::json!({
+                    "id": id, "sessionId": sid, "ts": ts, "epoch": epoch, "type": "keystroke",
+                    "bankId": bank_id, "lineId": line_id, "idx": idx,
+                    "expected": exp, "actual": act, "correct": correct,
+                    "wasCorrected": was_corrected, "finger": finger,
+                    "shiftFinger": shift_finger, "possibleShiftMiss": shift_miss,
+                    "latencyMs": lat, "bigram": bigram, "sameFinger": same_finger,
+                    "tokenText": token_text
+                });
+                if let Ok(payload) = serde_json::to_string(&ev) {
+                    added += insert_raw
+                        .execute(params![id, epoch as i64, payload, now])
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        {
+            let mut l_stmt = tx
+                .prepare(
+                    "SELECT id, session_id, ts, bank_id, prompt_text, target_text,
+                            char_count, hanzi_count, total_keystrokes, error_count,
+                            corrected_count, duration_ms, cpm, wpm, accuracy,
+                            keystroke_accuracy, avg_error_lag, line_id
+                     FROM lines",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = l_stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, i64>(6)?,
+                        r.get::<_, i64>(7)?,
+                        r.get::<_, i64>(8)?,
+                        r.get::<_, i64>(9)?,
+                        r.get::<_, i64>(10)?,
+                        r.get::<_, i64>(11)?,
+                        r.get::<_, f64>(12)?,
+                        r.get::<_, f64>(13)?,
+                        r.get::<_, f64>(14)?,
+                        r.get::<_, f64>(15)?,
+                        r.get::<_, f64>(16)?,
+                        r.get::<_, Option<String>>(17)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows.flatten() {
+                let (id, sid, ts, bank_id, prompt_text, target_text, char_count, hanzi_count, total_keystrokes, error_count, corrected_count, duration_ms, cpm, wpm, accuracy, keystroke_accuracy, avg_error_lag, line_id) = row;
+                let ev = serde_json::json!({
+                    "id": id, "sessionId": sid, "ts": ts, "epoch": epoch, "type": "line_complete",
+                    "bankId": bank_id, "lineId": line_id.unwrap_or_else(|| id.clone()),
+                    "promptText": prompt_text, "targetText": target_text,
+                    "charCount": char_count, "hanziCount": hanzi_count,
+                    "totalKeystrokes": total_keystrokes, "errorCount": error_count,
+                    "correctedCount": corrected_count, "durationMs": duration_ms,
+                    "cpm": cpm, "wpm": wpm, "accuracy": accuracy,
+                    "keystrokeAccuracy": keystroke_accuracy, "avgErrorLagChars": avg_error_lag
+                });
+                if let Ok(payload) = serde_json::to_string(&ev) {
+                    added += insert_raw
+                        .execute(params![id, epoch as i64, payload, now])
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        tx.execute(
+            "DELETE FROM meta WHERE key = 'jsonl_compacted_while_unsynced'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
     }
     tx.execute("INSERT OR REPLACE INTO meta(key,value) VALUES ('sync_backfilled_v1','1')", [])
         .map_err(|e| e.to_string())?;
@@ -633,6 +861,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
         let max_seq = batch.last().map(|(seq, _)| *seq);
         let events: Vec<Value> = batch.into_iter().map(|(_, v)| v).collect();
         let sent_len = events.len();
+        let is_last_batch = sent_len < PUSH_BATCH_LIMIT || batch_num + 1 == MAX_PUSH_BATCHES_PER_RUN;
 
         let payload = PushRequest {
             device_id: &config.device_id,
@@ -641,7 +870,11 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
             app_version: env!("CARGO_PKG_VERSION"),
             reset_epoch: local_epoch,
             events: &events,
-            progression: &progression_snapshot,
+            progression: if is_last_batch {
+                Some(&progression_snapshot)
+            } else {
+                None
+            },
         };
 
         let resp = agent
@@ -664,7 +897,20 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 }
                 if let Some(seq) = max_seq {
                     last_pushed_seq = seq;
-                    db.set_meta("sync_last_pushed_seq", &last_pushed_seq.to_string())?;
+                    let conn = db.lock_conn()?;
+                    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                    tx.execute(
+                        "INSERT INTO meta (key, value) VALUES ('sync_last_pushed_seq', ?1)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        params![last_pushed_seq.to_string()],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    tx.execute(
+                        "DELETE FROM sync_outbox WHERE seq <= ?1",
+                        params![last_pushed_seq],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    tx.commit().map_err(|e| e.to_string())?;
                 }
                 if sent_len < PUSH_BATCH_LIMIT {
                     break;
@@ -689,13 +935,20 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     .into_json()
                     .unwrap_or(ConflictResponse {
                         server_reset_epoch: local_epoch + 1,
+                        server_growth_started_at: None,
                     });
                 if conflict.server_reset_epoch > local_epoch {
+                    // Snapshot local DB before clearing so offline unsynced records stay recoverable.
+                    let _ = db.backup_to_dir(data_dir);
                     local_epoch = clear_history_to_epoch(
                         db,
                         data_dir,
                         Some(conflict.server_reset_epoch),
                     )?;
+                    if let Some(srv_started) = conflict.server_growth_started_at.filter(|&v| v > 0)
+                    {
+                        db.set_meta("growth_started_at", &srv_started.to_string())?;
+                    }
                     last_pulled_seq = 0;
                     epoch_realigned = true;
                     break; // Skip pushing stale local events; proceed directly to pull fresh remote state
@@ -765,8 +1018,17 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     .map_err(|e| format!("解析同步拉取响应失败: {}", e))?;
 
                 if parsed.reset_epoch > local_epoch {
+                    let _ = db.backup_to_dir(data_dir);
                     local_epoch =
                         clear_history_to_epoch(db, data_dir, Some(parsed.reset_epoch))?;
+                    if let Some(ref remote_prog) = parsed.progression {
+                        if remote_prog.growth_started_at > 0 {
+                            db.set_meta(
+                                "growth_started_at",
+                                &remote_prog.growth_started_at.to_string(),
+                            )?;
+                        }
+                    }
                     last_pulled_seq = 0;
                     epoch_realigned = true;
                 }
@@ -779,6 +1041,24 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 }
 
                 if let Some(ref remote_prog) = parsed.progression {
+                    if epoch_realigned && remote_prog.growth_coin_credit > 0 {
+                        let local_started = db
+                            .get_meta("growth_started_at")?
+                            .and_then(|v| v.parse::<i64>().ok())
+                            .unwrap_or(0);
+                        if remote_prog.growth_started_at == local_started {
+                            let local_credit = db
+                                .get_meta("growth_coin_credit")?
+                                .and_then(|v| v.parse::<i64>().ok())
+                                .unwrap_or(0);
+                            if remote_prog.growth_coin_credit > local_credit {
+                                db.set_meta(
+                                    "growth_coin_credit",
+                                    &remote_prog.growth_coin_credit.to_string(),
+                                )?;
+                            }
+                        }
+                    }
                     if merge_progression_sync_state(db, remote_prog)? {
                         progression_merged = true;
                     }
@@ -920,6 +1200,7 @@ mod tests {
             "id": id, "sessionId": "s1", "type": "keystroke", "ts": 101, "epoch": epoch
         });
         ingest_events_batch_with_source(&db, &[event("old", 1), event("remote", 1)], false).unwrap();
+        db.set_meta("sync_enabled", "true").unwrap();
         ingest_events_batch_with_source(&db, &[event("recent", 1)], true).unwrap();
         let lines = [event("old", 1), event("old", 1), event("recent", 1),
             event("unknown", 1), event("remote", 0)]
@@ -1184,11 +1465,12 @@ mod tests {
         assert_eq!(ingest_local_events_batch(&db, &dir, &local_ev).unwrap(), 1);
         claim_daily_checkin(&db).unwrap();
         db.lock_conn().unwrap().execute(
-            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'milestone', 10100, 0, 1000)", [],
+            "INSERT INTO claimed_rewards VALUES ('seed:rp', 'exam', 10100, 0, 1000)", [],
         ).unwrap();
         submit_rank_exam(
             &db,
             &RankExamSubmission {
+                exam_id: None,
                 target_tier_id: "silver".to_string(),
                 avg_cpm: 135.0,
                 accuracy: 0.93,
@@ -1196,6 +1478,7 @@ mod tests {
                 total_keystrokes: 200,
                 duration_ms: 88_000,
                 lines_completed: 4,
+                session_id: None,
             },
         )
         .unwrap();
@@ -1210,7 +1493,7 @@ mod tests {
         assert_eq!(r1.status.state, "synced");
         assert_eq!(r1.status.devices.len(), 1);
 
-        // Verify both keystrokes exist locally and sync_outbox STILL has only local-k1 (zero ping-pong!)
+        // Verify both keystrokes exist locally and acknowledged outbox rows were pruned (remote-k1 never entered!)
         {
             let conn = db.lock_conn().unwrap();
             let ks_cnt: i64 = conn
@@ -1220,7 +1503,7 @@ mod tests {
                 .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(ks_cnt, 2);
-            assert_eq!(outbox_cnt, 1);
+            assert_eq!(outbox_cnt, 0);
         }
 
         // Second sync: zero pushes, zero pulls, zero duplicates
@@ -1375,10 +1658,525 @@ mod tests {
             fs::read_to_string(dir.join("reset-epoch")).unwrap().trim(),
             "3"
         );
+        let backups_dir = dir.join("backups");
+        let has_backup = fs::read_dir(&backups_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("db"));
+        assert!(
+            has_backup,
+            "expected recoverable backup snapshot before 409 epoch realignment"
+        );
 
         stop.store(true, Ordering::SeqCst);
         server.unblock();
         let _ = handle.join();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn insecure_remote_http_detection_and_final_batch_progression() {
+        assert!(!is_insecure_remote_http_url("http://127.0.0.1:37890"));
+        assert!(!is_insecure_remote_http_url("http://localhost:37890"));
+        assert!(!is_insecure_remote_http_url("http://[::1]:37890"));
+        assert!(!is_insecure_remote_http_url("https://sync.example.com"));
+        assert!(is_insecure_remote_http_url("http://sync.example.com:37890"));
+        assert!(is_insecure_remote_http_url("http://192.168.1.5:37890"));
+
+        // Re-enabling sync must clear sync_backfilled_v1 so events practiced while disabled are recovered
+        let db = AppDb::open_memory().unwrap();
+        db.set_meta("sync_backfilled_v1", "1").unwrap();
+        db.set_meta("sync_enabled", "false").unwrap();
+        update_sync_config(
+            &db,
+            SyncConfig {
+                enabled: true,
+                server_url: "http://127.0.0.1:37890".to_string(),
+                token: "tok".to_string(),
+                device_id: "pc-1".to_string(),
+                device_name: "PC-1".to_string(),
+                auto_sync_on_complete: true,
+                auto_sync_on_startup: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(db.get_meta("sync_backfilled_v1").unwrap(), None);
+
+        // Multi-batch push (2001 events -> 2 batches) must attach progression ONLY on the final batch
+        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
+        let port = server.server_addr().to_ip().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let prog_flags = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let server_bg = server.clone();
+        let stop_bg = stop.clone();
+        let prog_flags_bg = prog_flags.clone();
+        let handle = thread::spawn(move || {
+            while !stop_bg.load(Ordering::SeqCst) {
+                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Some(r)) => r,
+                    Ok(None) => continue,
+                    Err(_) => break,
+                };
+                let url = req.url().to_string();
+                if req.method() == &Method::Post && url == "/api/v1/sync/push" {
+                    let mut raw = String::new();
+                    req.as_reader().read_to_string(&mut raw).unwrap();
+                    let v: Value = serde_json::from_str(&raw).unwrap();
+                    prog_flags_bg
+                        .lock()
+                        .unwrap()
+                        .push(v.get("progression").is_some_and(|p| !p.is_null()));
+                    let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
+                    let body = json!({
+                        "ok": true, "accepted": cnt, "duplicates": 0,
+                        "serverSeq": cnt, "resetEpoch": 0, "devices": []
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
+                    let body = json!({
+                        "ok": true, "events": [], "nextSeq": 0, "hasMore": false,
+                        "resetEpoch": 0, "progression": null, "devices": []
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                } else {
+                    let body = json!({
+                        "ok": true, "version": "1.2.2", "authenticated": true,
+                        "totalEvents": 0, "devicesCount": 0
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                }
+            }
+        });
+
+        let dir = temp_dir("multibatch");
+        let db2 = AppDb::open_memory().unwrap();
+        update_sync_config(
+            &db2,
+            SyncConfig {
+                enabled: true,
+                server_url: format!("http://127.0.0.1:{}", port),
+                token: "tok".to_string(),
+                device_id: "pc-mb".to_string(),
+                device_name: "MB-PC".to_string(),
+                auto_sync_on_complete: true,
+                auto_sync_on_startup: true,
+            },
+        )
+        .unwrap();
+        {
+            let conn = db2.lock_conn().unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            for n in 0..(PUSH_BATCH_LIMIT + 1) {
+                let id = format!("mb-{}", n);
+                let payload = json!({
+                    "id": id, "ts": 1700000000000i64, "sessionId": "s-mb",
+                    "epoch": 0, "type": "keystroke"
+                })
+                .to_string();
+                tx.execute(
+                    "INSERT INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                     VALUES (?1, 0, ?2, 1700000000000)",
+                    params![id, payload],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let res = sync_now(&db2, &dir).unwrap();
+        assert!(res.ok);
+        assert_eq!(res.pushed, PUSH_BATCH_LIMIT + 1);
+        assert_eq!(*prog_flags.lock().unwrap(), vec![false, true]);
+        let remaining: i64 = db2
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0);
+
+        stop.store(true, Ordering::SeqCst);
+        server.unblock();
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backfill_recovers_from_sqlite_when_compacted_unsynced_without_remote_pulls() {
+        let dir = temp_dir("bf-compact");
+        let db = AppDb::open_memory().unwrap();
+        ingest_events_batch_with_source(
+            &db,
+            &[
+                json!({
+                    "id": "ss-1", "ts": 1000, "sessionId": "s1", "epoch": 0,
+                    "type": "session_start", "bankId": "en-common", "bankName": "英文常用",
+                    "languageId": "stealthtype-studio"
+                }),
+                json!({
+                    "id": "k-1", "ts": 1100, "sessionId": "s1", "epoch": 0,
+                    "type": "keystroke", "bankId": "en-common", "lineId": "l1", "idx": 0,
+                    "expected": "a", "actual": "a", "correct": true, "wasCorrected": false,
+                    "finger": "左1", "shiftFinger": null, "possibleShiftMiss": false,
+                    "latencyMs": 120
+                }),
+            ],
+            false,
+        )
+        .unwrap();
+        db.set_meta("jsonl_compacted_while_unsynced", "1").unwrap();
+        assert_eq!(backfill_legacy_events(&db, &dir).unwrap(), 2); // bf-ss-s1 + k-1
+        assert_eq!(db.get_meta("jsonl_compacted_while_unsynced").unwrap(), None);
+        assert_eq!(backfill_legacy_events(&db, &dir).unwrap(), 0);
+        let batch = read_outbox_batch(&db, 0, 0, 100).unwrap();
+        assert_eq!(batch.len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_history_sync_prevents_resurrection_and_preserves_coin_earnings() {
+        use crate::ingest::clear_history_atomic;
+        use std::collections::HashSet;
+
+        struct ServerState {
+            reset_epoch: u64,
+            events: Vec<(i64, Value)>,
+            seen_ids: HashSet<String>,
+            progression: ProgressionSyncState,
+        }
+
+        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
+        let port = server.server_addr().to_ip().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let st_shared = Arc::new(Mutex::new(ServerState {
+            reset_epoch: 0,
+            events: Vec::new(),
+            seen_ids: HashSet::new(),
+            progression: ProgressionSyncState::default(),
+        }));
+
+        let server_bg = server.clone();
+        let stop_bg = stop.clone();
+        let st_bg = st_shared.clone();
+        let handle = thread::spawn(move || {
+            while !stop_bg.load(Ordering::SeqCst) {
+                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Some(r)) => r,
+                    Ok(None) => continue,
+                    Err(_) => break,
+                };
+                let url = req.url().to_string();
+                if req.method() == &Method::Get && url == "/api/v1/health" {
+                    let st = st_bg.lock().unwrap();
+                    let body = json!({
+                        "ok": true, "version": "1.2.2", "authenticated": true,
+                        "totalEvents": st.events.len(), "devicesCount": 1
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                } else if req.method() == &Method::Post && url == "/api/v1/sync/push" {
+                    let mut raw = String::new();
+                    req.as_reader().read_to_string(&mut raw).unwrap();
+                    let v: Value = serde_json::from_str(&raw).unwrap();
+                    let req_epoch = v["resetEpoch"].as_u64().unwrap_or(0);
+                    let mut st = st_bg.lock().unwrap();
+                    if req_epoch < st.reset_epoch {
+                        let body = json!({
+                            "ok": false,
+                            "error": "epoch_mismatch",
+                            "serverResetEpoch": st.reset_epoch,
+                            "serverGrowthStartedAt": st.progression.growth_started_at
+                        })
+                        .to_string();
+                        let _ = req.respond(
+                            Response::from_string(body).with_status_code(StatusCode(409)),
+                        );
+                        continue;
+                    }
+                    let incoming_prog = v
+                        .get("progression")
+                        .and_then(|p| serde_json::from_value::<ProgressionSyncState>(p.clone()).ok());
+                    if req_epoch > st.reset_epoch {
+                        st.reset_epoch = req_epoch;
+                        st.events.clear();
+                        st.seen_ids.clear();
+                        st.progression.checkins.clear();
+                        st.progression.claimed_rewards.clear();
+                        st.progression.passed_exams.clear();
+                        let has_newer = incoming_prog
+                            .as_ref()
+                            .is_some_and(|p| p.growth_started_at > st.progression.growth_started_at);
+                        if !has_newer {
+                            st.progression.growth_started_at = st
+                                .progression
+                                .growth_started_at
+                                .saturating_add(1)
+                                .max(chrono::Utc::now().timestamp_millis());
+                            st.progression.growth_coin_credit = st
+                                .progression
+                                .unlocked_items
+                                .iter()
+                                .map(|u| u.cost_coins)
+                                .sum();
+                        }
+                    }
+                    let mut accepted = 0usize;
+                    let mut duplicates = 0usize;
+                    if let Some(arr) = v["events"].as_array() {
+                        for ev in arr {
+                            let id = ev["id"].as_str().unwrap_or("").to_string();
+                            if id.is_empty() {
+                                continue;
+                            }
+                            if st.seen_ids.insert(id) {
+                                let seq = (st.events.len() as i64) + 1;
+                                st.events.push((seq, ev.clone()));
+                                accepted += 1;
+                            } else {
+                                duplicates += 1;
+                            }
+                        }
+                    }
+                    if let Some(p) = incoming_prog {
+                        if p.growth_started_at > st.progression.growth_started_at {
+                            st.progression.growth_started_at = p.growth_started_at;
+                            st.progression.growth_coin_credit = p.growth_coin_credit.max(0);
+                            st.progression.checkins.clear();
+                            st.progression.claimed_rewards.clear();
+                            st.progression.passed_exams.clear();
+                        }
+                        if p.growth_started_at >= st.progression.growth_started_at {
+                            for c in p.checkins {
+                                if !st.progression.checkins.iter().any(|x| x.date == c.date) {
+                                    st.progression.checkins.push(c);
+                                }
+                            }
+                            for r in p.claimed_rewards {
+                                if !st
+                                    .progression
+                                    .claimed_rewards
+                                    .iter()
+                                    .any(|x| x.claim_key == r.claim_key)
+                                {
+                                    st.progression.claimed_rewards.push(r);
+                                }
+                            }
+                            for ex in p.passed_exams {
+                                if !st
+                                    .progression
+                                    .passed_exams
+                                    .iter()
+                                    .any(|x| x.target_tier_id == ex.target_tier_id)
+                                {
+                                    st.progression.passed_exams.push(ex);
+                                }
+                            }
+                        }
+                        for u in p.unlocked_items {
+                            if !st
+                                .progression
+                                .unlocked_items
+                                .iter()
+                                .any(|x| x.item_id == u.item_id)
+                            {
+                                st.progression.unlocked_items.push(u);
+                            }
+                        }
+                        for (slot, eq) in p.equipped_items {
+                            let replace = st
+                                .progression
+                                .equipped_items
+                                .get(&slot)
+                                .map(|cur| eq.updated_at > cur.updated_at)
+                                .unwrap_or(true);
+                            if replace {
+                                st.progression.equipped_items.insert(slot, eq);
+                            }
+                        }
+                    }
+                    let body = json!({
+                        "ok": true, "accepted": accepted, "duplicates": duplicates,
+                        "serverSeq": st.events.len(), "resetEpoch": st.reset_epoch, "devices": []
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
+                    let since: i64 = url
+                        .split("since=")
+                        .nth(1)
+                        .and_then(|s| s.split('&').next())
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    let st = st_bg.lock().unwrap();
+                    let slice: Vec<Value> = st
+                        .events
+                        .iter()
+                        .filter(|(seq, _)| *seq > since)
+                        .map(|(_, ev)| ev.clone())
+                        .collect();
+                    let next_seq = st.events.last().map(|(seq, _)| *seq).unwrap_or(since);
+                    let body = json!({
+                        "ok": true, "events": slice, "nextSeq": next_seq, "hasMore": false,
+                        "resetEpoch": st.reset_epoch, "progression": st.progression, "devices": []
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                }
+            }
+        });
+
+        let base_url = format!("http://127.0.0.1:{}", port);
+        let dir_a = temp_dir("r11-a");
+        let db_a = AppDb::open_memory().unwrap();
+        update_sync_config(
+            &db_a,
+            SyncConfig {
+                enabled: true,
+                server_url: base_url.clone(),
+                token: "tok".to_string(),
+                device_id: "dev-a".to_string(),
+                device_name: "PC-A".to_string(),
+                auto_sync_on_complete: true,
+                auto_sync_on_startup: true,
+            },
+        )
+        .unwrap();
+
+        // Seed events, daily check-in, 53 claimed rewards, and 160-coin soft_glow unlock
+        let ev_a = vec![json!({
+            "id": "a-ep0-k1", "ts": 1700000001000i64, "sessionId": "s-a0", "type": "keystroke",
+            "bankId": "num-pure", "lineId": "l-a0", "idx": 0, "expected": "1", "actual": "1",
+            "correct": true, "wasCorrected": false, "finger": "左1", "shiftFinger": null,
+            "possibleShiftMiss": false, "latencyMs": 120
+        })];
+        ingest_local_events_batch(&db_a, &dir_a, &ev_a).unwrap();
+        claim_daily_checkin(&db_a).unwrap();
+        {
+            let conn = db_a.lock_conn().unwrap();
+            for i in 0..53 {
+                conn.execute(
+                    "INSERT INTO claimed_rewards (claim_key, kind, xp_awarded, coins_awarded, claimed_at)
+                     VALUES (?1, 'achievement', 100, 40, ?2)",
+                    params![format!("old:r:{}", i), 1000 + i],
+                )
+                .unwrap();
+            }
+        }
+        assert!(sync_now(&db_a, &dir_a).unwrap().ok);
+
+        // Device B synced at epoch 0 BEFORE Device A bought soft_glow, then went offline
+        // and earned an unsynced event (verifies coin credit adopts properly on realignment).
+        let dir_b = temp_dir("r11-b");
+        let db_b = AppDb::open_memory().unwrap();
+        update_sync_config(
+            &db_b,
+            SyncConfig {
+                enabled: true,
+                server_url: base_url.clone(),
+                token: "tok".to_string(),
+                device_id: "dev-b".to_string(),
+                device_name: "PC-B".to_string(),
+                auto_sync_on_complete: true,
+                auto_sync_on_startup: true,
+            },
+        )
+        .unwrap();
+        assert!(sync_now(&db_b, &dir_b).unwrap().ok);
+        let ev_b_off = vec![json!({
+            "id": "b-off-k1", "ts": 1700000002000i64, "sessionId": "s-b0", "type": "keystroke",
+            "bankId": "num-pure", "lineId": "l-b0", "idx": 0, "expected": "2", "actual": "2",
+            "correct": true, "wasCorrected": false, "finger": "左2", "shiftFinger": null,
+            "possibleShiftMiss": false, "latencyMs": 130
+        })];
+        ingest_local_events_batch(&db_b, &dir_b, &ev_b_off).unwrap();
+
+        // Now Device A unlocks 160-coin soft_glow and syncs
+        {
+            let conn = db_a.lock_conn().unwrap();
+            conn.execute(
+                "INSERT INTO unlocked_items (item_id, category, cost_coins, unlocked_at)
+                 VALUES ('soft_glow', 'key_effect', 160, 1500)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO equipped_items (slot, item_id, updated_at)
+                 VALUES ('key_effect', 'soft_glow', 1500)",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(sync_now(&db_a, &dir_a).unwrap().ok);
+
+        // Device A clears history (epoch 1) -> pushes empty epoch 1 -> pulls back
+        let ep = clear_history_atomic(&db_a, &dir_a).unwrap();
+        assert_eq!(ep, 1);
+        let clear_sync = sync_now(&db_a, &dir_a).unwrap();
+        assert!(clear_sync.ok);
+        assert_eq!(clear_sync.reset_epoch, 1);
+
+        let prog_after_clear = get_progression(&db_a).unwrap();
+        assert_eq!(prog_after_clear.coins, 0);
+        assert!(!prog_after_clear.checked_in_today);
+        assert_eq!(prog_after_clear.total_xp, 0);
+        assert_eq!(prog_after_clear.equipped.key_effect, "soft_glow");
+        assert!(prog_after_clear
+            .rewards
+            .iter()
+            .any(|r| r.id == "soft_glow" && r.unlocked));
+        {
+            let conn = db_a.lock_conn().unwrap();
+            let ks: i64 = conn
+                .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
+                .unwrap();
+            let claims: i64 = conn
+                .query_row("SELECT COUNT(*) FROM claimed_rewards", [], |r| r.get(0))
+                .unwrap();
+            let checkins: i64 = conn
+                .query_row("SELECT COUNT(*) FROM checkins", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(ks, 0);
+            assert_eq!(claims, 0);
+            assert_eq!(checkins, 0);
+        }
+
+        // First post-clear check-in (+20 coins) must immediately yield balance 20 (NOT 0!)
+        let checkin_res = claim_daily_checkin(&db_a).unwrap();
+        assert_eq!(checkin_res.coins_awarded, 20);
+        assert_eq!(checkin_res.progression.coins, 20);
+        assert!(sync_now(&db_a, &dir_a).unwrap().ok);
+
+        // Device B reconnects from epoch 0: gets 409, backs up DB, aligns epoch & growth period,
+        // does NOT resurrect old epoch-0 rewards, and receives Device A's fresh +20 check-in!
+        let sync_b = sync_now(&db_b, &dir_b).unwrap();
+        assert!(sync_b.ok);
+        assert_eq!(sync_b.reset_epoch, 1);
+        let prog_b = get_progression(&db_b).unwrap();
+        assert!(prog_b.checked_in_today);
+        assert_eq!(prog_b.coins, 20);
+        assert_eq!(prog_b.equipped.key_effect, "soft_glow");
+        let b_has_backup = fs::read_dir(dir_b.join("backups"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("db"));
+        assert!(b_has_backup);
+        {
+            let conn = db_b.lock_conn().unwrap();
+            let claims: i64 = conn
+                .query_row("SELECT COUNT(*) FROM claimed_rewards", [], |r| r.get(0))
+                .unwrap();
+            let ks: i64 = conn
+                .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(claims, 0);
+            assert_eq!(ks, 0);
+        }
+
+        stop.store(true, Ordering::SeqCst);
+        server.unblock();
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&dir_a);
+        let _ = fs::remove_dir_all(&dir_b);
     }
 }

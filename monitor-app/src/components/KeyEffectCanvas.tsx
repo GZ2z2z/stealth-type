@@ -13,23 +13,35 @@ export interface KeyEffectCanvasHandle {
 interface KeyEffectCanvasProps {
   effect: KeyEffectId;
   theme?: 'light' | 'dark';
+  intensity?: number;
+  cpm?: number;
+  flowLevel?: number;
   className?: string;
 }
 
 const MAX_PARTICLES = 280;
 
 export const KeyEffectCanvas = forwardRef<KeyEffectCanvasHandle, KeyEffectCanvasProps>(
-  function KeyEffectCanvas({ effect, theme = 'light', className }, ref) {
+  function KeyEffectCanvas(
+    { effect, theme = 'light', intensity = 0.85, cpm = 0, flowLevel = 0, className },
+    ref
+  ) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const particlesRef = useRef<FxParticle[]>([]);
     const rafRef = useRef<number | null>(null);
     const lastTimeRef = useRef<number>(0);
     const effectRef = useRef<KeyEffectId>(effect);
     const themeRef = useRef<'light' | 'dark'>(theme);
+    const intensityRef = useRef<number>(intensity);
+    const cpmRef = useRef<number>(cpm);
+    const flowLevelRef = useRef<number>(flowLevel);
     const reducedMotionRef = useRef(false);
 
     effectRef.current = effect;
     themeRef.current = theme;
+    intensityRef.current = Math.min(1, Math.max(0.3, intensity));
+    cpmRef.current = cpm;
+    flowLevelRef.current = flowLevel;
 
     useEffect(() => {
       if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -137,8 +149,21 @@ export const KeyEffectCanvas = forwardRef<KeyEffectCanvasHandle, KeyEffectCanvas
           }
           const spawned = spawnEffect(activeEffect, x, y, tone, themeRef.current);
           if (spawned.length === 0) return;
+          const speedAttenuation =
+            cpmRef.current > 450
+              ? Math.max(0.45, 1 - (cpmRef.current - 450) / 550)
+              : 1;
+          const flowBoost = 1 + Math.min(3, Math.max(0, flowLevelRef.current)) * 0.06;
+          const alphaScale = Math.min(0.92, intensityRef.current * speedAttenuation * flowBoost);
+          for (const p of spawned) {
+            p.alpha *= alphaScale;
+          }
+          const keepCount =
+            intensityRef.current < 0.65
+              ? Math.max(1, Math.ceil(spawned.length * intensityRef.current))
+              : spawned.length;
           const pool = particlesRef.current;
-          pool.push(...spawned);
+          pool.push(...spawned.slice(0, keepCount));
           if (pool.length > MAX_PARTICLES) {
             pool.splice(0, pool.length - MAX_PARTICLES);
           }
@@ -159,7 +184,8 @@ export const KeyEffectCanvas = forwardRef<KeyEffectCanvasHandle, KeyEffectCanvas
           width: '100%',
           height: '100%',
           pointerEvents: 'none',
-          zIndex: 8
+          zIndex: 6,
+          opacity: Math.min(0.88, Math.max(0.28, intensity))
         }}
       />
     );

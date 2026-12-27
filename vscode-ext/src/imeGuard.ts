@@ -29,11 +29,13 @@ export interface ImeGuardOptions {
   restartCooldownMs?: number;
   disposeGraceMs?: number;
   nowFn?: () => number;
+  onDisabled?: (reason: string) => void;
 }
 
-const PS_IME_SCRIPT = String.raw`
+export const PS_IME_SCRIPT = String.raw`
 $ErrorActionPreference = 'SilentlyContinue'
-Add-Type -TypeDefinition @"
+try {
+Add-Type -ErrorAction Stop -TypeDefinition @"
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -47,6 +49,8 @@ public static class StealthImeHelper {
   const int IMC_GETOPENSTATUS = 0x0005;
   const int IMC_SETOPENSTATUS = 0x0006;
   const uint TH32CS_SNAPPROCESS = 0x00000002;
+  const uint SMTO_ABORTIFHUNG = 0x0002;
+  const uint IME_MSG_TIMEOUT_MS = 120;
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   struct PROCESSENTRY32W {
@@ -63,17 +67,35 @@ public static class StealthImeHelper {
     public string szExeFile;
   }
 
+  sealed class SavedWindowState {
+    public IntPtr Hkl = IntPtr.Zero;
+    public IntPtr ImeWnd = IntPtr.Zero;
+    public IntPtr ImeOpen = IntPtr.Zero;
+    public IntPtr ImeConv = IntPtr.Zero;
+    public bool HasImeState = false;
+  }
+
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool Process32FirstW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool Process32NextW(IntPtr hSnapshot, ref PROCESSENTRY32W lppe);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr hObject);
 
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint idThread);
   [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int nBuff, IntPtr[] lpList);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-  [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll", SetLastError = true)]
+  static extern IntPtr SendMessageTimeoutW(
+    IntPtr hWnd,
+    uint msg,
+    IntPtr wParam,
+    IntPtr lParam,
+    uint fuFlags,
+    uint uTimeout,
+    out IntPtr lpdwResult
+  );
   [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hWnd);
 
   static readonly HashSet<uint> ancestorPids = new HashSet<uint>();
@@ -88,12 +110,23 @@ public static class StealthImeHelper {
     "Trae"
   };
 
-  static IntPtr savedHwnd = IntPtr.Zero;
-  static IntPtr savedHkl = IntPtr.Zero;
-  static IntPtr savedImeWnd = IntPtr.Zero;
-  static IntPtr savedImeOpen = IntPtr.Zero;
-  static IntPtr savedImeConv = IntPtr.Zero;
-  static bool savedImeState = false;
+  static readonly Dictionary<IntPtr, SavedWindowState> savedWindows = new Dictionary<IntPtr, SavedWindowState>();
+
+  static bool TrySendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, out IntPtr result) {
+    result = IntPtr.Zero;
+    if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    IntPtr ok = SendMessageTimeoutW(hWnd, msg, wParam, lParam, SMTO_ABORTIFHUNG, IME_MSG_TIMEOUT_MS, out result);
+    return ok != IntPtr.Zero;
+  }
+
+  static void PruneDeadWindows() {
+    if (savedWindows.Count <= 8) return;
+    var dead = new List<IntPtr>();
+    foreach (var kv in savedWindows) {
+      if (!IsWindow(kv.Key)) dead.Add(kv.Key);
+    }
+    foreach (var h in dead) savedWindows.Remove(h);
+  }
 
   public static void InitHostAncestors(int hostPid) {
     if (hostPid <= 0) return;
@@ -165,18 +198,24 @@ public static class StealthImeHelper {
 
   public static void EnterEnglish() {
     IntPtr fg = GetForegroundWindow();
-    if (!IsHostEditor(fg)) return;
+    if (!IsHostEditor(fg) || !IsWindow(fg)) return;
+    PruneDeadWindows();
     uint pid;
     uint tid = GetWindowThreadProcessId(fg, out pid);
     IntPtr cur = GetKeyboardLayout(tid);
     long curLang = cur.ToInt64() & 0xFFFF;
 
+    SavedWindowState state;
+    if (!savedWindows.TryGetValue(fg, out state)) {
+      state = new SavedWindowState();
+    }
+
     IntPtr enHkl = FindEnglishHkl();
     if (enHkl != IntPtr.Zero) {
       if (curLang != 0x0409) {
-        if (savedHkl == IntPtr.Zero) {
-          savedHwnd = fg;
-          savedHkl = cur;
+        if (state.Hkl == IntPtr.Zero) {
+          state.Hkl = cur;
+          savedWindows[fg] = state;
         }
         PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, enHkl);
       }
@@ -185,36 +224,47 @@ public static class StealthImeHelper {
 
     // Fallback when US English keyboard is not installed: save and close IME open/conversion status
     IntPtr imeWnd = ImmGetDefaultIMEWnd(fg);
-    if (imeWnd != IntPtr.Zero) {
-      if (!savedImeState) {
-        savedImeWnd = imeWnd;
-        savedImeOpen = SendMessageW(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETOPENSTATUS, IntPtr.Zero);
-        savedImeConv = SendMessageW(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero);
-        savedImeState = true;
+    if (imeWnd != IntPtr.Zero && IsWindow(imeWnd)) {
+      IntPtr ignored;
+      if (!state.HasImeState) {
+        IntPtr curOpen;
+        IntPtr curConv;
+        if (TrySendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETOPENSTATUS, IntPtr.Zero, out curOpen) &&
+            TrySendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_GETCONVERSIONMODE, IntPtr.Zero, out curConv)) {
+          state.ImeWnd = imeWnd;
+          state.ImeOpen = curOpen;
+          state.ImeConv = curConv;
+          state.HasImeState = true;
+          savedWindows[fg] = state;
+        }
       }
-      SendMessageW(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, IntPtr.Zero);
-      SendMessageW(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, IntPtr.Zero);
+      TrySendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, IntPtr.Zero, out ignored);
+      TrySendMessageTimeout(imeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, IntPtr.Zero, out ignored);
     }
   }
 
   public static void Restore() {
-    if (savedHwnd != IntPtr.Zero && savedHkl != IntPtr.Zero) {
-      PostMessageW(savedHwnd, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, savedHkl);
+    IntPtr ignored;
+    foreach (var kv in savedWindows) {
+      IntPtr hwnd = kv.Key;
+      SavedWindowState state = kv.Value;
+      if (hwnd != IntPtr.Zero && IsWindow(hwnd) && state.Hkl != IntPtr.Zero) {
+        PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, state.Hkl);
+      }
+      if (state.HasImeState && state.ImeWnd != IntPtr.Zero && IsWindow(state.ImeWnd)) {
+        TrySendMessageTimeout(state.ImeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, state.ImeConv, out ignored);
+        TrySendMessageTimeout(state.ImeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, state.ImeOpen, out ignored);
+      }
     }
-    savedHwnd = IntPtr.Zero;
-    savedHkl = IntPtr.Zero;
-
-    if (savedImeState && savedImeWnd != IntPtr.Zero) {
-      SendMessageW(savedImeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETCONVERSIONMODE, savedImeConv);
-      SendMessageW(savedImeWnd, WM_IME_CONTROL, (IntPtr)IMC_SETOPENSTATUS, savedImeOpen);
-    }
-    savedImeWnd = IntPtr.Zero;
-    savedImeOpen = IntPtr.Zero;
-    savedImeConv = IntPtr.Zero;
-    savedImeState = false;
+    savedWindows.Clear();
   }
 }
 "@
+} catch {
+  [Console]::Out.WriteLine("ERROR:" + $_.Exception.Message)
+  [Console]::Out.Flush()
+  exit 1
+}
 $hostPid = 0
 [int]::TryParse($env:STEALTH_HOST_PID, [ref]$hostPid) | Out-Null
 [StealthImeHelper]::InitHostAncestors($hostPid)
@@ -245,6 +295,7 @@ export class WindowsImeGuard {
   private readonly restartCooldownMs: number;
   private readonly disposeGraceMs: number;
   private readonly nowFn: () => number;
+  private readonly onDisabled?: (reason: string) => void;
 
   private proc: ImeGuardProcess | null = null;
   private ready = false;
@@ -254,6 +305,7 @@ export class WindowsImeGuard {
   private consecutiveFailures = 0;
   private cooldownUntil = 0;
   private disabled = false;
+  private notifiedDisabled = false;
   private disposed = false;
   private stdoutBuf = '';
 
@@ -265,6 +317,15 @@ export class WindowsImeGuard {
     this.restartCooldownMs = options.restartCooldownMs ?? 5000;
     this.disposeGraceMs = options.disposeGraceMs ?? 400;
     this.nowFn = options.nowFn ?? (() => Date.now());
+    this.onDisabled = options.onDisabled;
+  }
+
+  private disableWithReason(reason: string): void {
+    this.disabled = true;
+    if (!this.notifiedDisabled) {
+      this.notifiedDisabled = true;
+      this.onDisabled?.(reason);
+    }
   }
 
   public isDisabled(): boolean {
@@ -316,6 +377,21 @@ export class WindowsImeGuard {
           return;
         }
         this.stdoutBuf += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        if (!this.ready && this.stdoutBuf.includes('ERROR:')) {
+          const errMatch = this.stdoutBuf.match(/ERROR:([^\r\n]*)/);
+          const reason = errMatch?.[1]?.trim() || 'PowerShell IME helper initialization failed';
+          this.stdoutBuf = '';
+          this.proc = null;
+          this.ready = false;
+          this.sentMode = 'RESTORE';
+          this.disableWithReason(reason);
+          try {
+            child.kill();
+          } catch {
+            // ignore
+          }
+          return;
+        }
         if (!this.ready && this.stdoutBuf.includes('READY')) {
           this.ready = true;
           this.everReady = true;
@@ -338,12 +414,12 @@ export class WindowsImeGuard {
         this.proc = null;
         this.ready = false;
         this.sentMode = 'RESTORE';
-        if (this.disposed) {
+        if (this.disposed || this.disabled) {
           return;
         }
         this.consecutiveFailures++;
         if (!this.everReady && this.consecutiveFailures >= this.maxConsecutiveFailures) {
-          this.disabled = true;
+          this.disableWithReason('PowerShell IME helper exited before READY');
           return;
         }
         const backoff = this.restartCooldownMs * Math.pow(2, Math.min(this.consecutiveFailures - 1, 4));
@@ -353,10 +429,10 @@ export class WindowsImeGuard {
       child.on('exit', handleAbnormalStop);
       child.on('error', handleAbnormalStop);
       return child;
-    } catch {
+    } catch (err) {
       this.consecutiveFailures++;
       if (!this.everReady && this.consecutiveFailures >= this.maxConsecutiveFailures) {
-        this.disabled = true;
+        this.disableWithReason(err instanceof Error ? err.message : String(err));
       } else {
         this.cooldownUntil = this.nowFn() + this.restartCooldownMs;
       }

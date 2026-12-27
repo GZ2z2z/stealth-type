@@ -373,9 +373,14 @@ export function getPreviewWordbankOverview(): WordbankOverview {
   };
 }
 
-export function getPreviewSessions(): SessionSummaryRow[] {
+export function getPreviewSessions(
+  limit = 50,
+  offset = 0,
+  source?: 'desktop' | 'vscode',
+  bankId?: string
+): SessionSummaryRow[] {
   const now = Date.now();
-  return [
+  const rows: SessionSummaryRow[] = [
     {
       id: 'preview-s1',
       startedAt: now - 1_800_000,
@@ -419,6 +424,13 @@ export function getPreviewSessions(): SessionSummaryRow[] {
       ikiP90Ms: 312
     }
   ];
+  const filtered = rows.filter((r) => {
+    if (source === 'desktop' && r.languageId !== 'stealthtype-studio') return false;
+    if (source === 'vscode' && r.languageId === 'stealthtype-studio') return false;
+    if (bankId && r.bankId !== bankId) return false;
+    return true;
+  });
+  return filtered.slice(Math.max(0, offset), Math.max(0, offset) + Math.max(0, limit));
 }
 
 // Interactive stateful browser-preview progression & sync stores so Playwright & dev testing
@@ -449,7 +461,7 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'silver',
     name: '白银',
     title: '盲打初成',
-    minRp: 10000,
+    minRp: 5000,
     colorToken: 'slate',
     hasDivisions: true,
     exam: {
@@ -465,7 +477,7 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'gold',
     name: '黄金',
     title: '十指律动',
-    minRp: 30000,
+    minRp: 15000,
     colorToken: 'amber',
     hasDivisions: true,
     exam: {
@@ -481,12 +493,12 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'platinum',
     name: '铂金',
     title: '全域行者',
-    minRp: 70000,
+    minRp: 35000,
     colorToken: 'teal',
     hasDivisions: true,
     exam: {
       bankIds: ['zh-common', 'en-tech', 'right-shift', 'left-shift', 'numbers-symbols', 'mixed-all'],
-      minCpm: 190,
+      minCpm: 185,
       minAccuracy: 0.93,
       xpReward: 360,
       coinReward: 160,
@@ -497,64 +509,64 @@ const PREVIEW_RANK_TIERS: readonly PreviewTierSpec[] = [
     tierId: 'diamond',
     name: '钻石',
     title: '稳健熟手',
-    minRp: 150000,
+    minRp: 80000,
     colorToken: 'blue',
     hasDivisions: true,
     exam: {
       bankIds: ['zh-tech', 'en-common', 'zh-literature', 'sym-pure', 'punct-zh-en', 'mixed-all'],
-      minCpm: 250,
+      minCpm: 230,
       minAccuracy: 0.945,
       xpReward: 500,
       coinReward: 220,
-      description: '日常打字目标（≈50 WPM），覆盖中英技术、诗词与全符号'
+      description: '日常打字目标（≈46 WPM），覆盖中英技术、诗词与全符号'
     }
   },
   {
     tierId: 'master',
     name: '大师',
     title: '疾风高手',
-    minRp: 310000,
+    minRp: 160000,
     colorToken: 'orange',
     hasDivisions: true,
     exam: {
       bankIds: ['zh-tech', 'en-tech', 'num-pure', 'sym-pure', 'right-shift', 'left-shift', 'zh-literature', 'mixed-all'],
-      minCpm: 330,
-      minAccuracy: 0.96,
+      minCpm: 290,
+      minAccuracy: 0.955,
       xpReward: 750,
       coinReward: 320,
-      description: '进阶高速精准盲打标准（≈66 WPM），8 题全域高压综合测试'
+      description: '进阶高速精准盲打标准（≈58 WPM），8 题全域高压综合测试'
     }
   },
   {
     tierId: 'grandmaster',
     name: '宗师',
     title: '无影宗师',
-    minRp: 630000,
+    minRp: 300000,
     colorToken: 'orange',
     hasDivisions: true,
     exam: {
       bankIds: ['zh-literature', 'en-tech', 'pinky-symbols', 'num-ladder', 'right-shift', 'left-shift', 'numbers-symbols', 'mixed-all'],
-      minCpm: 430,
-      minAccuracy: 0.97,
+      minCpm: 360,
+      minAccuracy: 0.965,
       xpReward: 1200,
       coinReward: 500,
-      description: '高手级极速盲打标准（≈86 WPM），8 题高难综合考验'
+      description: '高手级极速盲打标准（≈72 WPM），8 题高难综合考验'
     }
   },
   {
     tierId: 'challenger',
     name: '王者',
     title: '键道王者',
-    minRp: 1270000,
+    minRp: 500000,
     colorToken: 'gold',
     hasDivisions: false,
     exam: {
       bankIds: ['zh-tech', 'en-tech', 'zh-literature', 'en-common', 'num-pure', 'sym-pure', 'right-shift', 'left-shift', 'numbers-symbols', 'mixed-all'],
-      minCpm: 560,
-      minAccuracy: 0.98,
+      minCpm: 450,
+      minAccuracy: 0.975,
       xpReward: 2500,
       coinReward: 1000,
-      description: '顶尖综合速度目标（≈112 WPM），10 题多词库考核'
+      description: '顶尖综合速度目标（≈90 WPM），10 题多词库考核'
     }
   }
 ];
@@ -565,10 +577,11 @@ function bankLabelFor(bankId: string): string {
 
 function recomputePreviewDerived(prog: ProgressionOverview): void {
   const passedMap = new Map(prog.passedExams.map((e) => [e.targetTierId, e]));
+  const rp = prog.rank.rp;
   let currentIdx = 0;
   for (let i = 1; i < PREVIEW_RANK_TIERS.length; i += 1) {
     const t = PREVIEW_RANK_TIERS[i];
-    if (prog.totalXp >= t.minRp && passedMap.has(t.tierId)) {
+    if (rp >= t.minRp && passedMap.has(t.tierId)) {
       currentIdx = i;
     } else {
       break;
@@ -580,13 +593,14 @@ function recomputePreviewDerived(prog: ProgressionOverview): void {
   let division = '';
   let progress = 1;
   let nextTierRp = cur.minRp;
+  let blockedByExam = false;
   if (next) {
     nextTierRp = next.minRp;
     const span = Math.max(1, next.minRp - cur.minRp);
-    const blocked = prog.totalXp >= next.minRp && !passedMap.has(next.tierId);
-    progress = blocked ? 1 : Math.min(1, Math.max(0, (prog.totalXp - cur.minRp) / span));
+    blockedByExam = rp >= next.minRp && !passedMap.has(next.tierId);
+    progress = blockedByExam ? 1 : Math.min(1, Math.max(0, (rp - cur.minRp) / span));
     if (cur.hasDivisions) {
-      division = blocked || progress >= 2 / 3 ? 'I' : progress >= 1 / 3 ? 'II' : 'III';
+      division = blockedByExam || progress >= 2 / 3 ? 'I' : progress >= 1 / 3 ? 'II' : 'III';
     }
   }
 
@@ -595,10 +609,11 @@ function recomputePreviewDerived(prog: ProgressionOverview): void {
     tierName: cur.name,
     division,
     title: cur.title,
-    rp: prog.totalXp,
+    rp,
     nextTierRp,
     progress,
-    colorToken: cur.colorToken
+    colorToken: cur.colorToken,
+    blockedByExam
   };
 
   prog.rankLadder = PREVIEW_RANK_TIERS.map((t, i) => ({
@@ -612,13 +627,13 @@ function recomputePreviewDerived(prog: ProgressionOverview): void {
 
   if (next && next.exam) {
     const rec = passedMap.get(next.tierId);
-    const eligible = prog.totalXp >= next.minRp;
+    const eligible = rp >= next.minRp;
     const examSummary: RankExamSummary = {
       targetTierId: next.tierId,
       targetTierName: next.name,
       targetTitle: next.title,
       requiredRp: next.minRp,
-      currentRp: prog.totalXp,
+      currentRp: rp,
       minCpm: next.exam.minCpm,
       minAccuracy: next.exam.minAccuracy,
       lineCount: next.exam.bankIds.length,
@@ -649,7 +664,7 @@ function recomputePreviewDerived(prog: ProgressionOverview): void {
 function createInitialPreviewProgression(): ProgressionOverview {
   const now = Date.now();
   const prog: ProgressionOverview = {
-    totalXp: 155000,
+    totalXp: 85000,
     level: 28,
     levelXp: 420,
     levelNextXp: 650,
@@ -673,8 +688,8 @@ function createInitialPreviewProgression(): ProgressionOverview {
       tierName: '铂金',
       division: 'I',
       title: '全域行者',
-      rp: 121200,
-      nextTierRp: 120000,
+      rp: 85000,
+      nextTierRp: 80000,
       progress: 1,
       colorToken: 'teal'
     },
@@ -735,8 +750,8 @@ function createInitialPreviewProgression(): ProgressionOverview {
         id: 'daily_weak',
         claimKey: `daily_weak:${isoDateOffset(0)}`,
         scope: 'daily',
-        title: '弱项专项突破',
-        description: '在「强化弱项」或专项词库完成 3 行训练',
+        title: '弱项定向攻坚',
+        description: '今日在「强化弱项」或专项指法词库完成 3 行',
         current: 1,
         target: 3,
         unit: '行',
@@ -745,6 +760,36 @@ function createInitialPreviewProgression(): ProgressionOverview {
         completed: false,
         claimed: false,
         targetBankId: 'weak-drill'
+      },
+      {
+        id: 'daily_speed',
+        claimKey: `daily_speed:${isoDateOffset(0)}`,
+        scope: 'daily',
+        title: '疾风冲刺',
+        description: '今日至少完成 1 行速度 ≥ 180 CPM 的练习',
+        current: 1,
+        target: 1,
+        unit: '行',
+        xpReward: 75,
+        coinReward: 30,
+        completed: true,
+        claimed: false,
+        targetBankId: null
+      },
+      {
+        id: 'daily_variety',
+        claimKey: `daily_variety:${isoDateOffset(0)}`,
+        scope: 'daily',
+        title: '多元词库热身',
+        description: '今日体验至少 2 套不同词库（词池/诗词/名言/代码等）',
+        current: 1,
+        target: 2,
+        unit: '套',
+        xpReward: 80,
+        coinReward: 35,
+        completed: false,
+        claimed: false,
+        targetBankId: 'full-benchmark'
       }
     ],
     weeklyQuests: [
@@ -752,8 +797,8 @@ function createInitialPreviewProgression(): ProgressionOverview {
         id: 'weekly_days',
         claimKey: 'weekly_days:2026-W52',
         scope: 'weekly',
-        title: '每周坚持 5 天',
-        description: '本周累计至少 5 天保持练习或打卡',
+        title: '本周坚持五日',
+        description: '本自然周累计练习或打卡满 5 天',
         current: 5,
         target: 5,
         unit: '天',
@@ -768,7 +813,7 @@ function createInitialPreviewProgression(): ProgressionOverview {
         claimKey: 'weekly_keys:2026-W52',
         scope: 'weekly',
         title: '本周万键冲刺',
-        description: '本周累计击键达到 10,000 次',
+        description: '本自然周累计完成 10,000 次击键',
         current: 7640,
         target: 10000,
         unit: '键',
@@ -782,8 +827,8 @@ function createInitialPreviewProgression(): ProgressionOverview {
         id: 'weekly_banks',
         claimKey: 'weekly_banks:2026-W52',
         scope: 'weekly',
-        title: '多词库巡航',
-        description: '本周练习至少 4 个不同词库',
+        title: '多维词库巡礼',
+        description: '本自然周体验至少 4 套不同词库',
         current: 3,
         target: 4,
         unit: '套',
@@ -792,24 +837,56 @@ function createInitialPreviewProgression(): ProgressionOverview {
         completed: false,
         claimed: false,
         targetBankId: 'mixed-all'
+      },
+      {
+        id: 'weekly_perfect',
+        claimKey: 'weekly_perfect:2026-W52',
+        scope: 'weekly',
+        title: '本周精准连击',
+        description: '本自然周累计完成 5 行一次准确率 ≥ 98% 的练习',
+        current: 4,
+        target: 5,
+        unit: '行',
+        xpReward: 240,
+        coinReward: 95,
+        completed: false,
+        claimed: false,
+        targetBankId: null
+      },
+      {
+        id: 'weekly_lines',
+        claimKey: 'weekly_lines:2026-W52',
+        scope: 'weekly',
+        title: '本周五十行',
+        description: '本自然周累计完成 50 行练习',
+        current: 34,
+        target: 50,
+        unit: '行',
+        xpReward: 280,
+        coinReward: 115,
+        completed: false,
+        claimed: false,
+        targetBankId: null
       }
     ],
     milestones: [
-      { id: 'ms_keys_1k', claimKey: 'milestone:ms_keys_1k', title: '千键启程', description: '累计击键 1,000 次', current: 48920, target: 1000, unit: '键', xpReward: 80, coinReward: 40, unlocked: true, claimed: true },
-      { id: 'ms_keys_10k', claimKey: 'milestone:ms_keys_10k', title: '万键成势', description: '累计击键 10,000 次', current: 48920, target: 10000, unit: '键', xpReward: 180, coinReward: 90, unlocked: true, claimed: true },
-      { id: 'ms_keys_25k', claimKey: 'milestone:ms_keys_25k', title: '指尖熟稔', description: '累计击键 25,000 次', current: 48920, target: 25000, unit: '键', xpReward: 260, coinReward: 120, unlocked: true, claimed: false },
-      { id: 'ms_keys_50k', claimKey: 'milestone:ms_keys_50k', title: '五万里程', description: '累计击键 50,000 次', current: 48920, target: 50000, unit: '键', xpReward: 380, coinReward: 180, unlocked: false, claimed: false },
-      { id: 'ms_keys_100k', claimKey: 'milestone:ms_keys_100k', title: '十万键盘侠', description: '累计击键 100,000 次', current: 48920, target: 100000, unit: '键', xpReward: 600, coinReward: 300, unlocked: false, claimed: false },
-      { id: 'ms_streak_7', claimKey: 'milestone:ms_streak_7', title: '七日习惯', description: '最高连续打卡 7 天', current: 21, target: 7, unit: '天', xpReward: 160, coinReward: 80, unlocked: true, claimed: true },
-      { id: 'ms_streak_30', claimKey: 'milestone:ms_streak_30', title: '月度铁人', description: '最高连续打卡 30 天', current: 21, target: 30, unit: '天', xpReward: 500, coinReward: 240, unlocked: false, claimed: false },
-      { id: 'ms_banks_8', claimKey: 'milestone:ms_banks_8', title: '半数词库', description: '体验 8 套不同词库', current: 11, target: 8, unit: '套', xpReward: 180, coinReward: 80, unlocked: true, claimed: true },
-      { id: 'ms_banks_16', claimKey: 'milestone:ms_banks_16', title: '全库大师', description: '体验全部 16 套内置词库', current: 11, target: 16, unit: '套', xpReward: 420, coinReward: 200, unlocked: false, claimed: false },
-      { id: 'ms_lines_100', claimKey: 'milestone:ms_lines_100', title: '百行积淀', description: '累计完成 100 行练习', current: 218, target: 100, unit: '行', xpReward: 180, coinReward: 75, unlocked: true, claimed: true },
-      { id: 'ms_lines_500', claimKey: 'milestone:ms_lines_500', title: '五百整行', description: '累计完成 500 行练习', current: 218, target: 500, unit: '行', xpReward: 420, coinReward: 180, unlocked: false, claimed: false },
-      { id: 'ms_lines_1000', claimKey: 'milestone:ms_lines_1000', title: '千行大成', description: '累计完成 1,000 行练习', current: 218, target: 1000, unit: '行', xpReward: 860, coinReward: 360, unlocked: false, claimed: false },
-      { id: 'ms_perfect_25', claimKey: 'milestone:ms_perfect_25', title: '二十五行零误', description: '累计完成 25 行 100% 零失误练习', current: 18, target: 25, unit: '行', xpReward: 460, coinReward: 190, unlocked: false, claimed: false },
-      { id: 'ms_streak_14', claimKey: 'milestone:ms_streak_14', title: '十四日持之以恒', description: '最高连续打卡 14 天', current: 21, target: 14, unit: '天', xpReward: 420, coinReward: 175, unlocked: true, claimed: true },
-      { id: 'ms_streak_60', claimKey: 'milestone:ms_streak_60', title: '六十日键坛常青', description: '最高连续打卡 60 天', current: 21, target: 60, unit: '天', xpReward: 1600, coinReward: 680, unlocked: false, claimed: false },
+      { id: 'ms_keys_1k', claimKey: 'milestone:ms_keys_1k', title: '初露锋芒 · 1,000 键', description: '生涯累计敲击 1,000 次有效按键', current: 1000, target: 1000, unit: '键', xpReward: 100, coinReward: 40, unlocked: true, claimed: true },
+      { id: 'ms_keys_10k', claimKey: 'milestone:ms_keys_10k', title: '指尖渐熟 · 1 万键', description: '生涯累计敲击 10,000 次有效按键', current: 10000, target: 10000, unit: '键', xpReward: 260, coinReward: 100, unlocked: true, claimed: true },
+      { id: 'ms_keys_25k', claimKey: 'milestone:ms_keys_25k', title: '两万五千键进阶', description: '生涯累计敲击 25,000 次有效按键', current: 25000, target: 25000, unit: '键', xpReward: 360, coinReward: 150, unlocked: true, claimed: false },
+      { id: 'ms_keys_50k', claimKey: 'milestone:ms_keys_50k', title: '键盘常客 · 5 万键', description: '生涯累计敲击 50,000 次有效按键', current: 48920, target: 50000, unit: '键', xpReward: 520, coinReward: 200, unlocked: false, claimed: false },
+      { id: 'ms_keys_100k', claimKey: 'milestone:ms_keys_100k', title: '十万键里程碑', description: '生涯累计敲击 100,000 次有效按键', current: 48920, target: 100000, unit: '键', xpReward: 900, coinReward: 360, unlocked: false, claimed: false },
+      { id: 'ms_keys_250k', claimKey: 'milestone:ms_keys_250k', title: '二十五万键精进', description: '生涯累计敲击 250,000 次有效按键', current: 48920, target: 250000, unit: '键', xpReward: 1500, coinReward: 600, unlocked: false, claimed: false },
+      { id: 'ms_keys_500k', claimKey: 'milestone:ms_keys_500k', title: '半百万键宗师路', description: '生涯累计敲击 500,000 次有效按键', current: 48920, target: 500000, unit: '键', xpReward: 2400, coinReward: 960, unlocked: false, claimed: false },
+      { id: 'ms_keys_1m', claimKey: 'milestone:ms_keys_1m', title: '百万键传奇', description: '生涯累计敲击 1,000,000 次有效按键', current: 48920, target: 1000000, unit: '键', xpReward: 5000, coinReward: 2000, unlocked: false, claimed: false },
+      { id: 'ms_lines_100', claimKey: 'milestone:ms_lines_100', title: '百行积淀', description: '生涯累计完成 100 行练习', current: 100, target: 100, unit: '行', xpReward: 180, coinReward: 75, unlocked: true, claimed: true },
+      { id: 'ms_lines_500', claimKey: 'milestone:ms_lines_500', title: '五百整行', description: '生涯累计完成 500 行练习', current: 218, target: 500, unit: '行', xpReward: 420, coinReward: 180, unlocked: false, claimed: false },
+      { id: 'ms_lines_1000', claimKey: 'milestone:ms_lines_1000', title: '千行大成', description: '生涯累计完成 1,000 行练习', current: 218, target: 1000, unit: '行', xpReward: 860, coinReward: 360, unlocked: false, claimed: false },
+      { id: 'ms_perfect_25', claimKey: 'milestone:ms_perfect_25', title: '二十五行零误', description: '生涯累计完成 25 行 100% 零失误练习', current: 18, target: 25, unit: '行', xpReward: 460, coinReward: 190, unlocked: false, claimed: false },
+      { id: 'ms_streak_7', claimKey: 'milestone:ms_streak_7', title: '七日连击习惯', description: '达成连续 7 天每日练习或打卡', current: 7, target: 7, unit: '天', xpReward: 220, coinReward: 90, unlocked: true, claimed: true },
+      { id: 'ms_streak_14', claimKey: 'milestone:ms_streak_14', title: '十四日持之以恒', description: '达成连续 14 天每日练习或打卡', current: 14, target: 14, unit: '天', xpReward: 420, coinReward: 175, unlocked: true, claimed: true },
+      { id: 'ms_streak_30', claimKey: 'milestone:ms_streak_30', title: '三十日钢铁自律', description: '达成连续 30 天每日练习或打卡', current: 21, target: 30, unit: '天', xpReward: 880, coinReward: 360, unlocked: false, claimed: false },
+      { id: 'ms_streak_60', claimKey: 'milestone:ms_streak_60', title: '六十日键坛常青', description: '达成连续 60 天每日练习或打卡', current: 21, target: 60, unit: '天', xpReward: 1600, coinReward: 680, unlocked: false, claimed: false },
+      { id: 'ms_banks_16', claimKey: 'milestone:ms_banks_16', title: '全词库首通成就', description: '完成全部 16 套内置词库各至少 1 行', current: 11, target: 16, unit: '套', xpReward: 680, coinReward: 280, unlocked: false, claimed: false },
       { id: 'ms_banks_24', claimKey: 'milestone:ms_banks_24', title: '二十四库博学者', description: '完成 24 套不同内置或扩展词库', current: 11, target: 24, unit: '套', xpReward: 720, coinReward: 300, unlocked: false, claimed: false }
     ],
     // Exact 108 canonical achievement IDs matching Rust progression.rs & public/icons/achievements/*.png
@@ -963,8 +1040,8 @@ function createInitialPreviewProgression(): ProgressionOverview {
       { id: 'ember_ring', category: 'rank_frame', rarity: 'rare', name: "余烬光环", description: "炽橙光晕环绕段位徽章，彰显高能连击状态", costCoins: 600, unlocked: false, equipped: false, repeatable: false, previewToken: 'ember_ring', unlockRequirement: null, seriesTag: "ember", badgeText: null, sortOrder: 420, isLimited: false, isActive: true },
       { id: 'frost_halo', category: 'rank_frame', rarity: 'epic', name: "冰霜圣环", description: "双层晶蓝雪光圆环，冷静优雅", costCoins: 900, unlocked: false, equipped: false, repeatable: false, previewToken: 'frost_halo', unlockRequirement: null, seriesTag: "cosmos", badgeText: null, sortOrder: 430, isLimited: false, isActive: true },
       { id: 'teal_prism', category: 'rank_frame', rarity: 'epic', name: "青棱晶体", description: "精密切割青绿棱镜边框，随光影流转折射", costCoins: 1100, unlocked: false, equipped: false, repeatable: false, previewToken: 'teal_prism', unlockRequirement: null, seriesTag: "cyber", badgeText: null, sortOrder: 440, isLimited: false, isActive: true },
-      { id: 'obsidian_crown', category: 'rank_frame', rarity: 'legendary', name: "宗师鎏金冠", description: "曜石黑底与鎏金冠冕边框，宗师级荣耀象征", costCoins: 2800, unlocked: false, equipped: false, repeatable: false, previewToken: 'obsidian_crown', unlockRequirement: null, seriesTag: "royal", badgeText: "典藏", sortOrder: 450, isLimited: false, isActive: true },
-      { id: 'phoenix_wings', category: 'rank_frame', rarity: 'legendary', name: "赤凰羽翼", description: "绯金双翼环绕段位纹章，王者风范", costCoins: 3200, unlocked: false, equipped: false, repeatable: false, previewToken: 'phoenix_wings', unlockRequirement: null, seriesTag: "royal", badgeText: "至尊", sortOrder: 460, isLimited: false, isActive: true },
+      { id: 'obsidian_crown', category: 'rank_frame', rarity: 'legendary', name: "大师鎏金冠", description: "曜石黑底与鎏金冠冕边框，大师级荣耀象征", costCoins: 2800, unlocked: false, equipped: false, repeatable: false, previewToken: 'obsidian_crown', unlockRequirement: 'rank:master', seriesTag: "royal", badgeText: "典藏", sortOrder: 450, isLimited: false, isActive: true },
+      { id: 'phoenix_wings', category: 'rank_frame', rarity: 'legendary', name: "赤凰羽翼", description: "绯金双翼环绕段位纹章，王者风范", costCoins: 3200, unlocked: false, equipped: false, repeatable: false, previewToken: 'phoenix_wings', unlockRequirement: 'rank:challenger', seriesTag: "royal", badgeText: "至尊", sortOrder: 460, isLimited: false, isActive: true },
       { id: 'streak_shield', category: 'consumable', rarity: 'common', name: "连胜保护卡 +1", description: "漏打 1 天时在次日打卡自动抵扣，守住连续打卡记录（可重复兑换）", costCoins: 240, unlocked: true, equipped: false, repeatable: true, previewToken: 'streak_shield', unlockRequirement: null, seriesTag: "utility", badgeText: null, sortOrder: 510, isLimited: false, isActive: true },
       { id: 'streak_shield_bundle', category: 'consumable', rarity: 'rare', name: "连胜保护卡 ×3 礼盒", description: "一次补充 3 张连胜保护卡，立省 70 积分（可重复兑换）", costCoins: 650, unlocked: true, equipped: false, repeatable: true, previewToken: 'streak_shield_bundle', unlockRequirement: null, seriesTag: "utility", badgeText: "超值", sortOrder: 520, isLimited: false, isActive: true }
     ],
@@ -1110,7 +1187,6 @@ export function claimPreviewReward(claimKey: string): ClaimResult {
     if (found && !found.claimed) {
       found.claimed = true;
       prog.totalXp += found.xpReward;
-      prog.rank.rp += found.xpReward;
       prog.coins += found.coinReward;
       return {
         progression: cloneProgression(prog),
@@ -1141,7 +1217,6 @@ export function claimPreviewAchievementStages(familyId: string): ClaimResult {
   ach.pendingStageCount = 0;
   ach.claimedStageCount = (ach.claimedStageCount ?? 0) + n;
   prog.totalXp += xp;
-  prog.rank.rp += xp;
   prog.coins += coins;
   return {
     progression: cloneProgression(prog),
@@ -1193,7 +1268,6 @@ export function claimPreviewAllRewards(scope: 'achievements' | 'growth' | 'all')
     }
   }
   prog.totalXp += xp;
-  prog.rank.rp += xp;
   prog.coins += coins;
   return {
     progression: cloneProgression(prog),
@@ -1211,6 +1285,14 @@ export function purchasePreviewRewardItem(itemId: string): ProgressionOverview {
   }
   if (!item.repeatable && item.unlocked) {
     return cloneProgression(prog);
+  }
+  if (item.unlockRequirement?.startsWith('rank:')) {
+    const reqTier = item.unlockRequirement.slice(5);
+    const reqIdx = PREVIEW_RANK_TIERS.findIndex((t) => t.tierId === reqTier);
+    const curIdx = PREVIEW_RANK_TIERS.findIndex((t) => t.tierId === prog.rank.tierId);
+    if (reqIdx !== -1 && curIdx < reqIdx) {
+      throw new Error(`需达到${PREVIEW_RANK_TIERS[reqIdx]!.name}段位后解锁兑换`);
+    }
   }
   if (prog.coins < item.costCoins) {
     throw new Error(`键力积分不足（需要 ${item.costCoins}，当前 ${prog.coins}）`);
@@ -1258,6 +1340,7 @@ export function getPreviewRankExam(targetTierId: RankTierId | string): RankExamS
     return JSON.parse(JSON.stringify(chosen)) as WordbankItem;
   });
   return {
+    examId: `preview-exam-${spec.tierId}-${Date.now()}`,
     targetTierId: spec.tierId,
     targetTierName: spec.name,
     targetTitle: spec.title,
@@ -1308,6 +1391,7 @@ export function submitPreviewRankExam(submission: RankExamSubmission): RankExamR
       xpAwarded = exam.xpReward;
       coinsAwarded = exam.coinReward;
       prog.totalXp += xpAwarded;
+      prog.rank.rp += xpAwarded;
       prog.coins += coinsAwarded;
     }
   }

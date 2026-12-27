@@ -54,6 +54,7 @@ impl AppDb {
         let conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
         conn.execute_batch(
             "
+            PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
             PRAGMA busy_timeout = 5000;
@@ -78,7 +79,12 @@ impl AppDb {
     #[cfg(test)]
     pub fn open_memory() -> rusqlite::Result<Self> {
         let conn = Connection::open_in_memory()?;
-        conn.execute_batch("PRAGMA temp_store = MEMORY;")?;
+        conn.execute_batch(
+            "
+            PRAGMA auto_vacuum = INCREMENTAL;
+            PRAGMA temp_store = MEMORY;
+            ",
+        )?;
         let db = Self {
             conn: Mutex::new(conn),
             io_lock: Mutex::new(()),
@@ -268,6 +274,8 @@ impl AppDb {
                 ON keystrokes(finger, correct);
             CREATE INDEX IF NOT EXISTS idx_keystrokes_session
                 ON keystrokes(session_id);
+            CREATE INDEX IF NOT EXISTS idx_keystrokes_sess_line_shift
+                ON keystrokes(session_id, line_id, possible_shift_miss);
             -- Cover the correlated lookup for lines that need bigram reconstruction.
             CREATE INDEX IF NOT EXISTS idx_keystrokes_legacy_pairs
                 ON keystrokes(session_id, line_id, ts) WHERE bigram IS NULL AND idx > 0;
@@ -287,6 +295,8 @@ impl AppDb {
                 ON sessions(bank_id, started_at);
             CREATE INDEX IF NOT EXISTS idx_sync_outbox_epoch_seq
                 ON sync_outbox(epoch, seq);
+            CREATE INDEX IF NOT EXISTS idx_sync_outbox_seq_epoch
+                ON sync_outbox(seq, epoch);
             ",
         )?;
         Ok(())
@@ -328,6 +338,41 @@ impl AppDb {
     pub fn clear_all_to_epoch(&self, target_epoch: Option<u64>) -> Result<u64, String> {
         let conn = self.lock_conn()?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // Snapshot growth period & already-spent costs BEFORE deleting anything so
+        // preserved owned items and past consumables settle cleanly to balance = 0.
+        let old_growth_started_at: i64 = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'growth_started_at'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0);
+        let unlocked_spent: i64 = tx
+            .query_row(
+                "SELECT COALESCE(SUM(cost_coins), 0) FROM unlocked_items",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let consumable_spent: i64 = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'coins_spent'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0);
+        let now_ms = chrono::Utc::now().timestamp_millis().max(0);
+        let new_growth_started_at = now_ms.max(old_growth_started_at.saturating_add(1));
+        let settled_coin_credit = unlocked_spent
+            .max(0)
+            .saturating_add(consumable_spent.max(0));
+
         tx.execute("DELETE FROM keystrokes", [])
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM lines", [])
@@ -342,6 +387,7 @@ impl AppDb {
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM rank_exams", [])
             .map_err(|e| e.to_string())?;
+        let _ = tx.execute("DELETE FROM exam_tickets", []);
         let current: u64 = tx
             .query_row(
                 "SELECT value FROM meta WHERE key = 'reset_epoch'",
@@ -356,9 +402,11 @@ impl AppDb {
             Some(ep) => ep.max(current),
             None => current + 1,
         };
+        let new_started_str = new_growth_started_at.to_string();
+        let settled_credit_str = settled_coin_credit.to_string();
         for (k, v) in [
-            ("growth_started_at", "0"),
-            ("growth_coin_credit", "0"),
+            ("growth_started_at", new_started_str.as_str()),
+            ("growth_coin_credit", settled_credit_str.as_str()),
             ("events_offset", "0"),
             ("sync_last_pushed_seq", "0"),
             ("sync_last_pulled_seq", "0"),
@@ -377,6 +425,7 @@ impl AppDb {
         )
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
+        let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         drop(conn);
         self.bump_data_version();
@@ -389,6 +438,21 @@ impl AppDb {
         conn.execute("VACUUM INTO ?1", params![dest_str])
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn backup_to_dir(&self, data_dir: &Path) -> Result<PathBuf, String> {
+        let backup_dir = data_dir.join("backups");
+        fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
+        let ts = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
+        let candidate = backup_dir.join(format!("stats-pre-realign-{}.db", ts));
+        let dest = if !candidate.exists() {
+            candidate
+        } else {
+            let suffix = &uuid::Uuid::new_v4().simple().to_string()[..6];
+            backup_dir.join(format!("stats-pre-realign-{}-{}.db", ts, suffix))
+        };
+        self.backup_to_path(&dest)?;
+        Ok(dest)
     }
 }
 
@@ -594,6 +658,69 @@ mod tests {
     }
 
     #[test]
+    fn clear_all_advances_growth_started_at_and_settles_preserved_item_costs() {
+        let db = AppDb::open_memory().unwrap();
+        db.set_meta("growth_started_at", "1000").unwrap();
+        db.set_meta("coins_spent", "50").unwrap();
+        {
+            let conn = db.lock_conn().unwrap();
+            conn.execute(
+                "INSERT INTO unlocked_items (item_id, category, cost_coins, unlocked_at)
+                 VALUES ('soft_glow', 'key_effect', 160, 1200)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO equipped_items (slot, item_id, updated_at)
+                 VALUES ('key_effect', 'soft_glow', 1200)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let ep1 = db.clear_all().unwrap();
+        assert_eq!(ep1, 1);
+        let started1: i64 = db
+            .get_meta("growth_started_at")
+            .unwrap()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(started1 > 1000, "growth_started_at must strictly advance");
+        assert_eq!(
+            db.get_meta("growth_coin_credit").unwrap().as_deref(),
+            Some("210")
+        );
+
+        let ep2 = db.clear_all().unwrap();
+        assert_eq!(ep2, 2);
+        let started2: i64 = db
+            .get_meta("growth_started_at")
+            .unwrap()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            started2 > started1,
+            "consecutive clears must stay strictly monotonic"
+        );
+        assert_eq!(
+            db.get_meta("growth_coin_credit").unwrap().as_deref(),
+            Some("210")
+        );
+
+        // backup_to_dir creates a readable snapshot under data_dir/backups
+        let dir = std::env::temp_dir().join(format!("st-db-bakdir-{}", Uuid::new_v4().simple()));
+        let snap = db.backup_to_dir(&dir).unwrap();
+        assert!(snap.exists());
+        assert_eq!(
+            snap.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()),
+            Some("backups")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn open_in_dir_applies_pragmas_and_parameterized_backup_handles_special_chars() {
         let dir = std::env::temp_dir().join(format!("st-db-'quoted'-{}", Uuid::new_v4().simple()));
         let db = AppDb::open_in_dir(&dir).unwrap();
@@ -663,5 +790,36 @@ mod tests {
             "unexpected plan: {}",
             p_lines
         );
+
+        let p_outbox = plan_for(
+            "SELECT seq, payload_json FROM sync_outbox WHERE seq > 0 AND epoch >= 0 ORDER BY seq ASC LIMIT 100",
+        );
+        assert!(
+            !p_outbox.contains("TEMP B-TREE"),
+            "unexpected outbox plan: {}",
+            p_outbox
+        );
+
+        let auto_vac: i64 = conn
+            .query_row("PRAGMA auto_vacuum;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(auto_vac, 2); // INCREMENTAL
+
+        let has_shift_idx: i64 = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_keystrokes_sess_line_shift')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_shift_idx, 1);
+        let has_outbox_idx: i64 = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_sync_outbox_seq_epoch')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_outbox_idx, 1);
     }
 }

@@ -112,18 +112,22 @@ export function WordbanksView({
 
   const counts = useMemo(() => {
     let practiced = 0;
-    let totalEntries = 0;
+    let curated = 0;
+    let pools = 0;
+    let dynamic = 0;
     for (const b of mergedBanks) {
       if ((b.stat?.linesCount ?? 0) > 0) practiced += 1;
-      if (b.id !== 'weak-drill' && b.id !== 'full-benchmark') {
-        totalEntries += b.poolCount;
-      }
+      if (b.layer === 'vocab') pools += 1;
+      else if (b.layer === 'dynamic') dynamic += 1;
+      else curated += 1;
     }
     return {
       all: mergedBanks.length,
       practiced,
       unpracticed: mergedBanks.length - practiced,
-      totalEntries
+      curated,
+      pools,
+      dynamic
     };
   }, [mergedBanks]);
 
@@ -174,7 +178,9 @@ export function WordbanksView({
         <div>
           <h1 className="page-title">练习词库</h1>
           <p className="page-sub tabular">
-            四层双擎体系 · 共 {counts.all} 个词库/词池（累计约 {counts.totalEntries.toLocaleString()} 条内容）· 已练 {counts.practiced}
+            {counts.pools > 0 && counts.dynamic > 0
+              ? `${counts.curated} 套精选 · ${counts.pools} 个主题词池 · ${counts.dynamic} 种动态训练`
+              : '16 套精选 · 25 个主题词池 · 2 种动态训练'} · 已练 {counts.practiced}
           </p>
         </div>
 

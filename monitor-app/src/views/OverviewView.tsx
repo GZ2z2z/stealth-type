@@ -16,8 +16,10 @@ import {
   SlidersHorizontal,
   Sparkles,
   Target,
+  X,
   Zap
 } from 'lucide-react';
+import { useState } from 'react';
 import { ActivityRing } from '../components/ActivityRing';
 import { Heatmap365 } from '../components/Heatmap365';
 import { KeySculpture } from '../components/KeySculpture';
@@ -44,6 +46,7 @@ interface OverviewViewProps {
   error: string | null;
   theme: 'light' | 'dark';
   active?: boolean;
+  isPreview?: boolean;
   rangeDays: number;
   speedUnit: SpeedUnit;
   busyKey: string | null;
@@ -67,6 +70,7 @@ export function OverviewView({
   error,
   theme,
   active = true,
+  isPreview = false,
   rangeDays,
   speedUnit,
   busyKey,
@@ -97,9 +101,58 @@ export function OverviewView({
   const rankLabel = progression ? formatRankLabel(progression.rank) : null;
   const nextExam = progression?.nextExam ?? null;
   const keyEffect = normalizeKeyEffect(progression?.equipped?.keyEffect);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => {
+    try {
+      return typeof localStorage !== 'undefined' &&
+        localStorage.getItem('stealthtype.onboardingDismissed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const showOnboarding =
+    Boolean(data) && !loading && (data?.totalKeystrokes ?? 0) === 0 && !isPreview && !onboardingDismissed;
+
+  const dismissOnboarding = () => {
+    setOnboardingDismissed(true);
+    try {
+      localStorage.setItem('stealthtype.onboardingDismissed.v1', '1');
+    } catch {
+      // Ignore storage failures
+    }
+  };
 
   return (
     <div className="overview">
+      {showOnboarding && (
+        <section className="onboarding-banner stagger-1" aria-label="新手快速上手">
+          <div className="onboarding-banner-main">
+            <span className="onboarding-badge">30 秒上手</span>
+            <div className="onboarding-copy">
+              <strong>欢迎来到 StealthType 盲打工作室</strong>
+              <div className="onboarding-steps">
+                <span>1. 切到系统英文键盘</span>
+                <span>2. 看声调拼音直接盲打中文</span>
+                <span>3. <code>Ctrl+1..6</code> 切页 · <code>Ctrl+Shift+Z</code> 专注模式</span>
+              </div>
+            </div>
+          </div>
+          <div className="onboarding-actions">
+            <button type="button" className="start-button onboarding-cta" onClick={() => onStartPractice('zh-common')}>
+              <Play fill="currentColor" size={13} aria-hidden="true" />
+              开始首轮练习
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="关闭新手引导"
+              title="关闭引导"
+              onClick={dismissOnboarding}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </section>
+      )}
       {toast && (
         <div
           className={`inline-alert ${toast.kind === 'err' ? 'is-error' : 'is-celebrate'}`}

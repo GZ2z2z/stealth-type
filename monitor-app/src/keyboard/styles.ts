@@ -285,7 +285,7 @@ export const KEYBOARD_STYLES: readonly KeyboardStyleSpec[] = [
     { caseWall: ['#8f5549','#6b3f36','#472923'], caseDeck: ['#4a2d28','#3b2420','#2d1b18'], plate: ['#d97706','#92400e'], skirt: ['#9e6357','#855147','#6b4037','#52302a'], face: ['#5e3832','#4f2f2a','#422723','#36201c'], modSkirt: ['#b45309','#92400e','#6b3f36','#472923'], modFace: ['#3e2521','#341f1c','#2b1917','#221412'], accentEsc: '#fbbf24', legend: '#ffedd5', modLegend: '#fde68a', trim: '#fbbf24', glow: 'rgba(251,191,36,0.34)', keyBorder: '#b87366' }
   ),
   makeStyle(
-    'kbd_alu_e_white', 'aluminum', '电泳白旗舰', '丝滑电泳乳白厚框搭配冰蓝侧翼灯带', 'epic', 1680, 'side-led', 'teal',
+    'kbd_alu_e_white', 'aluminum', '电泳白旗舰', '丝滑电泳乳白厚框搭配冰蓝侧翼灯带', 'epic', 1250, 'side-led', 'teal',
     'linear-gradient(135deg,#ffffff,#e2e8f0,#38bdf8)',
     { caseWall: ['#ffffff','#f1f5f9','#dbe3ed'], caseDeck: ['#fcfdff','#f5f8fc','#edf2f7'], plate: ['#cbd5e1','#38bdf8'], skirt: ['#e2e8f0','#d3dce8','#c0ccdc','#acb9cc'], face: ['#ffffff','#fefeff','#f7f9fc','#eef2f7'], modSkirt: ['#cbd5e1','#b8c6d8','#a3b4c9','#8ea2ba'], modFace: ['#f1f5f9','#e6ecf5','#dbe3ef','#cfd9e8'], accentEsc: '#0ea5e9', accentEnter: '#0ea5e9', legend: '#0f172a', modLegend: '#0369a1', trim: '#38bdf8', glow: 'rgba(56,189,248,0.38)', keyBorder: '#e2e8f0' },
     { caseWall: ['#e2e8f0','#cbd5e1','#94a3b8'], caseDeck: ['#dce4ee','#cfd9e6','#c1cedd'], plate: ['#0ea5e9','#38bdf8'], skirt: ['#cbd5e1','#b8c6d8','#9fb0c4','#899bb2'], face: ['#f8fafc','#edf2f7','#e2e8f0','#d6e0ec'], modSkirt: ['#94a3b8','#7d8ea3','#66788e','#526277'], modFace: ['#dbe3ee','#cdd7e5','#becbd9','#afbece'], accentEsc: '#0284c7', accentEnter: '#0284c7', legend: '#0f172a', modLegend: '#075985', trim: '#0ea5e9', glow: 'rgba(56,189,248,0.45)', keyBorder: '#cbd5e1' }

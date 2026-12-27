@@ -210,6 +210,74 @@
           "fallback": "editor.action.clipboardPasteAction"
         },
         "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+z",
+        "mac": "cmd+z",
+        "args": {
+          "fallback": "undo"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+y",
+        "args": {
+          "fallback": "redo"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+shift+z",
+        "mac": "cmd+shift+z",
+        "args": {
+          "fallback": "redo"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+shift+k",
+        "args": {
+          "fallback": "editor.action.deleteLines"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "alt+up",
+        "args": {
+          "fallback": "editor.action.moveLinesUpAction"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "alt+down",
+        "args": {
+          "fallback": "editor.action.moveLinesDownAction"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+/",
+        "mac": "cmd+/",
+        "args": {
+          "fallback": "editor.action.commentLine"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
+      },
+      {
+        "command": "stealthType.blockKey",
+        "key": "ctrl+shift+enter",
+        "mac": "cmd+shift+enter",
+        "args": {
+          "fallback": "editor.action.insertLineBefore"
+        },
+        "when": "editorTextFocus && stealthType.onInputLine"
       }
     ],
     "configuration": {
