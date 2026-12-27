@@ -1,12 +1,12 @@
 # StealthType 项目交接与全量上下文手册（Project Handover）
 
-> 桌面端 `v1.3.0` · 同步服务 `1.3.0` · VS Code 扩展 `0.6.2` · Windows x64。发布文件与校验值见 [GitHub Releases](https://github.com/GZ2z2z/stealth-type/releases/latest)。
+> 桌面端 `v1.3.1` · 同步服务 `1.3.1` · VS Code 扩展 `0.6.2` · Windows x64。发布文件与校验值见 [GitHub Releases](https://github.com/GZ2z2z/stealth-type/releases/latest)。
 
 ## 1. 项目全景与技术架构
 
 - **GitHub 远程仓库**：`https://github.com/GZ2z2z/stealth-type`（主分支 `main`）
 - **本地共享数据目录**：`%USERPROFILE%\.stealth-type\`（可通过环境变量 `STEALTH_TYPE_HOME` 覆盖），包含 `events.jsonl`（支持自动安全轮转）、`stats.db`（WAL）、`daemon.json`、`reset-epoch`、`wordbanks/*.json`、`exports/`、`backups/`。
-- **版本对齐策略**：桌面端（`monitor-app/package.json`、`monitor-app/src-tauri/Cargo.toml`、`monitor-app/src-tauri/tauri.conf.json`）为 **`v1.3.0`**，云同步服务端（`sync-server/Cargo.toml`）对齐为 **`1.3.0`**；可选 VS Code 扩展（`vscode-ext/package.json`）保持独立发布版本号 **`0.6.2`**，三端严格共享同一套本地事件与词库契约。
+- **版本对齐策略**：桌面端（`monitor-app/package.json`、`monitor-app/src-tauri/Cargo.toml`、`monitor-app/src-tauri/tauri.conf.json`）为 **`v1.3.1`**，云同步服务端（`sync-server/Cargo.toml`）对齐为 **`1.3.1`**；可选 VS Code 扩展（`vscode-ext/package.json`）保持独立发布版本号 **`0.6.2`**，三端严格共享同一套本地事件与词库契约。
 
 ### 核心模块
 
@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | `vscode-ext/` | TypeScript、esbuild | 行内零修改练习、洗牌袋选题、逐键采集、防冲突 `type` 命令捕获、多窗口非阻塞输入法守护、启动监控。装饰池按十进制位宽排序，更新脏区时重绘尾部。 |
 | `monitor-app/` | Tauri 2、React、Three.js、Rust、SQLite | 独立练习室（Zen 专注模式、全局快捷键、限时冲刺、3 心精准生存、PB 影子/配速光标、英文朗读与默写、AutoCoach 2.0）、指法分析、成长、商店（94 件）、成就（108 组）、内置 SSH 加密隧道与历史。关闭窗口会退出进程，离线日志在下次运行时补录。 |
-| `sync-server/` | Rust、tiny_http、SQLite | 对齐版本 `1.3.0`，默认监听 `127.0.0.1:37890`，通过内置或独立 SSH 隧道同步，部署说明见 [Windows 部署](../sync-server/deploy/README.md)。 |
+| `sync-server/` | Rust、tiny_http、SQLite | 对齐版本 `1.3.1`，默认监听 `127.0.0.1:37890`，通过内置或独立 SSH 隧道同步，部署说明见 [Windows 部署](../sync-server/deploy/README.md)。 |
 | `monitor-app/scripts/sync_wordbanks.py` | uv、pypinyin | 以 `vscode-ext/wordbanks/` 为单源，为桌面词库添加带调拼音，校验 **16 套内置精选词库（7,080 条）**；桌面端额外集成 **25 套压缩扩展词池（118,822 条，合计 125,902 条）** 及自定义文本规范化导入。 |
 
 ### 跨进程数据流与核心契约（详见 [shared/contract.md](../shared/contract.md)）
@@ -127,11 +127,11 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 
 # 推荐：本地极速一键签名发版（复用本机热缓存，约 30–90 秒；先同步更新 monitor-app 的 3 处版本号并提交）
-.\monitor-app\scripts\release.ps1 -Version 1.3.0 -DryRun
-.\monitor-app\scripts\release.ps1 -Version 1.3.0 -Notes "更新说明"
+.\monitor-app\scripts\release.ps1 -Version 1.3.1 -DryRun
+.\monitor-app\scripts\release.ps1 -Version 1.3.1 -Notes "更新说明"
 
 # 或推送 tag 走 GitHub Actions 自动构建（已排除 Defender 扫描并复用 --release 编译）
-#   git tag v1.3.0 && git push origin main && git push origin v1.3.0
+#   git tag v1.3.1 && git push origin main && git push origin v1.3.1
 # 注意：私钥仅存本机 %USERPROFILE%\.tauri\stealth-type.key 与 GitHub Secret TAURI_SIGNING_PRIVATE_KEY，绝不入库。
 ```
 

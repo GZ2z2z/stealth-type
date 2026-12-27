@@ -64,6 +64,27 @@ describe('Wordbank prompt layout', () => {
 });
 
 describe('SessionEngine', () => {
+  it('keeps the exam session ID and records the ticket bank for each question and keystroke', () => {
+    const banks = ['zh-common', 'en-words', 'num-pure', 'punct-zh-en'];
+    const engine = new SessionEngine('exam-silver', '白银', {
+      strictExamTiming: true,
+      lineBankIds: banks
+    });
+    const start = engine.createStartEvent();
+    assert.equal(start.bankId, 'exam-silver');
+    for (const [i, target] of ['ma', 'go', '12', '<>'].entries()) {
+      engine.startLine(makeItem(target));
+      assert.equal(engine.handleInput('x').event?.bankId, banks[i]);
+      engine.handleBackspace();
+      assert.equal(engine.handleInput(target[0]).event?.bankId, banks[i]);
+      const last = engine.handleInput(target[1]);
+      assert.equal(last.event?.bankId, banks[i]);
+      assert.equal(last.completedLine?.bankId, banks[i]);
+      assert.equal(last.completedLine?.sessionId, start.sessionId);
+      assert.equal(last.snapshot.bankId, 'exam-silver');
+    }
+  });
+
   it('tracks clean line completion, lineId parity, combo streak, and speed', () => {
     let now = 1000;
     const engine = new SessionEngine('en-tech', '英文工程', {
@@ -90,6 +111,7 @@ describe('SessionEngine', () => {
     assert.equal(r3.accepted, true);
     assert.equal(r3.lineCompleted, true);
     assert.equal(r3.completedLine?.lineId, 'line-1');
+    assert.equal(r3.completedLine?.bankId, 'en-tech');
     assert.equal(r3.completedLine?.durationMs, 500);
     assert.equal(r3.completedLine?.accuracy, 1);
     assert.equal(r3.completedLine?.keystrokeAccuracy, 1);

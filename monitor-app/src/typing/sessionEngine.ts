@@ -127,6 +127,8 @@ export class SessionEngine {
   public readonly bankName: string;
   public readonly epoch: number;
   private readonly nowFn: () => number;
+  private readonly lineBankIds?: readonly string[];
+  private lineBankId: string;
 
   private item: WordbankItem | null = null;
   private lineId = '';
@@ -170,9 +172,12 @@ export class SessionEngine {
       epoch?: number;
       nowFn?: () => number;
       strictExamTiming?: boolean;
+      lineBankIds?: readonly string[];
     } = {}
   ) {
     this.bankId = bankId;
+    this.lineBankId = bankId;
+    this.lineBankIds = options.lineBankIds;
     this.bankName = bankName;
     this.sessionId = options.sessionId ?? makeUuid();
     this.epoch = options.epoch ?? 0;
@@ -226,6 +231,8 @@ export class SessionEngine {
   }
 
   public startLine(item: WordbankItem, lineId?: string): SessionSnapshot {
+    // An exam is one session, but each question belongs to its own source bank.
+    this.lineBankId = this.lineBankIds?.[this.sessionCompletedLines] ?? this.bankId;
     this.item = item;
     this.lineId = lineId ?? makeUuid();
     this.cursorIndex = 0;
@@ -349,7 +356,7 @@ export class SessionEngine {
         sessionId: this.sessionId,
         epoch: this.epoch,
         type: 'keystroke',
-        bankId: this.bankId,
+        bankId: this.lineBankId,
         lineId: this.lineId,
         idx,
         expected,
@@ -391,7 +398,7 @@ export class SessionEngine {
           sessionId: this.sessionId,
           epoch: this.epoch,
           type: 'line_complete',
-          bankId: this.bankId,
+          bankId: this.lineBankId,
           lineId: this.lineId,
           promptText: this.item.promptText,
           targetText: this.item.targetText,
@@ -454,7 +461,7 @@ export class SessionEngine {
       sessionId: this.sessionId,
       epoch: this.epoch,
       type: 'keystroke',
-      bankId: this.bankId,
+      bankId: this.lineBankId,
       lineId: this.lineId,
       idx,
       expected,

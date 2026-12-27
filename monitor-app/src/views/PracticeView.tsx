@@ -914,12 +914,14 @@ export function PracticeView({
         if (reqId !== loadSeqRef.current || unmountedRef.current) {
           return;
         }
-        if (!exam.items || exam.items.length === 0) {
-          setLoadError('无法生成段位晋级考试题目，请稍后重试');
+        if (!exam.items?.length || exam.bankIds?.length !== exam.items.length ||
+            exam.bankIds.some(id => !id?.trim())) {
+          setLoadError(!exam.items?.length
+            ? '无法生成段位晋级考试题目，请稍后重试'
+            : '晋级考试题目与词库信息不匹配，请重新开考');
           setActiveExam(null);
           setSessionItems([]);
           setSnapshot(null);
-          setLoading(false);
           return;
         }
 
@@ -930,7 +932,10 @@ export function PracticeView({
           items: exam.items,
           description: exam.description
         };
-        const engine = new SessionEngine(examBank.id, examBank.name, { strictExamTiming: true });
+        const engine = new SessionEngine(examBank.id, examBank.name, {
+          strictExamTiming: true,
+          lineBankIds: exam.bankIds
+        });
         const snap = engine.startLine(exam.items[0]);
         sprintStartedRef.current = false;
         sprintDurationLimitMsRef.current = null;
@@ -1016,7 +1021,8 @@ export function PracticeView({
         onExamFinishedRef.current?.(result);
       } catch (err) {
         if (unmountedRef.current) return;
-        setExamSubmitError(err instanceof Error ? err.message : '提交晋级考核成绩失败，请点击重试');
+        const reason = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+        setExamSubmitError(reason.trim() || '提交晋级考核成绩失败，请点击重试');
       } finally {
         if (!unmountedRef.current) {
           setExamSubmitting(false);

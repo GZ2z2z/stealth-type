@@ -76,11 +76,11 @@
 
 [![设置页的自建云同步、设备列表和偏好设置](docs/images/settings.png)](docs/images/settings.png)
 
-默认只在本机保存数据。需要在家和办公室接着练时，可以在自己的 Windows 服务器上运行 [stealth-type-server.exe](https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-server.exe)（与桌面端对齐至 `1.3.0`）。桌面端已内置 **SSH 加密隧道**，每台电脑通过 SSH 隧道连接自己的服务器，填入同一个服务令牌，并分别设置设备名称。
+默认只在本机保存数据。需要在家和办公室接着练时，可以在自己的 Windows 服务器上运行 [stealth-type-server.exe](https://github.com/GZ2z2z/stealth-type/releases/latest/download/stealth-type-server.exe)（与桌面端对齐至 `1.3.1`）。桌面端已内置 **SSH 加密隧道**，每台电脑通过 SSH 隧道连接自己的服务器，填入同一个服务令牌，并分别设置设备名称。
 
 - **同步范围**　练习会话、逐键和完成行记录、签到、任务奖励、考试成绩、商品与装备。`sync_outbox` 仅在启用同步时入队，并在推送确认后自动清理；自定义词库文件需要另行复制。
 - **同步时机**　可以手动同步，也可以启用启动同步、完成练习同步和每分钟增量同步。桌面程序关闭后不再运行，离线练习记录会在下次同步时上传。
-- **隐私**　上传的练习事件包含题目、目标字符和实际输入。请只连接自己信任的服务器，妥善保管令牌和数据库备份。桌面客户端与服务端版本统一对齐为 `1.3.0`。
+- **隐私**　上传的练习事件包含题目、目标字符和实际输入。请只连接自己信任的服务器，妥善保管令牌和数据库备份。桌面客户端与服务端版本统一对齐为 `1.3.1`。
 
 [部署与连接指南 →](sync-server/deploy/README.md)　·　[事件格式与合并规则 →](shared/contract.md)
 
@@ -100,7 +100,7 @@
 
 ## 可选扩展 · 在 VS Code 里练习
 
-如果平时写代码，可以安装 [Windows x64 扩展](https://github.com/GZ2z2z/stealth-type/releases/download/v0.6.2/stealth-type-win32-x64-0.6.2.vsix)（当前扩展包版本 `0.6.2`，与桌面端 `v1.3.0` 共享本地数据目录与事件协议）。在扩展面板的「…」菜单选择「从 VSIX 安装」。Windows 安装包已包含桌面程序，点击状态栏的 **ST** 即可打开。手动指定路径时，将 `stealthType.monitorPath` 指向可执行文件。
+如果平时写代码，可以安装 [Windows x64 扩展](https://github.com/GZ2z2z/stealth-type/releases/download/v0.6.2/stealth-type-win32-x64-0.6.2.vsix)（当前扩展包版本 `0.6.2`，与桌面端 `v1.3.1` 共享本地数据目录与事件协议）。在扩展面板的「…」菜单选择「从 VSIX 安装」。Windows 安装包已包含桌面程序，点击状态栏的 **ST** 即可打开。手动指定路径时，将 `stealthType.monitorPath` 指向可执行文件。
 
 练习内容以两行注释样式显示，使用编辑器装饰绘制，不写入源文件，并采用洗牌袋轮换避免小词库连续重复。绿色表示一次正确，黄色表示纠正过，红色表示需要退格重打。若检测到 VSCodeVim / Neovim 等扩展占用了 `type` 命令，扩展会友好提示并安全清理状态而不会崩溃。练习结束后，桌面端会把这一组计入同一份历史。
 
