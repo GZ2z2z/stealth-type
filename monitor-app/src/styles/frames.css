@@ -38,7 +38,50 @@
 .achv-grid .achv-card,.shopv-grid .shopv-item { padding:27px 24px 24px; }
 :is(.achv-grid .achv-card,.shopv-grid .shopv-item):is(.rarity-epic,.rarity-legendary) { padding-block:32px 26px; }
 .achv-grid .achv-card { contain-intrinsic-size:0 168px; }
-.shopv-grid .shopv-item { contain-intrinsic-size:0 177px; }
+.shopv-section { container-type: inline-size; }
+.shopv-section[data-category="keyboard_style"] .shopv-grid,
+.shopv-section[data-category="key_effect"] .shopv-grid,
+.shopv-section[data-category="rank_frame"] .shopv-grid { --shop-card-h: 126px; }
+.shopv-section[data-category="hand_material"] .shopv-grid,
+.shopv-section[data-category="desk_theme"] .shopv-grid { --shop-card-h: 170px; }
+.shopv-section[data-category="sound_pack"] .shopv-grid { --shop-card-h: 175px; }
+.shopv-section[data-category="consumable"] .shopv-grid { --shop-card-h: 133px; }
+@container (min-width: 1162px) {
+  .shopv-section[data-category="keyboard_style"] .shopv-grid { --shop-card-h: 148px; }
+  .shopv-section[data-category="key_effect"] .shopv-grid { --shop-card-h: 138px; }
+  .shopv-section[data-category="hand_material"] .shopv-grid { --shop-card-h: 187px; }
+  .shopv-section[data-category="sound_pack"] .shopv-grid { --shop-card-h: 188px; }
+  .shopv-section[data-category="desk_theme"] .shopv-grid { --shop-card-h: 180px; }
+  .shopv-section[data-category="rank_frame"] .shopv-grid { --shop-card-h: 155px; }
+  .shopv-section[data-category="consumable"] .shopv-grid { --shop-card-h: 158px; }
+}
+.shopv-grid .shopv-item {
+  contain-intrinsic-size: 0 var(--shop-card-h, 126px);
+  contain-intrinsic-block-size: auto var(--shop-card-h, 126px);
+}
+.shopv-grid-spacer {
+  grid-column: 1 / -1;
+  pointer-events: none;
+}
+.shopv-item-name.shopv-preview-trigger {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.shopv-item-name.shopv-preview-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .achv-grid,.shopv-grid { gap:16px 14px; }
 :is(.achv-card,.shopv-item):hover { filter:drop-shadow(0 5px 5px color-mix(in srgb,var(--edge) 40%,transparent)); transform:translateY(-4px); }
 :is(.achv-card,.shopv-item,.ach-toast) .achv-medal { background:linear-gradient(140deg,var(--tint),var(--face)); border-color:var(--edge); }
@@ -144,9 +187,8 @@
   :nth-child(3n+2) > .relic-frame :is(.gem-flash,.rim-trace) { animation-delay:-1.4s; }
   :nth-child(3n+3) > .relic-frame :is(.gem-flash,.rim-trace) { animation-delay:-2.8s; }
   .is-current .rank-trim,.rank-hero > .rank-trim b,.exam-card.is-eligible .rank-trim b { animation:trimShine 3.5s ease-in-out infinite; }
-  .main-scroll .page-in { animation:slidePanel .28s var(--ease) backwards; }
-  .main-scroll [data-view=overview],.main-scroll [data-view=progression] { --slide:-16px; }
-  .page-in .page-header,.achv-tier-head,.shopv-section-head { animation:slidePanel .36s var(--ease) backwards; }
+  .main-scroll .page-in { animation:fadePanel .14s ease-out backwards; }
+  .page-in .page-header,.achv-tier-head,.shopv-section-head { animation:fadePanel .16s ease-out backwards; }
   .ring-progress-arc { animation:drawRing 1s .14s var(--ease) backwards; }
   .trend-svg > path { animation:chartReveal .9s .15s ease-out backwards; }
   .trend-svg > circle,.ring-legend-row,.summary-strip { animation:fadePanel .6s .22s backwards; }
@@ -174,6 +216,14 @@
 .main-scroll.is-scrolling :is(.gem-flash,.rim-trace,.insignia i,.rank-trim,.rank-trim b),
 .main-scroll.is-scrolling .achv-pulse-dot::after {
   animation:none !important;
+}
+.main-scroll.is-scrolling :is(.shopv-item,.achv-card) {
+  transition:none !important;
+}
+.main-scroll.is-scrolling :is(.shopv-item,.achv-card)::before,
+.main-scroll.is-scrolling :is(.shopv-item,.achv-card)::after {
+  animation:none !important;
+  transition:none !important;
 }
 
 /* Limit staggered entrances to the first rows of each grid. */

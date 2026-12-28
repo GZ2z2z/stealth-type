@@ -254,7 +254,28 @@ export function AchievementsView({
   const [bulkClaiming, setBulkClaiming] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const filterKey = `${categoryFilter}|${rarityFilter}|${onlyClaimable ? 1 : 0}|${pinClaimable ? 1 : 0}`;
+  const [mountWindow, setMountWindow] = useState<{ key: string; count: number }>({
+    key: filterKey,
+    count: 24
+  });
+  if (mountWindow.key !== filterKey) {
+    setMountWindow({ key: filterKey, count: 24 });
+  }
+  const mountedCount = mountWindow.key === filterKey ? mountWindow.count : 24;
+  const filterKeyRef = useRef(filterKey);
+  filterKeyRef.current = filterKey;
+  const focusTimerRef = useRef<number | null>(null);
   const locateIdxRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const achievements = useMemo(() => progression?.achievements ?? [], [progression?.achievements]);
 
@@ -301,12 +322,17 @@ export function AchievementsView({
   );
 
   const scrollFocusCard = useCallback((id: string) => {
+    setMountWindow({ key: filterKeyRef.current, count: Number.MAX_SAFE_INTEGER });
     setFocusedId(id);
     window.requestAnimationFrame(() => {
       const el = document.getElementById(`ach-card-${id}`);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
-    window.setTimeout(() => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
       setFocusedId((cur) => (cur === id ? null : cur));
     }, 1800);
   }, []);
@@ -393,6 +419,20 @@ export function AchievementsView({
       }))
       .filter((g) => g.items.length > 0);
   }, [filtered, rarityFilter, pinClaimable, onlyClaimable, totalPendingStages]);
+
+  const totalFilteredCount = filtered.length;
+  useEffect(() => {
+    if (mountedCount >= totalFilteredCount) return;
+    const rafId = window.requestAnimationFrame(() => {
+      setMountWindow((prev) => {
+        if (prev.key !== filterKey) return prev;
+        return prev.count >= totalFilteredCount
+          ? prev
+          : { key: filterKey, count: Math.min(totalFilteredCount, prev.count + 12) };
+      });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [filterKey, mountedCount, totalFilteredCount]);
 
   const handleClaimOne = useCallback(async (a: AchievementItem) => {
     setLocalError(null);
@@ -644,44 +684,51 @@ export function AchievementsView({
         <div className="achv-empty">当前筛选条件下暂无成就勋章</div>
       ) : (
         <div className="achv-tiers-stack">
-          {tierGroups.map((group) => {
-            const tierUnlocked = group.items.filter((a) => a.unlocked || (a.claimedStageCount ?? 0) > 0).length;
-            return (
-              <section
-                key={`${group.tier}-${group.meta.label}`}
-                className={`achv-tier-section rarity-${group.tier}`}
-                aria-label={`${group.meta.label}成就`}
-              >
-                <header className={`achv-tier-head rarity-${group.tier}`}>
-                  <span className={`achv-tier-badge rarity-${group.tier}`}>
-                    <span className={`rarity-dot rarity-${group.tier}`} aria-hidden="true" />
-                    {group.meta.label} · {group.meta.colorName}
-                  </span>
-                  <span className="achv-tier-count tabular">
-                    已开启 {tierUnlocked} / {group.items.length}
-                  </span>
-                </header>
-                <div className="achv-grid">
-                  {group.items.map((item) => {
-                    const eager = runningIdx < 12;
-                    runningIdx += 1;
-                    return (
-                      <AchievementCard
-                        key={item.id}
-                        item={item}
-                        eager={eager}
-                        isClaiming={busyKey === item.claimKey || busyKey === item.id}
-                        bulkClaiming={bulkClaiming}
-                        focused={focusedId === item.id}
-                        onClaim={(a) => void handleClaimOne(a)}
-                        onClaimMulti={(a) => void handleClaimMulti(a)}
-                      />
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
+          {(() => {
+            let remainingBudget = mountedCount;
+            return tierGroups.map((group) => {
+              const take = Math.max(0, Math.min(group.items.length, remainingBudget));
+              remainingBudget -= take;
+              const visibleItems = take === group.items.length ? group.items : group.items.slice(0, take);
+              if (visibleItems.length === 0) return null;
+              const tierUnlocked = group.items.filter((a) => a.unlocked || (a.claimedStageCount ?? 0) > 0).length;
+              return (
+                <section
+                  key={`${group.tier}-${group.meta.label}`}
+                  className={`achv-tier-section rarity-${group.tier}`}
+                  aria-label={`${group.meta.label}成就`}
+                >
+                  <header className={`achv-tier-head rarity-${group.tier}`}>
+                    <span className={`achv-tier-badge rarity-${group.tier}`}>
+                      <span className={`rarity-dot rarity-${group.tier}`} aria-hidden="true" />
+                      {group.meta.label} · {group.meta.colorName}
+                    </span>
+                    <span className="achv-tier-count tabular">
+                      已开启 {tierUnlocked} / {group.items.length}
+                    </span>
+                  </header>
+                  <div className="achv-grid">
+                    {visibleItems.map((item) => {
+                      const eager = runningIdx < 12;
+                      runningIdx += 1;
+                      return (
+                        <AchievementCard
+                          key={item.id}
+                          item={item}
+                          eager={eager}
+                          isClaiming={busyKey === item.claimKey || busyKey === item.id}
+                          bulkClaiming={bulkClaiming}
+                          focused={focusedId === item.id}
+                          onClaim={handleClaimOne}
+                          onClaimMulti={handleClaimMulti}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            });
+          })()}
         </div>
       )}
 

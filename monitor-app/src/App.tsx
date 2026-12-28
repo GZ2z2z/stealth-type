@@ -59,12 +59,12 @@ const HistoryView = lazy(loadHistoryView);
 const SettingsView = lazy(loadSettingsView);
 
 const IDLE_VIEW_PREFETCHERS = [
-  loadAchievementsView,
   loadPracticeView,
-  loadProgressionView,
   loadShopView,
-  loadWordbanksView,
+  loadProgressionView,
+  loadAchievementsView,
   loadFingersKeysView,
+  loadWordbanksView,
   loadHistoryView,
   loadSettingsView,
   () => import('./components/Hand3DOverlay')
@@ -182,14 +182,33 @@ export function App() {
             img.decoding = 'async';
             img.src = `/icons/achievements/${id}.png`;
           }
+          const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+          const frameSvgs = [
+            isDark ? '/frames/common.svg#dark' : '/frames/common.svg',
+            isDark ? '/frames/rare.svg#dark' : '/frames/rare.svg',
+            '/frames/epic.svg',
+            '/frames/legendary.svg',
+            '/frames/common-etch.svg',
+            '/frames/rare-etch.svg',
+            '/frames/epic-etch.svg',
+            '/frames/legendary-etch.svg'
+          ];
+          for (const src of frameSvgs) {
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = src;
+          }
         }
         return;
       }
       const run = () => {
         if (cancelled || index >= IDLE_VIEW_PREFETCHERS.length) return;
         const loader = IDLE_VIEW_PREFETCHERS[index++];
-        void loader().catch(() => undefined);
-        scheduleNext();
+        void loader()
+          .catch(() => undefined)
+          .finally(() => {
+            if (!cancelled) scheduleNext();
+          });
       };
       if (typeof win.requestIdleCallback === 'function') {
         idleId = win.requestIdleCallback(run, { timeout: 900 });
@@ -198,7 +217,7 @@ export function App() {
       }
     };
 
-    timerId = window.setTimeout(scheduleNext, 250);
+    timerId = window.setTimeout(scheduleNext, 350);
     return () => {
       cancelled = true;
       if (idleId !== null && typeof win.cancelIdleCallback === 'function') {

@@ -165,8 +165,10 @@ export function SettingsView({
   useEffect(() => {
     if (isPreview) return;
     let cancelled = false;
+    let inFlight = false;
     const poll = () => {
-      if (document.hidden) return;
+      if (document.hidden || inFlight) return;
+      inFlight = true;
       void api
         .getSshTunnelStatus()
         .then((st) => {
@@ -177,7 +179,10 @@ export function SettingsView({
             setSshDraft(st.config);
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     };
     poll();
     const timer = window.setInterval(poll, 2500);

@@ -185,6 +185,10 @@
   .history .clickable:hover .history-chevron { color:var(--accent); }
   .audition:hover:not(:disabled) span { transform:scaleY(1.11); transition:transform .18s; }
 }
+/* Keep the practice host locked in place so switching back never triggers a transient scrollbar shift or scale jump. */
+.main-scroll .pv-host:not([hidden]) {
+  animation: none;
+}
 
 @media (prefers-reduced-motion:no-preference) {
   :is(.shopv-item,.achv-card):hover::before {

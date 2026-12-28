@@ -30,7 +30,7 @@ import {
   Sun,
   Volume2
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KEY_EFFECT_OPTIONS,
   KeyEffectCanvas,
@@ -174,18 +174,77 @@ const BASE_SWATCH_STYLES: Record<string, { bg: string; ring: string }> = {
   streak_shield_bundle: { bg: 'linear-gradient(135deg, #2563eb, #f59e0b)', ring: 'rgba(37,99,235,0.52)' }
 };
 
+const FX_OPTION_MAP = new Map(KEY_EFFECT_OPTIONS.map((o) => [o.id, o]));
+const KBD_STYLE_MAP = new Map(KEYBOARD_STYLES.map((s) => [s.id, s]));
+const INITIAL_SHOP_BATCH = 24;
+const SHOP_GRID_MIN_CARD = 280;
+const SHOP_GRID_COL_GAP = 14;
+const SHOP_GRID_ROW_GAP = 16;
+
+const SHOP_CONTENT_HEIGHT_COMPACT: Record<RewardCategory, number> = {
+  keyboard_style: 126,
+  key_effect: 126,
+  hand_material: 170,
+  sound_pack: 175,
+  desk_theme: 170,
+  rank_frame: 126,
+  consumable: 133
+};
+
+const SHOP_CONTENT_HEIGHT_WIDE: Record<RewardCategory, number> = {
+  keyboard_style: 148,
+  key_effect: 138,
+  hand_material: 187,
+  sound_pack: 188,
+  desk_theme: 180,
+  rank_frame: 155,
+  consumable: 158
+};
+
+function estimateCardBorderHeight(item: RewardItem, isWide: boolean): number {
+  const rarity = normalizeRarity(item.rarity);
+  const padY = rarity === 'epic' || rarity === 'legendary' ? 58 : 51;
+  const content = (isWide ? SHOP_CONTENT_HEIGHT_WIDE : SHOP_CONTENT_HEIGHT_COMPACT)[item.category as RewardCategory] ?? 126;
+  return content + padY;
+}
+
+function estimateRemainingHeight(
+  items: readonly RewardItem[],
+  startIdx: number,
+  cols: number,
+  isWide: boolean
+): number {
+  const safeCols = Math.max(1, cols);
+  let total = 0;
+  let rows = 0;
+  for (let i = startIdx; i < items.length; i += safeCols) {
+    let rowMax = 0;
+    const end = Math.min(items.length, i + safeCols);
+    for (let j = i; j < end; j++) {
+      const h = estimateCardBorderHeight(items[j]!, isWide);
+      if (h > rowMax) rowMax = h;
+    }
+    total += rowMax;
+    rows += 1;
+  }
+  if (rows > 1) {
+    total += (rows - 1) * SHOP_GRID_ROW_GAP;
+  }
+  return total;
+}
+
 function getSwatch(id: string): { bg: string; ring: string } {
   const design = newItems.get(id);
   if (design) return { bg: 'linear-gradient(135deg,'+design.a+','+design.b+')', ring: design.a+'77' };
   if (BASE_SWATCH_STYLES[id]) return BASE_SWATCH_STYLES[id]!;
-  const fxOpt = KEY_EFFECT_OPTIONS.find((o) => o.id === id);
+  const fxOpt = FX_OPTION_MAP.get(id as KeyEffectId);
   if (fxOpt) {
     return {
       bg: `linear-gradient(135deg, ${fxOpt.previewAccent}, ${fxOpt.previewSecondary})`,
       ring: `${fxOpt.previewAccent}77`
     };
   }
-  const kb = KEYBOARD_STYLES.find((s) => s.id === id);
+  const kb = KBD_STYLE_MAP.get(id as KeyboardStyleId);
   if (kb) {
     return { bg: kb.swatch, ring: kb.light.trim };
   }
@@ -238,6 +297,7 @@ export function ShopView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const workshopRef = useRef<HTMLElement | null>(null);
   const frameRef = useRef<HTMLElement | null>(null);
   const arenaRef = useRef<HTMLDivElement | null>(null);
@@ -245,9 +305,47 @@ export function ShopView({
   const effectCanvasRef = useRef<KeyEffectCanvasHandle | null>(null);
   const holdTimersRef = useRef(new Set<number>());
   const syncedInitialRef = useRef(false);
+  const onPurchaseRef = useRef(onPurchase);
+  const onEquipRef = useRef(onEquip);
+  onPurchaseRef.current = onPurchase;
+  onEquipRef.current = onEquip;
+
+  const [gridMetrics, setGridMetrics] = useState<{ cols: number; isWide: boolean }>({
+    cols: 3,
+    isWide: false
+  });
+  const filterKey = `${activeCategory}|${onlyNew ? 1 : 0}|${activeRarity}|${kbdFamily}`;
+  const [mountWindow, setMountWindow] = useState<{ key: string; count: number }>({
+    key: filterKey,
+    count: INITIAL_SHOP_BATCH
+  });
+  if (mountWindow.key !== filterKey) {
+    setMountWindow({ key: filterKey, count: INITIAL_SHOP_BATCH });
+  }
+  const mountedCount = mountWindow.key === filterKey ? mountWindow.count : INITIAL_SHOP_BATCH;
 
   useEffect(() => {
     setWorkshopTheme(theme);
+  }, [theme]);
+
+  // Pre-warm rarity frame and etching SVGs off the scroll critical path (especially on narrow viewports).
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    const frameSvgs = [
+      isDark ? '/frames/common.svg#dark' : '/frames/common.svg',
+      isDark ? '/frames/rare.svg#dark' : '/frames/rare.svg',
+      '/frames/epic.svg',
+      '/frames/legendary.svg',
+      '/frames/common-etch.svg',
+      '/frames/rare-etch.svg',
+      '/frames/epic-etch.svg',
+      '/frames/legendary-etch.svg'
+    ];
+    for (const src of frameSvgs) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = src;
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -314,16 +412,18 @@ export function ShopView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
+      const mapped = e.code === 'NumpadEnter' ? 'Enter' : e.code;
       if (
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          ((mapped === 'Enter' || e.key === ' ') &&
+            Boolean(target.closest('button, a, [role="button"], [role="tab"]'))))
       ) {
         return;
       }
-      const mapped = e.code === 'NumpadEnter' ? 'Enter' : e.code;
       const hit = PREVIEW_KEYS.find((k) => k.code === mapped);
       if (!hit) return;
       triggerKeyBurst(hit.code, hit.tone, e.code);
@@ -367,11 +467,11 @@ export function ShopView({
     [triggerKeyBurst]
   );
 
-  const handlePurchase = async (item: RewardItem) => {
+  const handlePurchase = useCallback(async (item: RewardItem) => {
     setToast(null);
     setBusyId(item.id);
     try {
-      await onPurchase(item.id);
+      await onPurchaseRef.current(item.id);
       setToast({ kind: 'ok', text: `已兑换「${item.name}」` });
       if (item.category === 'key_effect') {
         handleSelectPreview(item.id as KeyEffectId);
@@ -385,13 +485,13 @@ export function ShopView({
     } finally {
       setBusyId(null);
     }
-  };
+  }, [handleSelectPreview]);
 
-  const handleEquip = async (item: RewardItem) => {
+  const handleEquip = useCallback(async (item: RewardItem) => {
     setToast(null);
     setBusyId(item.id);
     try {
-      await onEquip(item.id);
+      await onEquipRef.current(item.id);
       if (item.category === 'hand_material') setVisuals({hands:'equipped'});
       setToast({ kind: 'ok', text: `已装备「${item.name}」` });
       if (item.category === 'key_effect') {
@@ -406,7 +506,32 @@ export function ShopView({
     } finally {
       setBusyId(null);
     }
-  };
+  }, [handleSelectPreview]);
+
+  const handleCardKeyEffect = useCallback((id: KeyEffectId) => {
+    arenaRef.current?.scrollIntoView({ block: 'nearest' });
+    handleSelectPreview(id);
+  }, [handleSelectPreview]);
+
+  const handleCardKeyboard = useCallback((id: KeyboardStyleId) => {
+    setPreviewKeyboard(id);
+    setActiveCategory((curr) => (curr === 'keyboard_style' ? curr : 'keyboard_style'));
+    window.requestAnimationFrame(() => {
+      workshopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  }, []);
+
+  const handleCardFrame = useCallback((id: string) => {
+    setPreviewFrame(id);
+    setActiveCategory('rank_frame');
+    window.requestAnimationFrame(() => frameRef.current?.scrollIntoView({ block: 'nearest' }));
+  }, []);
+
+  const handleCardTry = useCallback((category: RewardCategory, id: string) => {
+    setTryOn((prev) => ({ ...prev, [category]: id }));
+    setActiveCategory(category);
+    window.requestAnimationFrame(() => workshopRef.current?.scrollIntoView({ block: 'nearest' }));
+  }, []);
 
   const counts = useMemo(() => {
     const totals = new Map<string, number>();
@@ -439,6 +564,104 @@ export function ShopView({
       .filter((sec) => sec.items.length > 0);
   }, [activeCategory, activeRarity, kbdFamily, rewards, onlyNew]);
 
+  const totalFilteredItems = useMemo(
+    () => groupedSections.reduce((sum, sec) => sum + sec.items.length, 0),
+    [groupedSections]
+  );
+
+  const frames = useMemo(
+    () => rewards.filter((item) => item.category === 'rank_frame' && (!onlyNew || newItems.has(item.id))),
+    [rewards, onlyNew]
+  );
+
+  const hasProgression = progression !== null;
+  useEffect(() => {
+    const el = pageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const width = el.clientWidth;
+      if (!width) return;
+      const singleCol = window.matchMedia('(max-width: 860px)').matches;
+      const nextCols = singleCol
+        ? 1
+        : Math.max(1, Math.floor((width + SHOP_GRID_COL_GAP) / (SHOP_GRID_MIN_CARD + SHOP_GRID_COL_GAP)));
+      const nextWide = width >= 1162;
+      setGridMetrics((prev) =>
+        prev.cols === nextCols && prev.isWide === nextWide ? prev : { cols: nextCols, isWide: nextWide }
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasProgression]);
+
+  const mountProgressRef = useRef({
+    mountedCount,
+    totalFilteredItems,
+    cols: gridMetrics.cols
+  });
+  mountProgressRef.current = {
+    mountedCount,
+    totalFilteredItems,
+    cols: gridMetrics.cols
+  };
+
+  // Keep one stable passive scroll listener per filter to expand on-demand when scrolling toward the spacer.
+  useEffect(() => {
+    if (!hasProgression) return;
+    const scrollRoot = pageRef.current?.closest('.main-scroll') as HTMLElement | null;
+    if (!scrollRoot) return;
+    const ensureNearViewport = () => {
+      const { mountedCount: curMounted, totalFilteredItems: curTotal, cols } = mountProgressRef.current;
+      if (curMounted >= curTotal) return;
+      const spacer = pageRef.current?.querySelector('.shopv-grid-spacer') as HTMLElement | null;
+      if (!spacer) return;
+      const rootRect = scrollRoot.getBoundingClientRect();
+      const spacerRect = spacer.getBoundingClientRect();
+      const overshoot = rootRect.bottom + rootRect.height * 1.2 - spacerRect.top;
+      if (overshoot > 0) {
+        const extraRows = Math.ceil(overshoot / 180) + 2;
+        const jump = extraRows * Math.max(1, cols);
+        setMountWindow((prev) => {
+          if (prev.key !== filterKey) return prev;
+          return prev.count >= curTotal
+            ? prev
+            : { key: filterKey, count: Math.min(curTotal, prev.count + jump) };
+        });
+      }
+    };
+    scrollRoot.addEventListener('scroll', ensureNearViewport, { passive: true });
+    return () => {
+      scrollRoot.removeEventListener('scroll', ensureNearViewport);
+    };
+  }, [filterKey, hasProgression]);
+
+  // Progressively mount remaining rows after first paint in small slices, pausing background work during scroll bursts.
+  useEffect(() => {
+    if (mountedCount >= totalFilteredItems) return;
+    let rafId = 0;
+    const batchSize = Math.max(12, gridMetrics.cols * 3);
+    const step = () => {
+      const scrollRoot = pageRef.current?.closest('.main-scroll');
+      if (scrollRoot?.classList.contains('is-scrolling')) {
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+      setMountWindow((prev) => {
+        if (prev.key !== filterKey) return prev;
+        return prev.count >= totalFilteredItems
+          ? prev
+          : { key: filterKey, count: Math.min(totalFilteredItems, prev.count + batchSize) };
+      });
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [filterKey, mountedCount, totalFilteredItems, gridMetrics.cols]);
+
   if (loading && !progression) {
     return (
       <div className="view-loading" role="status">
@@ -463,7 +686,7 @@ export function ShopView({
 
   const eq = progression.equipped;
   const equippedName = (id: string, fallback: string) => itemById.get(id)?.name ?? fallback;
-  const previewMeta = KEY_EFFECT_OPTIONS.find((o) => o.id === previewEffect) ?? KEY_EFFECT_OPTIONS[2]!;
+  const previewMeta = FX_OPTION_MAP.get(previewEffect) ?? KEY_EFFECT_OPTIONS[2]!;
   const previewItem = itemById.get(previewEffect);
   const previewKbdSpec = resolveKeyboardStyle(previewKeyboard);
   const trialCategory = activeCategory === 'hand_material' || activeCategory === 'desk_theme' ||
@@ -471,90 +694,32 @@ export function ShopView({
   const trials = trialCategory ? groupedSections[0]?.items ?? [] : [];
   const trial = trialCategory && (trials.find(r => r.id === tryOn[trialCategory]) ??
     trials.find(r => r.equipped) ?? trials[0]);
-  const frames = rewards.filter(item => item.category === 'rank_frame' && (!onlyNew || newItems.has(item.id)));
   const selectedFrame = frames.find(item => item.id === (previewFrame ?? eq.rankFrame)) ?? frames[0];
   const selectedTier = previewTier ?? progression.rank.tierId;
   const previewKbdItem = itemById.get(previewKeyboard);
 
-  const renderActionControl = (item: RewardItem) => {
-    const isBusy = busyId === item.id;
-    const canAfford = progression.coins >= item.costCoins;
-
-    if (item.category === 'consumable') {
-      const parts = kitContents[item.id];
-      if (parts?.some(id => itemById.get(id)?.unlocked)) {
-        return <span className="shopv-equipped-tag">{parts.every(id => itemById.get(id)?.unlocked)
-          ? '套装已集齐' : '已拥有其中一件'}</span>;
-      }
-      return (
-        <button
-          type="button"
-          className="shopv-btn-buy"
-          disabled={isBusy || !canAfford}
-          title={canAfford ? `消耗 ${item.costCoins} 积分兑换` : '键力积分不足'}
-          onClick={(e) => {
-            e.stopPropagation();
-            void handlePurchase(item);
-          }}
-        >
-          {isBusy ? '兑换中…' : `消耗 ${item.costCoins} 积分兑换`}
-        </button>
-      );
-    }
-
-    if (item.equipped) {
-      return (
-        <span className="shopv-equipped-tag">
-          <Check size={14} aria-hidden="true" />
-          已装备
-        </span>
-      );
-    }
-
-    if (item.unlocked) {
-      return (
-        <button
-          type="button"
-          className="shopv-btn-equip"
-          disabled={isBusy}
-          onClick={(e) => {
-            e.stopPropagation();
-            void handleEquip(item);
-          }}
-        >
-          {isBusy ? '装备中…' : '装备使用'}
-        </button>
-      );
-    }
-
-    const reqLabel = formatUnlockRequirement(item.unlockRequirement);
-    const reqMet = isUnlockRequirementMet(item.unlockRequirement, progression.rank.tierId);
-    const blockedByReq = !item.unlocked && !reqMet;
-
-    return (
-      <button
-        type="button"
-        className="shopv-btn-buy"
-        disabled={isBusy || !canAfford || blockedByReq}
-        title={
-          blockedByReq
-            ? (reqLabel ?? '暂未满足解锁条件')
-            : canAfford
-              ? `消耗 ${item.costCoins} 积分兑换`
-              : '键力积分不足'
-        }
-        onClick={(e) => {
-          e.stopPropagation();
-          void handlePurchase(item);
-        }}
-      >
-        {isBusy ? '兑换中…' : blockedByReq ? (reqLabel ?? '未解锁') : `消耗 ${item.costCoins} 积分兑换`}
-      </button>
-    );
+  const getKitStatus = (item: RewardItem): 'none' | 'complete' | 'partial' => {
+    const parts = item.category === 'consumable' ? kitContents[item.id] : undefined;
+    if (!parts) return 'none';
+    if (parts.every((id) => itemById.get(id)?.unlocked)) return 'complete';
+    if (parts.some((id) => itemById.get(id)?.unlocked)) return 'partial';
+    return 'none';
   };
 
+  const renderActionControl = (item: RewardItem) => (
+    <ShopActionControl
+      item={item}
+      isBusy={busyId === item.id}
+      canAfford={progression.coins >= item.costCoins}
+      currentTierId={progression.rank.tierId}
+      kitStatus={getKitStatus(item)}
+      onPurchase={handlePurchase}
+      onEquip={handleEquip}
+    />
+  );
+
   return (
-    <div className="shopv-page">
+    <div ref={pageRef} className="shopv-page">
       {error && (
         <div className="inline-alert is-error" role="alert">
           <span>{error}</span>
@@ -900,137 +1065,339 @@ export function ShopView({
       )}
 
       {/* Store Sections */}
-      {groupedSections.map((sec) => (
-        <section key={sec.category} className="shopv-section" aria-label={sec.label}>
-          <div className="shopv-section-head">
-            <h2 className="shopv-section-title">
-              {categoryIcon(sec.category)}
-              {sec.label}
-            </h2>
-            <span className="shopv-section-count tabular">{sec.items.length} 件商品</span>
-          </div>
+      {(() => {
+        let remainingBudget = mountedCount;
+        const safeCols = Math.max(1, gridMetrics.cols);
+        return groupedSections.map((sec) => {
+          const take =
+            remainingBudget <= 0
+              ? 0
+              : remainingBudget >= sec.items.length
+                ? sec.items.length
+                : Math.min(sec.items.length, Math.ceil(remainingBudget / safeCols) * safeCols);
+          remainingBudget -= take;
+          const visibleItems = take === sec.items.length ? sec.items : sec.items.slice(0, take);
+          const unmountedHeight =
+            take < sec.items.length
+              ? estimateRemainingHeight(sec.items, take, gridMetrics.cols, gridMetrics.isWide)
+              : 0;
+          return (
+            <section
+              key={sec.category}
+              data-category={sec.category}
+              className="shopv-section"
+              aria-label={sec.label}
+            >
+              <div className="shopv-section-head">
+                <h2 className="shopv-section-title">
+                  {categoryIcon(sec.category)}
+                  {sec.label}
+                </h2>
+                <span className="shopv-section-count tabular">{sec.items.length} 件商品</span>
+              </div>
 
-          <div className="shopv-grid">
-            {sec.items.map((item) => {
-              const isKeyEffect = item.category === 'key_effect';
-              const isKbdStyle = item.category === 'keyboard_style';
-              const isFrame = item.category === 'rank_frame';
-              const canTry = item.category === 'desk_theme' || item.category === 'hand_material' || item.category === 'sound_pack';
-              const isPreviewable = isKeyEffect || isKbdStyle || isFrame;
-              const isPreviewing =
-                (canTry && trial?.id === item.id) ||
-                (isFrame && item.id === selectedFrame?.id) ||
-                (isKeyEffect && previewEffect === item.id) ||
-                (isKbdStyle && previewKeyboard === item.id);
-              const swatch = getSwatch(item.previewToken ?? item.id);
-              const isShield = item.id === 'streak_shield' || item.id === 'streak_shield_bundle';
-              const rarity = normalizeRarity(item.rarity);
-              const rarityLabel = RARITY_META[rarity].label;
-
-              return (
-                <article
-                  onPointerMove={followLight}
-                  key={item.id}
-                  className={`shopv-item rarity-${rarity} ${item.equipped ? 'is-equipped' : ''} ${isPreviewable ? 'is-previewable' : ''} ${isPreviewing ? 'is-previewing' : ''}`}
-                  onClick={
-                    isKeyEffect
-                      ? () => {
-                          arenaRef.current?.scrollIntoView({block:'nearest'});
-                          handleSelectPreview(item.id as KeyEffectId);
-                        }
-                      : isKbdStyle
-                        ? () => {
-                            setPreviewKeyboard(item.id as KeyboardStyleId);
-                            if (activeCategory !== 'keyboard_style') {
-                              setActiveCategory('keyboard_style');
-                            }
-                            window.requestAnimationFrame(() => {
-                              workshopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                            });
-                          }
-                        : isFrame ? () => {
-                            setPreviewFrame(item.id);
-                            setActiveCategory('rank_frame');
-                            window.requestAnimationFrame(() => frameRef.current?.scrollIntoView({block:'nearest'}));
-                          } : undefined
-                  }
-                >
-                  <Engraving tier={rarity} />
-                  <div className="shopv-item-top">
-                    <div
-                      className="shopv-swatch"
-                      style={{
-                        background: swatch.bg,
-                        boxShadow: `0 6px 16px -8px ${swatch.ring}`
-                      }}
-                      aria-hidden="true"
-                    >
-                       {isFrame ? <RankEmblem thumbnail tierId={selectedTier} frameId={item.id} size={48} theme={theme}/>
-                        : isKbdStyle ? <KeySample id={item.id} theme={theme}/> : categoryIcon(item.category)}
-                      <Insignia tier={rarity} />
-                    </div>
-
-                    <div className="shopv-item-copy">
-                      <div className="shopv-item-name-row">
-                        <span className="shopv-item-name">{item.name}</span>
-                        <span className="shopv-item-pills">
-                          <span className={`achv-rarity rarity-${rarity}`}>{rarityLabel}</span>
-                          {item.badgeText && (
-                            <span className={`shopv-badge-pill rarity-${rarity}`}>
-                              {item.badgeText}
-                            </span>
-                          )}
-                          {!item.unlocked && item.unlockRequirement && (
-                            <span
-                              className="shopv-badge-pill"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                            >
-                              <Lock size={10} aria-hidden="true" />
-                              {formatUnlockRequirement(item.unlockRequirement)}
-                            </span>
-                          )}
-                          {isShield && (
-                            <span className="shopv-qty-pill tabular">
-                              拥有 ×{progression.streakShields}
-                            </span>
-                          )}
-                          {isPreviewing && !item.equipped && (
-                            <span className="shopv-preview-tag">预览中</span>
-                          )}
-                        </span>
-                      </div>
-                      <div className="shopv-item-desc">{item.description}</div>
-                    </div>
-                  </div>
-
-                  {canTry && <div className="trial-buttons"><button className="achv-pill" type="button" aria-label={'试用'+item.name}
-                    onClick={() => {
-                      setTryOn({...tryOn,[item.category]:item.id});
-                      setActiveCategory(sec.category);
-                      window.requestAnimationFrame(()=>workshopRef.current?.scrollIntoView({block:'nearest'}));
-                    }}>{trial?.id===item.id?'正在试用':item.category==='sound_pack'?'上键盘试打':'上手预览'}</button>
-                    {item.category === 'sound_pack' && <Audition id={item.id} name={item.name}/>}
-                  </div>}
-                  <div className="shopv-item-foot tabular">
-                    {item.costCoins === 0 ? (
-                      <span className="shopv-price-meta is-free">默认免费解锁</span>
-                    ) : (
-                      <span className="shopv-price-meta">
-                        <Coins size={13} aria-hidden="true" />
-                        {item.costCoins.toLocaleString()} 积分
-                      </span>
-                    )}
-                    {renderActionControl(item)}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-      ))}
+              <div className="shopv-grid">
+                {visibleItems.map((item) => {
+                  const canTry =
+                    item.category === 'desk_theme' ||
+                    item.category === 'hand_material' ||
+                    item.category === 'sound_pack';
+                  const isPreviewing =
+                    (canTry && trial?.id === item.id) ||
+                    (item.category === 'rank_frame' && item.id === selectedFrame?.id) ||
+                    (item.category === 'key_effect' && previewEffect === item.id) ||
+                    (item.category === 'keyboard_style' && previewKeyboard === item.id);
+                  const isShieldItem = item.id === 'streak_shield' || item.id === 'streak_shield_bundle';
+                  return (
+                    <ShopItemCard
+                      key={item.id}
+                      item={item}
+                      theme={theme}
+                      isPreviewing={isPreviewing}
+                      isBusy={busyId === item.id}
+                      canAfford={progression.coins >= item.costCoins}
+                      currentTierId={progression.rank.tierId}
+                      selectedTier={item.category === 'rank_frame' ? selectedTier : ''}
+                      streakShields={isShieldItem ? progression.streakShields : 0}
+                      kitStatus={getKitStatus(item)}
+                      onPurchase={handlePurchase}
+                      onEquip={handleEquip}
+                      onSelectKeyEffect={handleCardKeyEffect}
+                      onSelectKeyboard={handleCardKeyboard}
+                      onSelectFrame={handleCardFrame}
+                      onTryItem={handleCardTry}
+                    />
+                  );
+                })}
+                {unmountedHeight > 0 && (
+                  <div
+                    className="shopv-grid-spacer"
+                    aria-hidden="true"
+                    style={{ height: unmountedHeight }}
+                  />
+                )}
+              </div>
+            </section>
+          );
+        });
+      })()}
     </div>
   );
 }
+
+interface ShopActionControlProps {
+  item: RewardItem;
+  isBusy: boolean;
+  canAfford: boolean;
+  currentTierId: string;
+  kitStatus: 'none' | 'complete' | 'partial';
+  onPurchase: (item: RewardItem) => void;
+  onEquip: (item: RewardItem) => void;
+}
+
+function ShopActionControl({
+  item,
+  isBusy,
+  canAfford,
+  currentTierId,
+  kitStatus,
+  onPurchase,
+  onEquip
+}: ShopActionControlProps) {
+  if (item.category === 'consumable') {
+    if (kitStatus !== 'none') {
+      return (
+        <span className="shopv-equipped-tag">
+          {kitStatus === 'complete' ? '套装已集齐' : '已拥有其中一件'}
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className="shopv-btn-buy"
+        disabled={isBusy || !canAfford}
+        title={canAfford ? `消耗 ${item.costCoins} 积分兑换` : '键力积分不足'}
+        onClick={(e) => {
+          e.stopPropagation();
+          onPurchase(item);
+        }}
+      >
+        {isBusy ? '兑换中…' : `消耗 ${item.costCoins} 积分兑换`}
+      </button>
+    );
+  }
+
+  if (item.equipped) {
+    return (
+      <span className="shopv-equipped-tag">
+        <Check size={14} aria-hidden="true" />
+        已装备
+      </span>
+    );
+  }
+
+  if (item.unlocked) {
+    return (
+      <button
+        type="button"
+        className="shopv-btn-equip"
+        disabled={isBusy}
+        onClick={(e) => {
+          e.stopPropagation();
+          onEquip(item);
+        }}
+      >
+        {isBusy ? '装备中…' : '装备使用'}
+      </button>
+    );
+  }
+
+  const reqLabel = formatUnlockRequirement(item.unlockRequirement);
+  const reqMet = isUnlockRequirementMet(item.unlockRequirement, currentTierId);
+  const blockedByReq = !item.unlocked && !reqMet;
+
+  return (
+    <button
+      type="button"
+      className="shopv-btn-buy"
+      disabled={isBusy || !canAfford || blockedByReq}
+      title={
+        blockedByReq
+          ? (reqLabel ?? '暂未满足解锁条件')
+          : canAfford
+            ? `消耗 ${item.costCoins} 积分兑换`
+            : '键力积分不足'
+      }
+      onClick={(e) => {
+        e.stopPropagation();
+        onPurchase(item);
+      }}
+    >
+      {isBusy ? '兑换中…' : blockedByReq ? (reqLabel ?? '未解锁') : `消耗 ${item.costCoins} 积分兑换`}
+    </button>
+  );
+}
+
+interface ShopItemCardProps {
+  item: RewardItem;
+  theme: 'light' | 'dark';
+  isPreviewing: boolean;
+  isBusy: boolean;
+  canAfford: boolean;
+  currentTierId: string;
+  selectedTier: string;
+  streakShields: number;
+  kitStatus: 'none' | 'complete' | 'partial';
+  onPurchase: (item: RewardItem) => void;
+  onEquip: (item: RewardItem) => void;
+  onSelectKeyEffect: (id: KeyEffectId) => void;
+  onSelectKeyboard: (id: KeyboardStyleId) => void;
+  onSelectFrame: (id: string) => void;
+  onTryItem: (category: RewardCategory, id: string) => void;
+}
+
+const ShopItemCard = memo(function ShopItemCard({
+  item,
+  theme,
+  isPreviewing,
+  isBusy,
+  canAfford,
+  currentTierId,
+  selectedTier,
+  streakShields,
+  kitStatus,
+  onPurchase,
+  onEquip,
+  onSelectKeyEffect,
+  onSelectKeyboard,
+  onSelectFrame,
+  onTryItem
+}: ShopItemCardProps) {
+  const isKeyEffect = item.category === 'key_effect';
+  const isKbdStyle = item.category === 'keyboard_style';
+  const isFrame = item.category === 'rank_frame';
+  const canTry =
+    item.category === 'desk_theme' ||
+    item.category === 'hand_material' ||
+    item.category === 'sound_pack';
+  const isPreviewable = isKeyEffect || isKbdStyle || isFrame;
+  const swatch = getSwatch(item.previewToken ?? item.id);
+  const isShield = item.id === 'streak_shield' || item.id === 'streak_shield_bundle';
+  const rarity = normalizeRarity(item.rarity);
+  const rarityLabel = RARITY_META[rarity].label;
+
+  const triggerPreview = () => {
+    if (isKeyEffect) {
+      onSelectKeyEffect(item.id as KeyEffectId);
+    } else if (isKbdStyle) {
+      onSelectKeyboard(item.id as KeyboardStyleId);
+    } else if (isFrame) {
+      onSelectFrame(item.id);
+    }
+  };
+
+  return (
+    <article
+      onPointerMove={followLight}
+      className={`shopv-item rarity-${rarity} ${item.equipped ? 'is-equipped' : ''} ${isPreviewable ? 'is-previewable' : ''} ${isPreviewing ? 'is-previewing' : ''}`}
+      onClick={isPreviewable ? triggerPreview : undefined}
+    >
+      <Engraving tier={rarity} />
+      <div className="shopv-item-top">
+        <div
+          className="shopv-swatch"
+          style={{
+            background: swatch.bg,
+            boxShadow: `0 6px 16px -8px ${swatch.ring}`
+          }}
+          aria-hidden="true"
+        >
+          {isFrame ? (
+            <RankEmblem thumbnail tierId={selectedTier} frameId={item.id} size={48} theme={theme} />
+          ) : isKbdStyle ? (
+            <KeySample id={item.id} theme={theme} />
+          ) : (
+            categoryIcon(item.category)
+          )}
+          <Insignia tier={rarity} />
+        </div>
+
+        <div className="shopv-item-copy">
+          <div className="shopv-item-name-row">
+            {isPreviewable ? (
+              <button
+                type="button"
+                className="shopv-item-name shopv-preview-trigger"
+                aria-label={`预览 ${item.name}`}
+                aria-pressed={isPreviewing}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  triggerPreview();
+                }}
+              >
+                {item.name}
+              </button>
+            ) : (
+              <span className="shopv-item-name">{item.name}</span>
+            )}
+            <span className="shopv-item-pills">
+              <span className={`achv-rarity rarity-${rarity}`}>{rarityLabel}</span>
+              {item.badgeText && (
+                <span className={`shopv-badge-pill rarity-${rarity}`}>{item.badgeText}</span>
+              )}
+              {!item.unlocked && item.unlockRequirement && (
+                <span
+                  className="shopv-badge-pill"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                >
+                  <Lock size={10} aria-hidden="true" />
+                  {formatUnlockRequirement(item.unlockRequirement)}
+                </span>
+              )}
+              {isShield && <span className="shopv-qty-pill tabular">拥有 ×{streakShields}</span>}
+              {isPreviewing && !item.equipped && <span className="shopv-preview-tag">预览中</span>}
+            </span>
+          </div>
+          <div className="shopv-item-desc">{item.description}</div>
+        </div>
+      </div>
+
+      {canTry && (
+        <div className="trial-buttons">
+          <button
+            className="achv-pill"
+            type="button"
+            aria-label={'试用' + item.name}
+            onClick={() => onTryItem(item.category as RewardCategory, item.id)}
+          >
+            {isPreviewing ? '正在试用' : item.category === 'sound_pack' ? '上键盘试打' : '上手预览'}
+          </button>
+          {item.category === 'sound_pack' && <Audition id={item.id} name={item.name} />}
+        </div>
+      )}
+      <div className="shopv-item-foot tabular">
+        {item.costCoins === 0 ? (
+          <span className="shopv-price-meta is-free">默认免费解锁</span>
+        ) : (
+          <span className="shopv-price-meta">
+            <Coins size={13} aria-hidden="true" />
+            {item.costCoins.toLocaleString()} 积分
+          </span>
+        )}
+        <ShopActionControl
+          item={item}
+          isBusy={isBusy}
+          canAfford={canAfford}
+          currentTierId={currentTierId}
+          kitStatus={kitStatus}
+          onPurchase={onPurchase}
+          onEquip={onEquip}
+        />
+      </div>
+    </article>
+  );
+});
 
 // Keep high-frequency keyboard input inside the preview instead of reconciling
 // the catalog on every keydown.
@@ -1041,7 +1408,13 @@ function KeyboardBench({trySound,...props}: React.ComponentProps<typeof Keyboard
     const press = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
       if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true]')) return;
-      if (e.target instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return;
+      if (
+        e.target instanceof Element &&
+        e.target.closest('button, a, [role="button"], [role="tab"]') &&
+        (e.key === ' ' || e.key === 'Enter')
+      ) {
+        return;
+      }
       if (e.key === ' ') e.preventDefault();
       if (trySound) fx.trySwitch(trySound, e.code || e.key);
       else playSwitch(e.code || e.key, true);
