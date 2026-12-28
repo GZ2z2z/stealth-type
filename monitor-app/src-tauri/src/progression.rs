@@ -811,6 +811,134 @@ fn is_builtin_bank(bank_id: &str) -> bool {
     BUILTIN_16_BANKS.contains(&bank_id)
 }
 
+const EXAM_TICKET_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+
+fn is_zh_bank(bank_id: &str) -> bool {
+    ZH_BANKS.contains(&bank_id)
+        || crate::pools::pool_spec(bank_id).is_some_and(|s| s.mode == "zh")
+}
+
+fn is_en_bank(bank_id: &str) -> bool {
+    EN_BANKS.contains(&bank_id)
+        || crate::pools::pool_spec(bank_id).is_some_and(|s| s.mode == "en")
+}
+
+struct ActivitySnapshot {
+    start: i64,
+    total_lines: i64,
+    line_char_scaled_xp: i64,
+    perfect_lines: i64,
+    lines_ge_95: i64,
+    lines_ge_98: i64,
+    max_perfect_run: i64,
+    max_line_cpm: f64,
+    lifetime_chars: i64,
+    lifetime_corrected: i64,
+    today_lines: i64,
+    today_precision_lines: i64,
+    today_weak_lines: i64,
+    today_fast_180_lines: i64,
+    today_banks: HashSet<String>,
+    week_lines: i64,
+    week_acc_98_lines: i64,
+    week_banks: HashSet<String>,
+    week_dates: HashSet<String>,
+    builtin_banks_completed: HashSet<String>,
+    all_banks_completed: HashSet<String>,
+    zh_lines: i64,
+    en_lines: i64,
+    pinky_good_lines: i64,
+    sym_pure_good_lines: i64,
+    lshift_good_lines: i64,
+    rshift_good_lines: i64,
+    num_good_lines: i64,
+    num_ladder_good_lines: i64,
+    mixed_all_good_lines: i64,
+    weak_drill_lines: i64,
+    poetry_lines: i64,
+    idiom_lines: i64,
+    quote_lines: i64,
+    dev_lines: i64,
+    benchmark_lines: i64,
+    weekend_lines: i64,
+    night_owl_lines: i64,
+    early_bird_lines: i64,
+    lunch_lines: i64,
+    evening_lines: i64,
+    lifetime_eff_chars: i64,
+    lifetime_timed_duration_ms: i64,
+    total_chars: i64,
+    total_line_duration_ms: i64,
+    zh_peak_cpm: f64,
+    en_peak_cpm: f64,
+    code_peak_cpm: f64,
+    num_peak_cpm: f64,
+    sym_peak_cpm: f64,
+    mixed_peak_cpm: f64,
+    perfect_peak_cpm: f64,
+    lines_cpm_200: i64,
+    lines_cpm_300: i64,
+    lines_cpm_400: i64,
+    max_cpm_220_run: i64,
+    no_backspace_lines: i64,
+    low_lag_lines: i64,
+    zh_lines_ge_98: i64,
+    en_lines_ge_98: i64,
+    code_lines_ge_97: i64,
+    num_lines_ge_98: i64,
+    sym_lines_ge_95: i64,
+    long_perfect_lines: i64,
+    punct_lines: i64,
+    num_sym_lines: i64,
+    zh_tech_lines: i64,
+    en_tech_lines: i64,
+    zh_words_lines: i64,
+    en_words_lines: i64,
+    custom_bank_lines: i64,
+    day_lines: HashMap<String, i64>,
+    day_banks_map: HashMap<String, HashSet<String>>,
+    day_chars_map: HashMap<String, i64>,
+    day_corr_map: HashMap<String, i64>,
+    day_line_ks: HashMap<String, i64>,
+    session_line_counts: HashMap<String, i64>,
+    session_cpm_agg: HashMap<String, (i64, i64, i64)>,
+    session_acc_agg: HashMap<String, (i64, i64, i64)>,
+    session_dur_map: HashMap<String, i64>,
+    desktop_lines: i64,
+    vscode_lines: i64,
+    total_keystrokes: i64,
+    today_keystrokes: i64,
+    week_keystrokes: i64,
+    day_ks: HashMap<String, i64>,
+    finger_counts: HashMap<String, i64>,
+    all_9_fingers_min: i64,
+    same_finger_correct_keys: i64,
+    shift_clean_lines: i64,
+    median_latency_ms: i64,
+    bigram_latency_ms: i64,
+    effective_dates: HashSet<String>,
+    has_desktop: bool,
+    has_vscode: bool,
+}
+
+struct MutableProgressionSnapshot {
+    checkins_by_date: HashMap<String, CheckinSyncRecord>,
+    checkin_xp: i64,
+    checkin_coins: i64,
+    claimed_keys: HashSet<String>,
+    claimed_xp: i64,
+    exam_rp: i64,
+    claimed_coins: i64,
+    unlocked_ids: HashSet<String>,
+    unlocked_spent: i64,
+    equipped: EquippedCosmetics,
+    passed_exams: Vec<PassedRankExam>,
+    passed_exams_map: HashMap<String, PassedRankExam>,
+    streak_shields: i64,
+    consumable_spent: i64,
+    growth_coin_credit: i64,
+}
+
 struct EvaluatedContext {
     overview: ProgressionOverview,
     metrics: AchievementMetrics,
@@ -821,20 +949,16 @@ struct EvaluatedContext {
     today: NaiveDate,
 }
 
-fn evaluate_progression_in_conn(
+fn snapshot_activity_in_conn(
     conn: &Connection,
-    daily_goal_chars: i64,
     now: DateTime<Local>,
-) -> Result<EvaluatedContext, String> {
+) -> Result<ActivitySnapshot, String> {
     // Only growth has a start boundary. Analytics and the event journal remain complete.
     let start = read_meta_i64(conn, "growth_started_at", 0);
     let today = now.date_naive();
-    let today_str = today.format("%Y-%m-%d").to_string();
     let today_start = local_date_start_ms(today);
     let week_monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
     let week_start = local_date_start_ms(week_monday);
-    let iso = today.iso_week();
-    let week_str = format!("{:04}-W{:02}", iso.year(), iso.week());
 
     // 1. Single-pass scan over completed lines
     let mut total_lines = 0i64;
@@ -883,8 +1007,8 @@ fn evaluate_progression_in_conn(
     let mut early_bird_lines = 0i64;
     let mut lunch_lines = 0i64;
     let mut evening_lines = 0i64;
-    let mut lifetime_cpm_sum = 0.0f64;
-    let mut lifetime_cpm_count = 0i64;
+    let mut lifetime_eff_chars = 0i64;
+    let mut lifetime_timed_duration_ms = 0i64;
     let mut total_chars = 0i64;
     let mut total_line_duration_ms = 0i64;
     let mut zh_peak_cpm = 0.0f64;
@@ -919,15 +1043,19 @@ fn evaluate_progression_in_conn(
     let mut day_chars_map: HashMap<String, i64> = HashMap::new();
     let mut day_corr_map: HashMap<String, i64> = HashMap::new();
     let mut session_line_counts: HashMap<String, i64> = HashMap::new();
-    let mut session_cpm_sum: HashMap<String, (f64, i64)> = HashMap::new();
-    let mut session_acc_sum: HashMap<String, (f64, i64)> = HashMap::new();
+    let mut session_cpm_agg: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    let mut session_acc_agg: HashMap<String, (i64, i64, i64)> = HashMap::new();
     let mut session_dur_map: HashMap<String, i64> = HashMap::new();
     let mut desktop_lines = 0i64;
     let mut vscode_lines = 0i64;
     let mut session_lang: HashMap<String, String> = HashMap::new();
     {
         let mut s_stmt = conn
-            .prepare("SELECT id, language_id FROM sessions WHERE started_at >= ?1")
+            .prepare(
+                "SELECT id, language_id FROM sessions
+                 WHERE started_at >= ?1 OR ended_at >= ?1
+                    OR id IN (SELECT DISTINCT session_id FROM lines WHERE ts >= ?1)",
+            )
             .map_err(|e| e.to_string())?;
         let s_rows = s_stmt
             .query_map([start], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -992,12 +1120,16 @@ fn evaluate_progression_in_conn(
             }
             *session_line_counts.entry(session_id.clone()).or_insert(0) += 1;
             *session_dur_map.entry(session_id.clone()).or_insert(0) += dur;
+            if dur >= 200 && chars > 0 {
+                let eff = if chars > 1 { chars - 1 } else { chars };
+                lifetime_eff_chars = lifetime_eff_chars.saturating_add(eff);
+                lifetime_timed_duration_ms = lifetime_timed_duration_ms.saturating_add(dur);
+                let sc = session_cpm_agg.entry(session_id.clone()).or_insert((0, 0, 0));
+                sc.0 = sc.0.saturating_add(eff);
+                sc.1 = sc.1.saturating_add(dur);
+                sc.2 += 1;
+            }
             if cpm.is_finite() && cpm > 0.0 {
-                lifetime_cpm_sum += cpm;
-                lifetime_cpm_count += 1;
-                let sc = session_cpm_sum.entry(session_id.clone()).or_insert((0.0, 0));
-                sc.0 += cpm;
-                sc.1 += 1;
                 if cpm > max_line_cpm {
                     max_line_cpm = cpm;
                 }
@@ -1013,9 +1145,10 @@ fn evaluate_progression_in_conn(
             } else {
                 cur_cpm_220_run = 0;
             }
-            let sa = session_acc_sum.entry(session_id).or_insert((0.0, 0));
-            sa.0 += acc;
-            sa.1 += 1;
+            let sa = session_acc_agg.entry(session_id).or_insert((0, 0, 0));
+            sa.0 = sa.0.saturating_add((chars - corr).max(0));
+            sa.1 = sa.1.saturating_add(chars);
+            sa.2 += 1;
 
             if acc >= 0.95 {
                 lines_ge_95 += 1;
@@ -1055,12 +1188,12 @@ fn evaluate_progression_in_conn(
             if is_builtin_bank(&bank_id) {
                 builtin_banks_completed.insert(bank_id.clone());
             }
-            if ZH_BANKS.contains(&bank_id.as_str()) {
+            if is_zh_bank(&bank_id) {
                 zh_lines += 1;
                 if cpm.is_finite() && cpm > zh_peak_cpm { zh_peak_cpm = cpm; }
                 if acc >= 0.98 { zh_lines_ge_98 += 1; }
             }
-            if EN_BANKS.contains(&bank_id.as_str()) {
+            if is_en_bank(&bank_id) {
                 en_lines += 1;
                 if cpm.is_finite() && cpm > en_peak_cpm { en_peak_cpm = cpm; }
                 if acc >= 0.98 { en_lines_ge_98 += 1; }
@@ -1189,38 +1322,50 @@ fn evaluate_progression_in_conn(
         }
     }
 
-    // 2. Keystrokes aggregate queries (all index-backed; valid correct keystrokes only)
-    let ks_total: i64 = conn
-        .query_row("SELECT COUNT(*) FROM keystrokes WHERE ts >= ?1 AND correct = 1", [start], |r| r.get(0))
-        .unwrap_or(0);
-    let today_ks: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM keystrokes WHERE ts >= ?1 AND correct = 1",
-            params![today_start.max(start)],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-    let week_ks: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM keystrokes WHERE ts >= ?1 AND correct = 1",
-            params![week_start.max(start)],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-
+    // 2. Consolidated keystrokes scan (replaces 6 separate queries over correct=1 rows)
+    let mut ks_total = 0i64;
+    let mut today_ks = 0i64;
+    let mut week_ks = 0i64;
+    let mut same_finger_correct_keys = 0i64;
     let mut day_ks: HashMap<String, i64> = HashMap::new();
+    let mut finger_counts: HashMap<String, i64> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare("SELECT (ts / 900000) * 900000, COUNT(*) FROM keystrokes WHERE ts >= ?1 AND correct = 1 GROUP BY ts / 900000")
+            .prepare(
+                "SELECT (ts / 900000) * 900000, finger, COUNT(*),
+                        SUM(CASE WHEN ts >= ?2 THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN ts >= ?3 THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN same_finger = 1 THEN 1 ELSE 0 END)
+                 FROM keystrokes
+                 WHERE ts >= ?1 AND correct = 1
+                 GROUP BY ts / 900000, finger",
+            )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([start], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+            .query_map(
+                params![start, today_start.max(start), week_start.max(start)],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, i64>(5)?,
+                    ))
+                },
+            )
             .map_err(|e| e.to_string())?;
-        for (bucket_ts, cnt) in rows.flatten() {
+        for (bucket_ts, finger, cnt, t_cnt, w_cnt, sf_cnt) in rows.flatten() {
+            ks_total += cnt;
+            today_ks += t_cnt;
+            week_ks += w_cnt;
+            same_finger_correct_keys += sf_cnt;
+            *finger_counts.entry(finger).or_insert(0) += cnt;
             if let Some(ds) = date_string_from_ts(bucket_ts) {
                 effective_dates.insert(ds.clone());
                 *day_ks.entry(ds.clone()).or_insert(0) += cnt;
-                if bucket_ts >= week_start {
+                if w_cnt > 0 || bucket_ts >= week_start {
                     week_dates.insert(ds);
                 }
             }
@@ -1239,39 +1384,28 @@ fn evaluate_progression_in_conn(
         }
     }
 
-    let mut finger_counts: HashMap<String, i64> = HashMap::new();
-    {
-        let mut stmt = conn
-            .prepare("SELECT finger, COUNT(*) FROM keystrokes WHERE ts >= ?1 AND correct = 1 GROUP BY finger")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([start], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-            .map_err(|e| e.to_string())?;
-        for (finger, cnt) in rows.flatten() {
-            finger_counts.insert(finger, cnt);
-        }
-    }
     let all_9_fingers_min = MAIN_9_FINGERS
         .iter()
         .map(|f| *finger_counts.get(*f).unwrap_or(&0))
         .min()
         .unwrap_or(0);
-    let same_finger_correct_keys: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM keystrokes WHERE ts >= ?1 AND same_finger = 1 AND correct = 1",
-            [start],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
+
     let shift_clean_lines: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM lines l WHERE l.ts >= ?1
-             AND EXISTS (SELECT 1 FROM keystrokes k WHERE k.session_id = l.session_id AND k.line_id = l.line_id AND k.shift_finger IS NOT NULL)
-             AND NOT EXISTS (SELECT 1 FROM keystrokes k WHERE k.session_id = l.session_id AND k.line_id = l.line_id AND k.possible_shift_miss = 1)",
+            "SELECT COUNT(*) FROM lines l
+             INNER JOIN (
+                 SELECT session_id, line_id, MAX(possible_shift_miss) AS had_miss
+                 FROM keystrokes
+                 WHERE shift_finger IS NOT NULL
+                 GROUP BY session_id, line_id
+             ) sk ON sk.session_id = l.session_id
+                 AND sk.line_id = COALESCE(NULLIF(l.line_id, ''), l.id)
+             WHERE l.ts >= ?1 AND sk.had_miss = 0",
             [start],
             |r| r.get(0),
         )
         .unwrap_or(0);
+
     // O(1) capped recent latency metrics (indexed by ts DESC)
     let mut recent_lat: Vec<i64> = Vec::with_capacity(1000);
     {
@@ -1319,7 +1453,9 @@ fn evaluate_progression_in_conn(
             .prepare(
                 "SELECT s.started_at, s.language_id
                  FROM sessions s
-                 WHERE s.started_at >= ?1 AND (s.total_keystrokes > 0
+                 WHERE (s.started_at >= ?1 OR s.ended_at >= ?1
+                    OR EXISTS(SELECT 1 FROM lines l WHERE l.session_id = s.id AND l.ts >= ?1))
+                   AND (s.total_keystrokes > 0
                     OR EXISTS(SELECT 1 FROM lines l WHERE l.session_id = s.id)
                     OR EXISTS(SELECT 1 FROM keystrokes k WHERE k.session_id = s.id))",
             )
@@ -1328,8 +1464,10 @@ fn evaluate_progression_in_conn(
             .query_map([start], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
             .map_err(|e| e.to_string())?;
         for (started_at, lang) in rows.flatten() {
-            if let Some(ds) = date_string_from_ts(started_at) {
-                effective_dates.insert(ds);
+            if started_at >= start {
+                if let Some(ds) = date_string_from_ts(started_at) {
+                    effective_dates.insert(ds);
+                }
             }
             let trimmed = lang.trim();
             if trimmed == "stealthtype-studio" || trimmed == "studio" {
@@ -1340,7 +1478,106 @@ fn evaluate_progression_in_conn(
         }
     }
 
-    // 4. Check-ins, claimed rewards, unlocked items, equipped items, rank exams, shields
+    Ok(ActivitySnapshot {
+        start,
+        total_lines,
+        line_char_scaled_xp,
+        perfect_lines,
+        lines_ge_95,
+        lines_ge_98,
+        max_perfect_run,
+        max_line_cpm,
+        lifetime_chars,
+        lifetime_corrected,
+        today_lines,
+        today_precision_lines,
+        today_weak_lines,
+        today_fast_180_lines,
+        today_banks,
+        week_lines,
+        week_acc_98_lines,
+        week_banks,
+        week_dates,
+        builtin_banks_completed,
+        all_banks_completed,
+        zh_lines,
+        en_lines,
+        pinky_good_lines,
+        sym_pure_good_lines,
+        lshift_good_lines,
+        rshift_good_lines,
+        num_good_lines,
+        num_ladder_good_lines,
+        mixed_all_good_lines,
+        weak_drill_lines,
+        poetry_lines,
+        idiom_lines,
+        quote_lines,
+        dev_lines,
+        benchmark_lines,
+        weekend_lines,
+        night_owl_lines,
+        early_bird_lines,
+        lunch_lines,
+        evening_lines,
+        lifetime_eff_chars,
+        lifetime_timed_duration_ms,
+        total_chars,
+        total_line_duration_ms,
+        zh_peak_cpm,
+        en_peak_cpm,
+        code_peak_cpm,
+        num_peak_cpm,
+        sym_peak_cpm,
+        mixed_peak_cpm,
+        perfect_peak_cpm,
+        lines_cpm_200,
+        lines_cpm_300,
+        lines_cpm_400,
+        max_cpm_220_run,
+        no_backspace_lines,
+        low_lag_lines,
+        zh_lines_ge_98,
+        en_lines_ge_98,
+        code_lines_ge_97,
+        num_lines_ge_98,
+        sym_lines_ge_95,
+        long_perfect_lines,
+        punct_lines,
+        num_sym_lines,
+        zh_tech_lines,
+        en_tech_lines,
+        zh_words_lines,
+        en_words_lines,
+        custom_bank_lines,
+        day_lines,
+        day_banks_map,
+        day_chars_map,
+        day_corr_map,
+        day_line_ks,
+        session_line_counts,
+        session_cpm_agg,
+        session_acc_agg,
+        session_dur_map,
+        desktop_lines,
+        vscode_lines,
+        total_keystrokes: ks_total.max(lines_total_ks),
+        today_keystrokes: today_ks.max(today_line_ks),
+        week_keystrokes: week_ks.max(week_line_ks),
+        day_ks,
+        finger_counts,
+        all_9_fingers_min,
+        same_finger_correct_keys,
+        shift_clean_lines,
+        median_latency_ms,
+        bigram_latency_ms,
+        effective_dates,
+        has_desktop,
+        has_vscode,
+    })
+}
+
+fn snapshot_mutable_in_conn(conn: &Connection) -> Result<MutableProgressionSnapshot, String> {
     let mut checkins_by_date: HashMap<String, CheckinSyncRecord> = HashMap::new();
     let mut checkin_xp = 0i64;
     let mut checkin_coins = 0i64;
@@ -1365,18 +1602,8 @@ fn evaluate_progression_in_conn(
             })
             .map_err(|e| e.to_string())?;
         for rec in rows.flatten() {
-            checkin_xp += rec.xp_awarded.max(0);
-            checkin_coins += rec.coins_awarded.max(0);
-            effective_dates.insert(rec.date.clone());
-            if let Ok(parsed) = NaiveDate::parse_from_str(&rec.date, "%Y-%m-%d") {
-                if parsed >= week_monday && parsed <= today {
-                    week_dates.insert(rec.date.clone());
-                }
-                if rec.used_shield {
-                    let bridged = (parsed - Duration::days(1)).format("%Y-%m-%d").to_string();
-                    effective_dates.insert(bridged);
-                }
-            }
+            checkin_xp = checkin_xp.saturating_add(rec.xp_awarded.max(0));
+            checkin_coins = checkin_coins.saturating_add(rec.coins_awarded.max(0));
             checkins_by_date.insert(rec.date.clone(), rec);
         }
     }
@@ -1402,11 +1629,11 @@ fn evaluate_progression_in_conn(
         for (k, kind, xp, c) in rows.flatten() {
             claimed_keys.insert(k);
             let xp_pos = xp.max(0);
-            claimed_xp += xp_pos;
+            claimed_xp = claimed_xp.saturating_add(xp_pos);
             if kind == "exam" {
                 exam_rp = exam_rp.saturating_add(xp_pos);
             }
-            claimed_coins += c.max(0);
+            claimed_coins = claimed_coins.saturating_add(c.max(0));
         }
     }
 
@@ -1421,7 +1648,7 @@ fn evaluate_progression_in_conn(
             .map_err(|e| e.to_string())?;
         for (id, cost) in rows.flatten() {
             unlocked_ids.insert(id);
-            unlocked_spent += cost.max(0);
+            unlocked_spent = unlocked_spent.saturating_add(cost.max(0));
         }
     }
 
@@ -1474,20 +1701,72 @@ fn evaluate_progression_in_conn(
 
     let streak_shields = read_meta_i64(conn, "streak_shields_count", 1).max(0);
     let consumable_spent = read_meta_i64(conn, "coins_spent", 0).max(0);
+    let growth_coin_credit = read_meta_i64(conn, "growth_coin_credit", 0).max(0);
 
-    // 5. Combined metrics
-    let total_keystrokes = ks_total.max(lines_total_ks);
-    let today_keystrokes = today_ks.max(today_line_ks);
-    let week_keystrokes = week_ks.max(week_line_ks);
+    Ok(MutableProgressionSnapshot {
+        checkins_by_date,
+        checkin_xp,
+        checkin_coins,
+        claimed_keys,
+        claimed_xp,
+        exam_rp,
+        claimed_coins,
+        unlocked_ids,
+        unlocked_spent,
+        equipped,
+        passed_exams,
+        passed_exams_map,
+        streak_shields,
+        consumable_spent,
+        growth_coin_credit,
+    })
+}
+
+fn build_context_from_snapshots(
+    act: &ActivitySnapshot,
+    mut_state: MutableProgressionSnapshot,
+    daily_goal_chars: i64,
+    today: NaiveDate,
+) -> EvaluatedContext {
+    let today_str = today.format("%Y-%m-%d").to_string();
+    let week_monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+    let iso = today.iso_week();
+    let week_str = format!("{:04}-W{:02}", iso.year(), iso.week());
+
+    let mut effective_dates = act.effective_dates.clone();
+    let mut week_dates = act.week_dates.clone();
+    for rec in mut_state.checkins_by_date.values() {
+        effective_dates.insert(rec.date.clone());
+        if let Ok(parsed) = NaiveDate::parse_from_str(&rec.date, "%Y-%m-%d") {
+            if parsed >= week_monday && parsed <= today {
+                week_dates.insert(rec.date.clone());
+            }
+            if rec.used_shield {
+                let bridged = (parsed - Duration::days(1)).format("%Y-%m-%d").to_string();
+                effective_dates.insert(bridged);
+            }
+        }
+    }
+
+    let checkins_by_date = mut_state.checkins_by_date;
+    let claimed_keys = mut_state.claimed_keys;
+    let unlocked_ids = mut_state.unlocked_ids;
+    let equipped = mut_state.equipped;
+    let passed_exams = mut_state.passed_exams;
+    let streak_shields = mut_state.streak_shields;
+
+    let total_keystrokes = act.total_keystrokes;
+    let today_keystrokes = act.today_keystrokes;
+    let week_keystrokes = act.week_keystrokes;
 
     let mut best_single_day_keys = today_keystrokes;
-    for (ds, cnt) in &day_ks {
-        let combined = (*cnt).max(*day_line_ks.get(ds).unwrap_or(&0));
+    for (ds, cnt) in &act.day_ks {
+        let combined = (*cnt).max(*act.day_line_ks.get(ds).unwrap_or(&0));
         if combined > best_single_day_keys {
             best_single_day_keys = combined;
         }
     }
-    for cnt in day_line_ks.values() {
+    for cnt in act.day_line_ks.values() {
         if *cnt > best_single_day_keys {
             best_single_day_keys = *cnt;
         }
@@ -1498,33 +1777,42 @@ fn evaluate_progression_in_conn(
 
     // Character-scaled activity XP powers Account Level (with check-ins & claimed rewards).
     // Plan C decouples Rank RP strictly to real typing + daily practice consistency + passed exams.
-    let activity_xp = (total_keystrokes / 20) + line_char_scaled_xp;
-    let total_xp = activity_xp + checkin_xp + claimed_xp;
+    let activity_xp = (total_keystrokes / 20).saturating_add(act.line_char_scaled_xp);
+    let total_xp = activity_xp
+        .saturating_add(mut_state.checkin_xp)
+        .saturating_add(mut_state.claimed_xp);
 
     let mut active_practice_days: HashSet<&String> = HashSet::new();
-    for ds in day_ks.keys() {
+    for ds in act.day_ks.keys() {
         active_practice_days.insert(ds);
     }
-    for ds in day_line_ks.keys() {
+    for ds in act.day_line_ks.keys() {
         active_practice_days.insert(ds);
     }
     let mut daily_practice_rp = 0i64;
     for ds in active_practice_days {
-        let day_valid_keys = (*day_ks.get(ds).unwrap_or(&0)).max(*day_line_ks.get(ds).unwrap_or(&0));
+        let day_valid_keys =
+            (*act.day_ks.get(ds).unwrap_or(&0)).max(*act.day_line_ks.get(ds).unwrap_or(&0));
         daily_practice_rp = daily_practice_rp
             .saturating_add(((day_valid_keys.min(500) as f64) * 0.8).floor() as i64);
     }
     let rank_rp = activity_xp
         .saturating_mul(2)
         .saturating_add(daily_practice_rp)
-        .saturating_add(exam_rp);
+        .saturating_add(mut_state.exam_rp);
 
     let (level, level_xp, level_next_xp) = compute_level(total_xp);
-    let (rank, rank_ladder, next_exam) = compute_rank(rank_rp, &passed_exams_map);
+    let (rank, rank_ladder, next_exam) = compute_rank(rank_rp, &mut_state.passed_exams_map);
 
-    let total_coins_earned = read_meta_i64(conn, "growth_coin_credit", 0)
-        .saturating_add(checkin_coins + claimed_coins + (total_keystrokes / 100));
-    let coins = (total_coins_earned - unlocked_spent - consumable_spent).max(0);
+    let total_coins_earned = mut_state
+        .growth_coin_credit
+        .saturating_add(mut_state.checkin_coins)
+        .saturating_add(mut_state.claimed_coins)
+        .saturating_add(total_keystrokes / 100);
+    let coins = total_coins_earned
+        .saturating_sub(mut_state.unlocked_spent)
+        .saturating_sub(mut_state.consumable_spent)
+        .max(0);
 
     // 6. 7-day check-in strip
     let checked_in_today = checkins_by_date.contains_key(&today_str);
@@ -1542,7 +1830,7 @@ fn evaluate_progression_in_conn(
         let prev = checkins_by_date
             .get(&dby_str)
             .map(|r| r.streak_day.max(1))
-            .unwrap_or(0);
+            .unwrap_or(1);
         (prev % 7) + 1
     } else {
         1
@@ -1580,7 +1868,7 @@ fn evaluate_progression_in_conn(
         });
     }
 
-    // 7. Daily Quests (4)
+    // 7. Daily Quests
     let make_quest = |id: &str,
                       scope: &str,
                       period: &str,
@@ -1635,7 +1923,7 @@ fn evaluate_progression_in_conn(
             &today_str,
             "每日热身八行",
             "今日完成 8 行练习，保持手指肌肉记忆",
-            today_lines,
+            act.today_lines,
             8,
             "行",
             60,
@@ -1648,7 +1936,7 @@ fn evaluate_progression_in_conn(
             &today_str,
             "精准一击",
             "今日至少完成 1 行一次准确率 ≥ 96% 的练习",
-            today_precision_lines,
+            act.today_precision_lines,
             1,
             "行",
             90,
@@ -1661,7 +1949,7 @@ fn evaluate_progression_in_conn(
             &today_str,
             "弱项定向攻坚",
             "今日在「强化弱项」或专项指法词库完成 3 行",
-            today_weak_lines,
+            act.today_weak_lines,
             3,
             "行",
             85,
@@ -1674,7 +1962,7 @@ fn evaluate_progression_in_conn(
             &today_str,
             "疾风冲刺",
             "今日至少完成 1 行速度 ≥ 180 CPM 的练习",
-            today_fast_180_lines,
+            act.today_fast_180_lines,
             1,
             "行",
             75,
@@ -1687,7 +1975,7 @@ fn evaluate_progression_in_conn(
             &today_str,
             "多元词库热身",
             "今日体验至少 2 套不同词库（词池/诗词/名言/代码等）",
-            today_banks.len() as i64,
+            act.today_banks.len() as i64,
             2,
             "套",
             80,
@@ -1696,7 +1984,7 @@ fn evaluate_progression_in_conn(
         ),
     ];
 
-    // 8. Weekly Quests (5)
+    // 8. Weekly Quests
     let weekly_quests = vec![
         make_quest(
             "weekly_days",
@@ -1730,7 +2018,7 @@ fn evaluate_progression_in_conn(
             &week_str,
             "多维词库巡礼",
             "本自然周体验至少 4 套不同词库",
-            week_banks.len() as i64,
+            act.week_banks.len() as i64,
             4,
             "套",
             200,
@@ -1743,7 +2031,7 @@ fn evaluate_progression_in_conn(
             &week_str,
             "本周精准连击",
             "本自然周累计完成 5 行一次准确率 ≥ 98% 的练习",
-            week_acc_98_lines,
+            act.week_acc_98_lines,
             5,
             "行",
             240,
@@ -1756,7 +2044,7 @@ fn evaluate_progression_in_conn(
             &week_str,
             "本周五十行",
             "本自然周累计完成 50 行练习",
-            week_lines,
+            act.week_lines,
             50,
             "行",
             280,
@@ -1765,7 +2053,7 @@ fn evaluate_progression_in_conn(
         ),
     ];
 
-    // 9. Career Milestones (10)
+    // 9. Career Milestones
     let make_milestone = |id: &str,
                           title: &str,
                           desc: &str,
@@ -1797,8 +2085,8 @@ fn evaluate_progression_in_conn(
         }
     };
 
-    let builtin_count = builtin_banks_completed.len() as i64;
-    let all_banks_count = all_banks_completed.len() as i64;
+    let builtin_count = act.builtin_banks_completed.len() as i64;
+    let all_banks_count = act.all_banks_completed.len() as i64;
     let milestones = vec![
         make_milestone("ms_keys_1k", "初露锋芒 · 1,000 键", "生涯累计敲击 1,000 次有效按键", "keystrokes", total_keystrokes, 1_000, "键", 100, 40),
         make_milestone("ms_keys_10k", "指尖渐熟 · 1 万键", "生涯累计敲击 10,000 次有效按键", "keystrokes", total_keystrokes, 10_000, "键", 260, 100),
@@ -1808,10 +2096,10 @@ fn evaluate_progression_in_conn(
         make_milestone("ms_keys_250k", "二十五万键精进", "生涯累计敲击 250,000 次有效按键", "keystrokes", total_keystrokes, 250_000, "键", 1_500, 600),
         make_milestone("ms_keys_500k", "半百万键宗师路", "生涯累计敲击 500,000 次有效按键", "keystrokes", total_keystrokes, 500_000, "键", 2_400, 960),
         make_milestone("ms_keys_1m", "百万键传奇", "生涯累计敲击 1,000,000 次有效按键", "keystrokes", total_keystrokes, 1_000_000, "键", 5_000, 2_000),
-        make_milestone("ms_lines_100", "百行积淀", "生涯累计完成 100 行练习", "lines", total_lines, 100, "行", 180, 75),
-        make_milestone("ms_lines_500", "五百整行", "生涯累计完成 500 行练习", "lines", total_lines, 500, "行", 420, 180),
-        make_milestone("ms_lines_1000", "千行大成", "生涯累计完成 1,000 行练习", "lines", total_lines, 1_000, "行", 860, 360),
-        make_milestone("ms_perfect_25", "二十五行零误", "生涯累计完成 25 行 100% 零失误练习", "accuracy", perfect_lines, 25, "行", 460, 190),
+        make_milestone("ms_lines_100", "百行积淀", "生涯累计完成 100 行练习", "lines", act.total_lines, 100, "行", 180, 75),
+        make_milestone("ms_lines_500", "五百整行", "生涯累计完成 500 行练习", "lines", act.total_lines, 500, "行", 420, 180),
+        make_milestone("ms_lines_1000", "千行大成", "生涯累计完成 1,000 行练习", "lines", act.total_lines, 1_000, "行", 860, 360),
+        make_milestone("ms_perfect_25", "二十五行零误", "生涯累计完成 25 行 100% 零失误练习", "accuracy", act.perfect_lines, 25, "行", 460, 190),
         make_milestone("ms_streak_7", "七日连击习惯", "达成连续 7 天每日练习或打卡", "streak", best_streak_days, 7, "天", 220, 90),
         make_milestone("ms_streak_14", "十四日持之以恒", "达成连续 14 天每日练习或打卡", "streak", best_streak_days, 14, "天", 420, 175),
         make_milestone("ms_streak_30", "三十日钢铁自律", "达成连续 30 天每日练习或打卡", "streak", best_streak_days, 30, "天", 880, 360),
@@ -1821,15 +2109,16 @@ fn evaluate_progression_in_conn(
     ];
 
     // 10. Multi-stage repeatable achievements (108 unique families across 7 categories)
-    let peak_cpm_i = max_line_cpm.floor() as i64;
-    let career_avg_cpm_i = if total_lines >= 20 && lifetime_cpm_count > 0 {
-        (lifetime_cpm_sum / (lifetime_cpm_count as f64)).floor() as i64
+    let peak_cpm_i = act.max_line_cpm.floor() as i64;
+    let career_avg_cpm_i = if act.total_lines >= 20 && act.lifetime_timed_duration_ms >= 200 {
+        ((act.lifetime_eff_chars as f64) * 60_000.0 / (act.lifetime_timed_duration_ms as f64))
+            .floor() as i64
     } else {
         0
     };
     let unlocked_non_free_count = unlocked_ids.len() as i64;
-    let career_acc_pct = if total_lines >= 20 && lifetime_chars > 0 {
-        ((((lifetime_chars - lifetime_corrected).max(0) as f64) / (lifetime_chars as f64)) * 100.0)
+    let career_acc_pct = if act.total_lines >= 20 && act.lifetime_chars > 0 {
+        ((((act.lifetime_chars - act.lifetime_corrected).max(0) as f64) / (act.lifetime_chars as f64)) * 100.0)
             .floor() as i64
     } else {
         0
@@ -1873,27 +2162,31 @@ fn evaluate_progression_in_conn(
         .max()
         .unwrap_or(0);
 
-    let best_session_avg_cpm = session_cpm_sum
+    let best_session_avg_cpm = act
+        .session_cpm_agg
         .values()
-        .filter(|(_, c)| *c >= 5)
-        .map(|(sum, c)| (sum / (*c as f64)).floor() as i64)
+        .filter(|(_, dur_ms, count)| *count >= 5 && *dur_ms >= 200)
+        .map(|(eff_chars, dur_ms, _)| {
+            ((*eff_chars as f64) * 60_000.0 / (*dur_ms as f64)).floor() as i64
+        })
         .max()
         .unwrap_or(0);
-    let sessions_ge_98 = session_acc_sum
+    let sessions_ge_98 = act
+        .session_acc_agg
         .values()
-        .filter(|(sum, c)| *c >= 5 && (*sum / (*c as f64)) >= 0.98)
+        .filter(|(clean_chars, total_chars, count)| {
+            *count >= 5
+                && *total_chars > 0
+                && (*clean_chars as f64) / (*total_chars as f64) >= 0.98
+        })
         .count() as i64;
-    let max_session_lines = session_line_counts.values().copied().max().unwrap_or(0);
-    let longest_session_min = session_dur_map
-        .values()
-        .copied()
-        .max()
-        .unwrap_or(0)
-        / 60_000;
-    let total_sessions = session_line_counts.len() as i64;
-    let total_minutes = total_line_duration_ms / 60_000;
-    let best_single_day_lines = day_lines.values().copied().max().unwrap_or(0);
-    let max_daily_banks = day_banks_map
+    let max_session_lines = act.session_line_counts.values().copied().max().unwrap_or(0);
+    let longest_session_min = act.session_dur_map.values().copied().max().unwrap_or(0) / 60_000;
+    let total_sessions = act.session_line_counts.len() as i64;
+    let total_minutes = act.total_line_duration_ms / 60_000;
+    let best_single_day_lines = act.day_lines.values().copied().max().unwrap_or(0);
+    let max_daily_banks = act
+        .day_banks_map
         .values()
         .map(|s| s.len() as i64)
         .max()
@@ -1903,17 +2196,17 @@ fn evaluate_progression_in_conn(
     let mut daily_goal_days = 0i64;
     let mut double_goal_days = 0i64;
     let mut triple_goal_days = 0i64;
-    let all_day_keys: HashSet<&String> = day_ks.keys().chain(day_line_ks.keys()).collect();
+    let all_day_keys: HashSet<&String> = act.day_ks.keys().chain(act.day_line_ks.keys()).collect();
     for ds in all_day_keys {
-        let keys = (*day_ks.get(ds).unwrap_or(&0)).max(*day_line_ks.get(ds).unwrap_or(&0));
+        let keys = (*act.day_ks.get(ds).unwrap_or(&0)).max(*act.day_line_ks.get(ds).unwrap_or(&0));
         if keys >= goal_target { daily_goal_days += 1; }
         if keys >= goal_target * 2 { double_goal_days += 1; }
         if keys >= goal_target * 3 { triple_goal_days += 1; }
     }
     let mut clean_days_98 = 0i64;
-    for (ds, chars) in &day_chars_map {
-        let ks = (*day_ks.get(ds).unwrap_or(&0)).max(*day_line_ks.get(ds).unwrap_or(&0));
-        let corr = *day_corr_map.get(ds).unwrap_or(&0);
+    for (ds, chars) in &act.day_chars_map {
+        let ks = (*act.day_ks.get(ds).unwrap_or(&0)).max(*act.day_line_ks.get(ds).unwrap_or(&0));
+        let corr = *act.day_corr_map.get(ds).unwrap_or(&0);
         if ks >= 500 && *chars > 0 && (((*chars - corr).max(0) as f64) / (*chars as f64)) >= 0.98 {
             clean_days_98 += 1;
         }
@@ -1995,42 +2288,42 @@ fn evaluate_progression_in_conn(
 
         peak_cpm: peak_cpm_i,
         career_avg_cpm: career_avg_cpm_i,
-        zh_peak_cpm: zh_peak_cpm.floor() as i64,
-        en_peak_cpm: en_peak_cpm.floor() as i64,
-        code_peak_cpm: code_peak_cpm.floor() as i64,
-        num_peak_cpm: num_peak_cpm.floor() as i64,
-        sym_peak_cpm: sym_peak_cpm.floor() as i64,
-        mixed_peak_cpm: mixed_peak_cpm.floor() as i64,
-        perfect_peak_cpm: perfect_peak_cpm.floor() as i64,
-        lines_cpm_200,
-        lines_cpm_300,
-        lines_cpm_400,
-        max_cpm_220_run,
+        zh_peak_cpm: act.zh_peak_cpm.floor() as i64,
+        en_peak_cpm: act.en_peak_cpm.floor() as i64,
+        code_peak_cpm: act.code_peak_cpm.floor() as i64,
+        num_peak_cpm: act.num_peak_cpm.floor() as i64,
+        sym_peak_cpm: act.sym_peak_cpm.floor() as i64,
+        mixed_peak_cpm: act.mixed_peak_cpm.floor() as i64,
+        perfect_peak_cpm: act.perfect_peak_cpm.floor() as i64,
+        lines_cpm_200: act.lines_cpm_200,
+        lines_cpm_300: act.lines_cpm_300,
+        lines_cpm_400: act.lines_cpm_400,
+        max_cpm_220_run: act.max_cpm_220_run,
         best_session_avg_cpm,
-        median_latency_ms,
-        bigram_latency_ms,
+        median_latency_ms: act.median_latency_ms,
+        bigram_latency_ms: act.bigram_latency_ms,
 
-        perfect_lines,
-        lines_ge_95,
-        lines_ge_98,
+        perfect_lines: act.perfect_lines,
+        lines_ge_95: act.lines_ge_95,
+        lines_ge_98: act.lines_ge_98,
         career_acc_pct,
-        max_perfect_run,
-        no_backspace_lines,
-        low_lag_lines,
-        zh_lines_ge_98,
-        en_lines_ge_98,
-        code_lines_ge_97,
-        num_lines_ge_98,
-        sym_lines_ge_95,
-        shift_clean_lines,
-        long_perfect_lines,
+        max_perfect_run: act.max_perfect_run,
+        no_backspace_lines: act.no_backspace_lines,
+        low_lag_lines: act.low_lag_lines,
+        zh_lines_ge_98: act.zh_lines_ge_98,
+        en_lines_ge_98: act.en_lines_ge_98,
+        code_lines_ge_97: act.code_lines_ge_97,
+        num_lines_ge_98: act.num_lines_ge_98,
+        sym_lines_ge_95: act.sym_lines_ge_95,
+        shift_clean_lines: act.shift_clean_lines,
+        long_perfect_lines: act.long_perfect_lines,
         sessions_ge_98,
         clean_days_98,
 
         total_checkins,
         best_streak_days,
         best_single_day_keys,
-        total_lines,
+        total_lines: act.total_lines,
         total_sessions,
         total_minutes,
         best_single_day_lines,
@@ -2043,53 +2336,57 @@ fn evaluate_progression_in_conn(
         shields_used,
         double_goal_days,
         triple_goal_days,
-        total_chars,
+        total_chars: act.total_chars,
         consecutive_weeks,
 
         total_keystrokes,
-        all_9_fingers_min,
-        weak_drill_lines,
-        pinky_good_lines,
-        lshift_good_lines,
-        rshift_good_lines,
-        num_good_lines,
-        sym_pure_good_lines,
-        num_ladder_good_lines,
-        mixed_all_good_lines,
-        finger_l1_keys: *finger_counts.get("左1").unwrap_or(&0),
-        finger_l2_keys: *finger_counts.get("左2").unwrap_or(&0),
-        finger_l3_keys: *finger_counts.get("左3").unwrap_or(&0),
-        finger_l4_keys: *finger_counts.get("左4").unwrap_or(&0),
-        finger_r2_keys: *finger_counts.get("右2").unwrap_or(&0),
-        finger_r3_keys: *finger_counts.get("右3").unwrap_or(&0),
-        finger_r4_keys: *finger_counts.get("右4").unwrap_or(&0),
-        same_finger_correct_keys,
+        all_9_fingers_min: act.all_9_fingers_min,
+        weak_drill_lines: act.weak_drill_lines,
+        pinky_good_lines: act.pinky_good_lines,
+        lshift_good_lines: act.lshift_good_lines,
+        rshift_good_lines: act.rshift_good_lines,
+        num_good_lines: act.num_good_lines,
+        sym_pure_good_lines: act.sym_pure_good_lines,
+        num_ladder_good_lines: act.num_ladder_good_lines,
+        mixed_all_good_lines: act.mixed_all_good_lines,
+        finger_l1_keys: *act.finger_counts.get("左1").unwrap_or(&0),
+        finger_l2_keys: *act.finger_counts.get("左2").unwrap_or(&0),
+        finger_l3_keys: *act.finger_counts.get("左3").unwrap_or(&0),
+        finger_l4_keys: *act.finger_counts.get("左4").unwrap_or(&0),
+        finger_r2_keys: *act.finger_counts.get("右2").unwrap_or(&0),
+        finger_r3_keys: *act.finger_counts.get("右3").unwrap_or(&0),
+        finger_r4_keys: *act.finger_counts.get("右4").unwrap_or(&0),
+        same_finger_correct_keys: act.same_finger_correct_keys,
 
         builtin_banks: builtin_count,
         all_banks: all_banks_count,
-        zh_lines,
-        en_lines,
-        bilingual_min_lines: zh_lines.min(en_lines),
-        poetry_lines,
-        idiom_lines,
-        quote_lines,
-        dev_lines,
-        benchmark_lines,
-        punct_lines,
-        num_sym_lines,
-        zh_tech_lines,
-        en_tech_lines,
-        zh_words_lines,
-        en_words_lines,
+        zh_lines: act.zh_lines,
+        en_lines: act.en_lines,
+        bilingual_min_lines: act.zh_lines.min(act.en_lines),
+        poetry_lines: act.poetry_lines,
+        idiom_lines: act.idiom_lines,
+        quote_lines: act.quote_lines,
+        dev_lines: act.dev_lines,
+        benchmark_lines: act.benchmark_lines,
+        punct_lines: act.punct_lines,
+        num_sym_lines: act.num_sym_lines,
+        zh_tech_lines: act.zh_tech_lines,
+        en_tech_lines: act.en_tech_lines,
+        zh_words_lines: act.zh_words_lines,
+        en_words_lines: act.en_words_lines,
         max_daily_banks,
-        custom_bank_lines,
+        custom_bank_lines: act.custom_bank_lines,
 
-        lunch_lines,
-        evening_lines,
-        night_owl_lines,
-        early_bird_lines,
-        weekend_lines,
-        dual_end_min_lines: if has_desktop && has_vscode { desktop_lines.min(vscode_lines).max(1) } else { 0 },
+        lunch_lines: act.lunch_lines,
+        evening_lines: act.evening_lines,
+        night_owl_lines: act.night_owl_lines,
+        early_bird_lines: act.early_bird_lines,
+        weekend_lines: act.weekend_lines,
+        dual_end_min_lines: if act.has_desktop && act.has_vscode {
+            act.desktop_lines.min(act.vscode_lines).max(1)
+        } else {
+            0
+        },
         shop_unlocked_total: unlocked_non_free_count,
         shop_key_effects,
         shop_keyboards,
@@ -2100,7 +2397,6 @@ fn evaluate_progression_in_conn(
 
     let achievements = evaluate_staged_achievements(&metrics, &claimed_keys);
 
-    // 11. Rewards vault (94 items across 7 categories × 4 rarities)
     let rewards: Vec<RewardItem> = REWARD_CATALOG
         .iter()
         .map(|entry| {
@@ -2158,7 +2454,7 @@ fn evaluate_progression_in_conn(
         + (unclaimed_milestone_count as i64)
         + (unclaimed_achievement_count as i64);
 
-    Ok(EvaluatedContext {
+    EvaluatedContext {
         overview: ProgressionOverview {
             total_xp,
             level,
@@ -2168,7 +2464,7 @@ fn evaluate_progression_in_conn(
             streak_days,
             best_streak_days,
             streak_shields,
-            growth_started_at: start,
+            growth_started_at: act.start,
             checked_in_today,
             checkin_cycle_day,
             checkin_week,
@@ -2194,7 +2490,22 @@ fn evaluate_progression_in_conn(
         checkins_by_date,
         streak_shields,
         today,
-    })
+    }
+}
+
+fn evaluate_progression_in_conn(
+    conn: &Connection,
+    daily_goal_chars: i64,
+    now: DateTime<Local>,
+) -> Result<EvaluatedContext, String> {
+    let act = snapshot_activity_in_conn(conn, now)?;
+    let mut_state = snapshot_mutable_in_conn(conn)?;
+    Ok(build_context_from_snapshots(
+        &act,
+        mut_state,
+        daily_goal_chars,
+        now.date_naive(),
+    ))
 }
 
 fn replace_growth_period(conn: &Connection, start: i64, credit: i64) -> Result<(), String> {
@@ -2219,8 +2530,32 @@ pub fn reset_growth(db: &AppDb) -> Result<ProgressionOverview, String> {
     let before = evaluate_progression_in_conn(&tx, goal, now)?.overview;
     let paid: i64 = tx.query_row("SELECT COALESCE(SUM(cost_coins),0) FROM unlocked_items", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
-    let credit = before.coins + paid + read_meta_i64(&tx, "coins_spent", 0);
-    let start = now.timestamp_millis().max(read_meta_i64(&tx, "growth_started_at", 0)) + 1;
+    let credit = before
+        .coins
+        .max(0)
+        .saturating_add(paid.max(0))
+        .saturating_add(read_meta_i64(&tx, "coins_spent", 0).max(0));
+    let max_line_ts: i64 = tx
+        .query_row("SELECT COALESCE(MAX(ts), 0) FROM lines", [], |r| r.get(0))
+        .unwrap_or(0);
+    let max_ks_ts: i64 = tx
+        .query_row("SELECT COALESCE(MAX(ts), 0) FROM keystrokes", [], |r| r.get(0))
+        .unwrap_or(0);
+    let (max_sess_started, max_sess_ended): (i64, i64) = tx
+        .query_row(
+            "SELECT COALESCE(MAX(started_at), 0), COALESCE(MAX(COALESCE(ended_at, 0)), 0) FROM sessions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0, 0));
+    let max_sess_ts = max_sess_started.max(max_sess_ended);
+    let start = now
+        .timestamp_millis()
+        .max(read_meta_i64(&tx, "growth_started_at", 0))
+        .max(max_line_ts)
+        .max(max_ks_ts)
+        .max(max_sess_ts)
+        .saturating_add(1);
     replace_growth_period(&tx, start, credit)?;
     let after = evaluate_progression_in_conn(&tx, goal, now)?.overview;
     if after.total_xp != 0 || after.coins != before.coins
@@ -2254,28 +2589,39 @@ pub fn get_progression(db: &AppDb) -> Result<ProgressionOverview, String> {
     let now = Local::now();
     let local_date = now.format("%Y-%m-%d").to_string();
 
-    let conn = db.lock_conn()?;
-    let total_changes: i64 = conn
-        .query_row("SELECT total_changes()", [], |r| r.get(0))
-        .unwrap_or(-1);
+    let (activity, mutable, post_changes) = {
+        let conn = db.lock_conn()?;
+        let total_changes: i64 = conn
+            .query_row("SELECT total_changes()", [], |r| r.get(0))
+            .unwrap_or(-1);
 
-    if let Ok(guard) = db.progression_cache.lock() {
-        if let Some(cached) = guard.as_ref() {
-            if cached.progression_version == progression_version
-                && cached.total_changes == total_changes
-                && cached.local_date == local_date
-                && cached.daily_goal_chars == settings.daily_goal_chars
-            {
-                return Ok(cached.overview.clone());
+        if let Ok(guard) = db.progression_cache.lock() {
+            if let Some(cached) = guard.as_ref() {
+                if cached.progression_version == progression_version
+                    && cached.total_changes == total_changes
+                    && cached.local_date == local_date
+                    && cached.daily_goal_chars == settings.daily_goal_chars
+                {
+                    return Ok(cached.overview.clone());
+                }
             }
         }
-    }
 
-    let ctx = evaluate_progression_in_conn(&conn, settings.daily_goal_chars, now)?;
-    let post_changes: i64 = conn
-        .query_row("SELECT total_changes()", [], |r| r.get(0))
-        .unwrap_or(-1);
-    drop(conn);
+        let activity = snapshot_activity_in_conn(&conn, now)?;
+        let mutable = snapshot_mutable_in_conn(&conn)?;
+        let post_changes: i64 = conn
+            .query_row("SELECT total_changes()", [], |r| r.get(0))
+            .unwrap_or(-1);
+        (activity, mutable, post_changes)
+    };
+
+    // Pure-CPU assembly outside db.lock_conn() so concurrent reads/writes are not blocked.
+    let ctx = build_context_from_snapshots(
+        &activity,
+        mutable,
+        settings.daily_goal_chars,
+        now.date_naive(),
+    );
 
     if let Ok(mut guard) = db.progression_cache.lock() {
         // Only cache if no concurrent mutation bumped progression_version during evaluation.
@@ -2413,6 +2759,7 @@ fn round_cpm_display(raw_cpm: f64) -> f64 {
 
 struct ExamTicketRow {
     target_tier_id: String,
+    issued_at: i64,
     banks_json: String,
     targets_json: String,
     submitted_at: Option<i64>,
@@ -2420,6 +2767,7 @@ struct ExamTicketRow {
 }
 
 struct ExamLineRow {
+    ts: i64,
     bank_id: String,
     target_text: String,
     char_count: i64,
@@ -2431,7 +2779,7 @@ struct ExamLineRow {
 fn query_exam_lines(conn: &Connection, session_id: &str) -> Result<Vec<ExamLineRow>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT bank_id, target_text, char_count, total_keystrokes, corrected_count, duration_ms
+            "SELECT ts, bank_id, target_text, char_count, total_keystrokes, corrected_count, duration_ms
              FROM lines
              WHERE session_id = ?1
              ORDER BY ts ASC, rowid ASC",
@@ -2440,12 +2788,13 @@ fn query_exam_lines(conn: &Connection, session_id: &str) -> Result<Vec<ExamLineR
     let mapped = stmt
         .query_map(params![session_id], |r| {
             Ok(ExamLineRow {
-                bank_id: r.get(0)?,
-                target_text: r.get(1)?,
-                char_count: r.get(2)?,
-                total_keystrokes: r.get(3)?,
-                corrected_count: r.get(4)?,
-                duration_ms: r.get(5)?,
+                ts: r.get(0)?,
+                bank_id: r.get(1)?,
+                target_text: r.get(2)?,
+                char_count: r.get(3)?,
+                total_keystrokes: r.get(4)?,
+                corrected_count: r.get(5)?,
+                duration_ms: r.get(6)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -2454,10 +2803,14 @@ fn query_exam_lines(conn: &Connection, session_id: &str) -> Result<Vec<ExamLineR
 
 fn query_timed_first_key_lines(conn: &Connection, session_id: &str) -> Result<i64, String> {
     conn.query_row(
-        "SELECT COUNT(DISTINCT k.line_id)
-         FROM keystrokes k
-         INNER JOIN lines l ON l.session_id = k.session_id AND l.line_id = k.line_id
-         WHERE k.session_id = ?1 AND k.idx = 0 AND k.latency_ms > 0 AND l.char_count > 1",
+        "SELECT COUNT(*) FROM (
+             SELECT k.line_id
+             FROM keystrokes k
+             INNER JOIN lines l ON l.session_id = k.session_id AND l.line_id = k.line_id
+             WHERE k.session_id = ?1 AND k.idx = 0 AND l.char_count > 1
+             GROUP BY k.line_id
+             HAVING MIN(k.latency_ms) > 0
+         )",
         params![session_id],
         |r| r.get::<_, i64>(0),
     )
@@ -2726,6 +3079,11 @@ pub fn get_rank_exam(
         let conn = db.lock_conn()?;
         ensure_exam_tickets_table(&conn)?;
         conn.execute(
+            "DELETE FROM exam_tickets WHERE submitted_at IS NULL AND issued_at < ?1",
+            params![now_ms.saturating_sub(EXAM_TICKET_TTL_MS)],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
             "INSERT INTO exam_tickets (exam_id, target_tier_id, issued_at, banks_json, targets_json)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![exam_id, tier.id, now_ms, banks_json, targets_json],
@@ -2757,6 +3115,14 @@ pub fn submit_rank_exam(
     db: &AppDb,
     submission: &RankExamSubmission,
 ) -> Result<RankExamResult, String> {
+    submit_rank_exam_inner(db, submission, cfg!(test))
+}
+
+pub(crate) fn submit_rank_exam_inner(
+    db: &AppDb,
+    submission: &RankExamSubmission,
+    allow_legacy_unverified: bool,
+) -> Result<RankExamResult, String> {
     let tier = RANK_TIERS
         .iter()
         .find(|t| t.id == submission.target_tier_id)
@@ -2784,23 +3150,25 @@ pub fn submit_rank_exam(
         let conn = db.lock_conn()?;
         ensure_exam_tickets_table(&conn)?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let growth_started_at = read_meta_i64(&tx, "growth_started_at", 0);
 
         // 1. Ticket-bound flow: verify ticket, handle idempotent repeat, validate exact lines
         let (raw_avg_cpm, raw_accuracy, total_keystrokes, duration_ms, lines_completed) =
             if let Some(eid) = eid_opt {
                 let ticket_row: Option<ExamTicketRow> = tx
                     .query_row(
-                        "SELECT target_tier_id, banks_json, targets_json, submitted_at, result_json
+                        "SELECT target_tier_id, issued_at, banks_json, targets_json, submitted_at, result_json
                          FROM exam_tickets
                          WHERE exam_id = ?1",
                         params![eid],
                         |r| {
                             Ok(ExamTicketRow {
                                 target_tier_id: r.get(0)?,
-                                banks_json: r.get(1)?,
-                                targets_json: r.get(2)?,
-                                submitted_at: r.get(3)?,
-                                result_json: r.get(4)?,
+                                issued_at: r.get(1)?,
+                                banks_json: r.get(2)?,
+                                targets_json: r.get(3)?,
+                                submitted_at: r.get(4)?,
+                                result_json: r.get(5)?,
                             })
                         },
                     )
@@ -2834,6 +3202,10 @@ pub fn submit_rank_exam(
                     });
                 }
 
+                if now_ms.saturating_sub(ticket.issued_at) > EXAM_TICKET_TTL_MS {
+                    return Err("晋级考试试卷已过期，请重新开考".to_string());
+                }
+
                 let Some(sid) = sid_opt else {
                     return Err("缺少考试会话 ID，无法核验本次晋级考试成绩".to_string());
                 };
@@ -2861,6 +3233,7 @@ pub fn submit_rank_exam(
                     return Err("考试试卷题目数量异常，请重新开考".to_string());
                 }
 
+                let min_ts = ticket.issued_at.max(growth_started_at);
                 let rows = query_exam_lines(&tx, sid)?;
                 if rows.len() != expected_targets.len() {
                     return Err(format!(
@@ -2870,6 +3243,9 @@ pub fn submit_rank_exam(
                     ));
                 }
                 for (idx, row) in rows.iter().enumerate() {
+                    if row.ts < min_ts {
+                        return Err("考试记录早于试卷签发时间或成长周期起点，请重新开考".to_string());
+                    }
                     if row.bank_id != expected_banks[idx] || row.target_text != expected_targets[idx]
                     {
                         return Err(format!(
@@ -2883,7 +3259,7 @@ pub fn submit_rank_exam(
                     compute_unified_exam_metrics(&rows, timed_first_key_lines);
                 (cpm, acc, ks, dur, rows.len())
             } else if let Some(sid) = sid_opt {
-                // Legacy session_id flow (no exam_id): still enforce unified CPM and exact bank sequence
+                // Legacy session_id flow (no exam_id): still enforce unified CPM, period bound, and exact bank sequence
                 let used_by_ticket: Option<String> = tx
                     .query_row(
                         "SELECT exam_id FROM exam_tickets
@@ -2907,6 +3283,9 @@ pub fn submit_rank_exam(
                     ));
                 }
                 for (idx, row) in rows.iter().enumerate() {
+                    if row.ts < growth_started_at {
+                        return Err("考试记录早于当前成长周期起点，请重新开考".to_string());
+                    }
                     if row.bank_id != exam.bank_ids[idx] {
                         return Err(format!(
                             "练习会话词库序列与「{}」晋级考试不匹配，仅接受完整考试会话",
@@ -2918,7 +3297,7 @@ pub fn submit_rank_exam(
                 let (cpm, acc, ks, dur) =
                     compute_unified_exam_metrics(&rows, timed_first_key_lines);
                 (cpm, acc, ks, dur, rows.len())
-            } else {
+            } else if allow_legacy_unverified {
                 let raw_cpm = if submission.avg_cpm.is_finite() {
                     submission.avg_cpm.max(0.0)
                 } else {
@@ -2936,6 +3315,8 @@ pub fn submit_rank_exam(
                     submission.duration_ms,
                     submission.lines_completed,
                 )
+            } else {
+                return Err("缺少晋级考试试卷与会话 ID，无法核验成绩，请重新开考".to_string());
             };
 
         if raw_avg_cpm > 1200.0 {
@@ -3353,12 +3734,21 @@ pub fn claim_all_rewards(db: &AppDb, scope: &str) -> Result<ClaimResult, String>
     let (count, xp_awarded, coins_awarded) = {
         let conn = db.lock_conn()?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // Snapshot immutable activity metrics once across all multi-pass claim cascades.
+        let activity = snapshot_activity_in_conn(&tx, now)?;
+        let today_date = now.date_naive();
         let mut n = 0usize;
         let mut xp_sum = 0i64;
         let mut coin_sum = 0i64;
 
         for _pass in 0..8 {
-            let ctx = evaluate_progression_in_conn(&tx, settings.daily_goal_chars, now)?;
+            let mut_state = snapshot_mutable_in_conn(&tx)?;
+            let ctx = build_context_from_snapshots(
+                &activity,
+                mut_state,
+                settings.daily_goal_chars,
+                today_date,
+            );
             let ov = &ctx.overview;
             let mut pass_claimed = 0usize;
 
@@ -3496,24 +3886,43 @@ pub fn purchase_reward_item(db: &AppDb, item_id: &str) -> Result<ProgressionOver
             _ => None,
         };
         if let Some(parts) = kit {
-            if current_coins < entry.cost_coins {
-                return Err(format!("键力积分不足（需要 {}，当前 {}）", entry.cost_coins, current_coins));
-            }
-            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-            let mut remaining = entry.cost_coins;
-            for (idx, id) in parts.iter().enumerate() {
-                let part = ctx.overview.rewards.iter().find(|r| r.id == *id)
+            let mut part_entries = Vec::with_capacity(parts.len());
+            for id in parts {
+                let part = ctx
+                    .overview
+                    .rewards
+                    .iter()
+                    .find(|r| r.id == id)
                     .ok_or_else(|| "套装商品不存在".to_string())?;
                 if part.unlocked {
                     return Err("已拥有套装中的商品，无法重复兑换".into());
                 }
-                check_unlock_requirement(part.unlock_requirement.as_deref(), &ctx.overview.rank.tier_id)?;
-                let price = if idx == 0 { part.cost_coins * 4 / 5 } else { remaining };
+                check_unlock_requirement(
+                    part.unlock_requirement.as_deref(),
+                    &ctx.overview.rank.tier_id,
+                )?;
+                part_entries.push(part);
+            }
+            if current_coins < entry.cost_coins {
+                return Err(format!(
+                    "键力积分不足（需要 {}，当前 {}）",
+                    entry.cost_coins, current_coins
+                ));
+            }
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            let mut remaining = entry.cost_coins;
+            for (idx, part) in part_entries.iter().enumerate() {
+                let price = if idx == 0 {
+                    part.cost_coins * 4 / 5
+                } else {
+                    remaining
+                };
                 tx.execute(
                     "INSERT INTO unlocked_items (item_id, category, cost_coins, unlocked_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![id, part.category, price, now_ms],
-                ).map_err(|e| e.to_string())?;
-                remaining -= price;
+                    params![part.id, part.category, price, now_ms],
+                )
+                .map_err(|e| e.to_string())?;
+                remaining = remaining.saturating_sub(price);
             }
             tx.commit().map_err(|e| e.to_string())?;
         } else if entry.repeatable {
@@ -3523,13 +3932,15 @@ pub fn purchase_reward_item(db: &AppDb, item_id: &str) -> Result<ProgressionOver
                     entry.cost_coins, current_coins
                 ));
             }
-            let next_spent = read_meta_i64(&conn, "coins_spent", 0).max(0) + entry.cost_coins;
+            let next_spent = read_meta_i64(&conn, "coins_spent", 0)
+                .max(0)
+                .saturating_add(entry.cost_coins);
             let shield_delta = if entry.id == "streak_shield_bundle" {
                 3
             } else {
                 1
             };
-            let next_shields = ctx.streak_shields + shield_delta;
+            let next_shields = ctx.streak_shields.saturating_add(shield_delta);
             let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
             tx.execute(
                 "INSERT INTO meta (key, value) VALUES ('coins_spent', ?1)
@@ -3782,13 +4193,15 @@ pub fn merge_progression_sync_state(
         let mut total_changes = 0usize;
 
         let local_start = read_meta_i64(&tx, "growth_started_at", 0);
-        if remote.growth_started_at > local_start {
-            replace_growth_period(&tx, remote.growth_started_at, remote.growth_coin_credit)?;
+        let remote_start = remote.growth_started_at.max(0);
+        if remote_start > local_start {
+            replace_growth_period(&tx, remote_start, remote.growth_coin_credit.max(0))?;
             total_changes += 1;
         }
-        let current_period = remote.growth_started_at >= local_start;
+        let current_period = remote_start >= local_start;
         for c in remote.checkins.iter().filter(|_| current_period) {
-            if c.date.trim().is_empty() {
+            let date = c.date.trim();
+            if date.is_empty() {
                 continue;
             }
             total_changes += tx
@@ -3803,8 +4216,8 @@ pub fn merge_progression_sync_state(
                         used_shield = excluded.used_shield
                      WHERE excluded.claimed_at < checkins.claimed_at",
                     params![
-                        c.date,
-                        c.claimed_at,
+                        date,
+                        c.claimed_at.max(0),
                         c.xp_awarded.max(0),
                         c.coins_awarded.max(0),
                         c.streak_day.max(1),
@@ -3815,39 +4228,59 @@ pub fn merge_progression_sync_state(
         }
 
         for r in remote.claimed_rewards.iter().filter(|_| current_period) {
-            if r.claim_key.trim().is_empty() {
+            let claim_key = r.claim_key.trim();
+            if claim_key.is_empty() {
                 continue;
             }
             total_changes += tx
                 .execute(
-                    "INSERT OR IGNORE INTO claimed_rewards (claim_key, kind, xp_awarded, coins_awarded, claimed_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO claimed_rewards (claim_key, kind, xp_awarded, coins_awarded, claimed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(claim_key) DO UPDATE SET
+                        kind = excluded.kind,
+                        xp_awarded = excluded.xp_awarded,
+                        coins_awarded = excluded.coins_awarded,
+                        claimed_at = excluded.claimed_at
+                     WHERE excluded.claimed_at < claimed_rewards.claimed_at",
                     params![
-                        r.claim_key,
-                        r.kind,
+                        claim_key,
+                        r.kind.trim(),
                         r.xp_awarded.max(0),
                         r.coins_awarded.max(0),
-                        r.claimed_at
+                        r.claimed_at.max(0)
                     ],
                 )
                 .map_err(|e| e.to_string())?;
         }
 
         for u in &remote.unlocked_items {
-            if u.item_id.trim().is_empty() {
+            let item_id = u.item_id.trim();
+            if item_id.is_empty() {
                 continue;
             }
             total_changes += tx
                 .execute(
-                    "INSERT OR IGNORE INTO unlocked_items (item_id, category, cost_coins, unlocked_at)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![u.item_id, u.category, u.cost_coins.max(0), u.unlocked_at],
+                    "INSERT INTO unlocked_items (item_id, category, cost_coins, unlocked_at)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(item_id) DO UPDATE SET
+                        category = excluded.category,
+                        cost_coins = excluded.cost_coins,
+                        unlocked_at = excluded.unlocked_at
+                     WHERE excluded.unlocked_at < unlocked_items.unlocked_at",
+                    params![
+                        item_id,
+                        u.category.trim(),
+                        u.cost_coins.max(0),
+                        u.unlocked_at.max(0)
+                    ],
                 )
                 .map_err(|e| e.to_string())?;
         }
 
         for (slot, eq) in &remote.equipped_items {
-            if slot.trim().is_empty() || eq.item_id.trim().is_empty() {
+            let slot = slot.trim();
+            let item_id = eq.item_id.trim();
+            if slot.is_empty() || item_id.is_empty() {
                 continue;
             }
             total_changes += tx
@@ -3857,8 +4290,9 @@ pub fn merge_progression_sync_state(
                      ON CONFLICT(slot) DO UPDATE SET
                         item_id = excluded.item_id,
                         updated_at = excluded.updated_at
-                     WHERE excluded.updated_at > equipped_items.updated_at",
-                    params![slot, eq.item_id, eq.updated_at],
+                     WHERE excluded.updated_at > equipped_items.updated_at
+                        OR (excluded.updated_at = equipped_items.updated_at AND excluded.item_id > equipped_items.item_id)",
+                    params![slot, item_id, eq.updated_at.max(0)],
                 )
                 .map_err(|e| e.to_string())?;
         }
@@ -3906,27 +4340,24 @@ pub fn merge_progression_sync_state(
             total_changes += 1;
         }
 
-        let local_shield_updated: i64 = tx
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'streak_shields_updated_at'",
-                [],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .and_then(|v| v.parse::<i64>().ok())
-            .unwrap_or(0);
-        if remote.streak_shields.updated_at > local_shield_updated {
+        let local_shield_updated = read_meta_i64(&tx, "streak_shields_updated_at", 0).max(0);
+        let local_shield_count = read_meta_i64(&tx, "streak_shields_count", 1).max(0);
+        let remote_shield_updated = remote.streak_shields.updated_at.max(0);
+        let remote_shield_count = remote.streak_shields.count.max(0);
+        if remote_shield_updated > local_shield_updated
+            || (remote_shield_updated == local_shield_updated
+                && remote_shield_count > local_shield_count)
+        {
             tx.execute(
                 "INSERT INTO meta (key, value) VALUES ('streak_shields_count', ?1)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![remote.streak_shields.count.max(0).to_string()],
+                params![remote_shield_count.to_string()],
             )
             .map_err(|e| e.to_string())?;
             tx.execute(
                 "INSERT INTO meta (key, value) VALUES ('streak_shields_updated_at', ?1)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![remote.streak_shields.updated_at.to_string()],
+                params![remote_shield_updated.to_string()],
             )
             .map_err(|e| e.to_string())?;
             total_changes += 1;
@@ -4968,10 +5399,11 @@ mod tests {
         .is_err());
 
         // When ticket lines match exact (bank_id, target_text), SQLite overrides lying payload values
+        let slow_base_ts = Local::now().timestamp_millis();
         let mut slow_events = Vec::new();
         for (i, (bank_id, item)) in ticket.bank_ids.iter().zip(ticket.items.iter()).enumerate() {
             slow_events.push(json!({
-                "id": format!("ex-s-{}", i), "ts": now_ms - 40_000 + (i as i64) * 5_000,
+                "id": format!("ex-s-{}", i), "ts": slow_base_ts + (i as i64) * 5_000,
                 "sessionId": "exam-slow", "epoch": 0, "type": "line_complete",
                 "bankId": bank_id, "lineId": format!("ex-s-{}", i),
                 "promptText": item.prompt_text, "targetText": item.target_text,
@@ -5038,6 +5470,7 @@ mod tests {
         .is_err());
 
         // Passing DB lines matching issued ticket succeed even if payload reported lower numbers
+        let fast_base_ts = Local::now().timestamp_millis();
         let mut fast_events = Vec::new();
         for (i, (bank_id, item)) in pass_ticket
             .bank_ids
@@ -5046,7 +5479,7 @@ mod tests {
             .enumerate()
         {
             fast_events.push(json!({
-                "id": format!("ex-f-{}", i), "ts": now_ms - 20_000 + (i as i64) * 3_000,
+                "id": format!("ex-f-{}", i), "ts": fast_base_ts + (i as i64) * 3_000,
                 "sessionId": "exam-fast", "epoch": 0, "type": "line_complete",
                 "bankId": bank_id, "lineId": format!("ex-f-{}", i),
                 "promptText": item.prompt_text, "targetText": item.target_text,
@@ -5411,9 +5844,9 @@ mod tests {
                 [],
             )
             .unwrap();
-        let now_ms = Local::now().timestamp_millis();
 
         let ingest_strict_exam = |session_id: &str, ticket: &RankExamSession, interval_ms: i64| {
+            let base_ts = Local::now().timestamp_millis();
             let mut events = Vec::new();
             for (i, (bank_id, item)) in ticket.bank_ids.iter().zip(ticket.items.iter()).enumerate()
             {
@@ -5424,7 +5857,7 @@ mod tests {
                 } else {
                     20 * interval_ms
                 };
-                let ts = now_ms - 60_000 + (i as i64) * 15_000;
+                let ts = base_ts + (i as i64) * 15_000;
                 events.push(json!({
                     "id": format!("{}-ks-{}-0", session_id, i),
                     "ts": ts,
@@ -5546,5 +5979,436 @@ mod tests {
         stale.consumable_spent = 0;
         merge_progression_sync_state(&db_b, &stale).unwrap();
         assert_eq!(get_progression(&db_b).unwrap().coins, 260);
+    }
+
+    #[test]
+    fn crdt_merge_tie_breaks_earliest_timestamps_and_trims_fields() {
+        let db = AppDb::open_memory().unwrap();
+        let mut s1 = ProgressionSyncState::default();
+        s1.claimed_rewards.push(ClaimedRewardSyncRecord {
+            claim_key: "  k1  ".to_string(),
+            kind: " quest ".to_string(),
+            xp_awarded: 80,
+            coins_awarded: 30,
+            claimed_at: 2_000,
+        });
+        s1.unlocked_items.push(UnlockedItemSyncRecord {
+            item_id: " aurora ".to_string(),
+            category: " hand_material ".to_string(),
+            cost_coins: 480,
+            unlocked_at: 5_000,
+        });
+        s1.equipped_items.insert(
+            " hand_material ".to_string(),
+            EquippedSlotSyncRecord {
+                item_id: " aurora ".to_string(),
+                updated_at: 3_000,
+            },
+        );
+        s1.streak_shields = StreakShieldsSync {
+            count: 2,
+            updated_at: 4_000,
+        };
+        assert!(merge_progression_sync_state(&db, &s1).unwrap());
+
+        // Earlier claimed_at & unlocked_at win; equal updated_at picks higher item_id & higher shield count
+        let mut s2 = ProgressionSyncState::default();
+        s2.claimed_rewards.push(ClaimedRewardSyncRecord {
+            claim_key: "k1".to_string(),
+            kind: "milestone".to_string(),
+            xp_awarded: 100,
+            coins_awarded: 40,
+            claimed_at: 1_000,
+        });
+        s2.unlocked_items.push(UnlockedItemSyncRecord {
+            item_id: "aurora".to_string(),
+            category: "hand_material".to_string(),
+            cost_coins: 300,
+            unlocked_at: -5, // clamps to 0 < 5000
+        });
+        s2.equipped_items.insert(
+            "hand_material".to_string(),
+            EquippedSlotSyncRecord {
+                item_id: "ember".to_string(), // "ember" > "aurora"
+                updated_at: 3_000,
+            },
+        );
+        s2.streak_shields = StreakShieldsSync {
+            count: 5,
+            updated_at: 4_000,
+        };
+        assert!(merge_progression_sync_state(&db, &s2).unwrap());
+
+        let exported = export_progression_sync_state(&db).unwrap();
+        assert_eq!(exported.claimed_rewards[0].claim_key, "k1");
+        assert_eq!(exported.claimed_rewards[0].claimed_at, 1_000);
+        assert_eq!(exported.claimed_rewards[0].kind, "milestone");
+        assert_eq!(exported.unlocked_items[0].item_id, "aurora");
+        assert_eq!(exported.unlocked_items[0].unlocked_at, 0);
+        assert_eq!(exported.unlocked_items[0].cost_coins, 300);
+        assert_eq!(exported.equipped_items["hand_material"].item_id, "ember");
+        assert_eq!(exported.streak_shields.count, 5);
+    }
+
+    #[test]
+    fn exam_production_mode_rejects_unverified_expiry_stale_ts_and_idx0_retry() {
+        let dir = temp_dir("exam-hardened");
+        let db = AppDb::open_memory().unwrap();
+        db.set_meta("growth_coin_credit", "0").unwrap();
+        db.lock_conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO claimed_rewards VALUES ('seed:silver', 'exam', 5100, 0, 1000)",
+                [],
+            )
+            .unwrap();
+
+        // Production mode rejects missing exam_id and session_id
+        let unverified = RankExamSubmission {
+            target_tier_id: "silver".to_string(),
+            avg_cpm: 200.0,
+            accuracy: 1.0,
+            keystroke_accuracy: 1.0,
+            total_keystrokes: 200,
+            duration_ms: 40_000,
+            lines_completed: 4,
+            session_id: None,
+            exam_id: None,
+        };
+        assert!(submit_rank_exam_inner(&db, &unverified, false).is_err());
+
+        // Insert an expired unconsumed ticket (> 24h old)
+        let now_ms = Local::now().timestamp_millis();
+        {
+            let conn = db.lock_conn().unwrap();
+            ensure_exam_tickets_table(&conn).unwrap();
+            conn.execute(
+                "INSERT INTO exam_tickets (exam_id, target_tier_id, issued_at, banks_json, targets_json)
+                 VALUES ('expired-1', 'silver', ?1, '[]', '[]')",
+                params![now_ms - EXAM_TICKET_TTL_MS - 10_000],
+            )
+            .unwrap();
+        }
+        assert!(submit_rank_exam_inner(
+            &db,
+            &RankExamSubmission {
+                exam_id: Some("expired-1".to_string()),
+                session_id: Some("s-exp".to_string()),
+                ..unverified.clone()
+            },
+            false
+        )
+        .is_err());
+
+        // get_rank_exam prunes expired unconsumed tickets
+        let ticket = get_rank_exam(&db, &dir, "silver").unwrap();
+        let expired_left: i64 = db
+            .lock_conn()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM exam_tickets WHERE exam_id = 'expired-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(expired_left, 0);
+
+        // Stale lines.ts < ticket.issued_at rejected
+        let mut stale_events = Vec::new();
+        for (i, (bank_id, item)) in ticket.bank_ids.iter().zip(ticket.items.iter()).enumerate() {
+            stale_events.push(json!({
+                "id": format!("st-{}", i), "ts": now_ms - 60_000 + (i as i64) * 1_000,
+                "sessionId": "s-stale", "epoch": 0, "type": "line_complete",
+                "bankId": bank_id, "lineId": format!("st-{}", i),
+                "promptText": item.prompt_text, "targetText": item.target_text,
+                "charCount": 20, "hanziCount": 0, "totalKeystrokes": 20,
+                "errorCount": 0, "correctedCount": 0, "durationMs": 5_000,
+                "cpm": 220.0, "wpm": 44.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+            }));
+        }
+        ingest_events_batch(&db, &stale_events).unwrap();
+        assert!(submit_rank_exam_inner(
+            &db,
+            &RankExamSubmission {
+                exam_id: Some(ticket.exam_id.clone()),
+                session_id: Some("s-stale".to_string()),
+                ..unverified.clone()
+            },
+            false
+        )
+        .is_err());
+
+        // idx=0 retry on Line 0 (latency_ms = 0 then latency_ms = 200) must NOT count as timed first-key line
+        let line_ts = Local::now().timestamp_millis();
+        ingest_events_batch(
+            &db,
+            &[
+                json!({
+                    "id": "r0-a", "ts": line_ts, "sessionId": "s-retry", "epoch": 0,
+                    "type": "keystroke", "bankId": "zh-common", "lineId": "l-retry-0", "idx": 0,
+                    "expected": "a", "actual": "x", "correct": false, "wasCorrected": false,
+                    "finger": "左1", "latencyMs": 0
+                }),
+                json!({
+                    "id": "r0-b", "ts": line_ts + 200, "sessionId": "s-retry", "epoch": 0,
+                    "type": "keystroke", "bankId": "zh-common", "lineId": "l-retry-0", "idx": 0,
+                    "expected": "a", "actual": "a", "correct": true, "wasCorrected": true,
+                    "finger": "左1", "latencyMs": 200
+                }),
+                json!({
+                    "id": "r0-ln", "ts": line_ts + 2_000, "sessionId": "s-retry", "epoch": 0,
+                    "type": "line_complete", "bankId": "zh-common", "lineId": "l-retry-0",
+                    "promptText": "ab", "targetText": "ab", "charCount": 20, "hanziCount": 0,
+                    "totalKeystrokes": 21, "errorCount": 1, "correctedCount": 1, "durationMs": 5_000,
+                    "cpm": 200.0, "wpm": 40.0, "accuracy": 0.95, "keystrokeAccuracy": 0.95
+                }),
+                json!({
+                    "id": "r1-a", "ts": line_ts + 2_500, "sessionId": "s-retry", "epoch": 0,
+                    "type": "keystroke", "bankId": "en-words", "lineId": "l-retry-1", "idx": 0,
+                    "expected": "b", "actual": "b", "correct": true, "wasCorrected": false,
+                    "finger": "左4", "latencyMs": 500
+                }),
+                json!({
+                    "id": "r1-ln", "ts": line_ts + 5_000, "sessionId": "s-retry", "epoch": 0,
+                    "type": "line_complete", "bankId": "en-words", "lineId": "l-retry-1",
+                    "promptText": "cd", "targetText": "cd", "charCount": 20, "hanziCount": 0,
+                    "totalKeystrokes": 20, "errorCount": 0, "correctedCount": 0, "durationMs": 5_000,
+                    "cpm": 200.0, "wpm": 40.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+                }),
+            ],
+        )
+        .unwrap();
+        let timed = query_timed_first_key_lines(&db.lock_conn().unwrap(), "s-retry").unwrap();
+        assert_eq!(timed, 1, "only Line 1 (MIN latency > 0) may count");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expansion_pools_legacy_shift_boundary_checkin_preview_future_skew_and_kit_order() {
+        let db = AppDb::open_memory().unwrap();
+        let now = Local::now();
+        let now_ms = now.timestamp_millis();
+        let today = now.date_naive();
+
+        // Day-before-yesterday practice-only (no checkin) -> preview & actual checkin day must match
+        let dby = today - Duration::days(2);
+        let dby_ts = local_date_start_ms(dby) + 3_600_000;
+        ingest_events_batch(
+            &db,
+            &[
+                json!({
+                    "id": "dby-ln", "ts": dby_ts, "sessionId": "s-dby", "epoch": 0,
+                    "type": "line_complete", "bankId": "zh-words-5k", "lineId": "l-dby",
+                    "promptText": "测试", "targetText": "ceshi", "charCount": 5, "hanziCount": 2,
+                    "totalKeystrokes": 5, "errorCount": 0, "correctedCount": 0, "durationMs": 2_000,
+                    "cpm": 120.0, "wpm": 24.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+                }),
+                json!({
+                    "id": "en-pool-ln", "ts": now_ms - 5_000, "sessionId": "s-pool", "epoch": 0,
+                    "type": "line_complete", "bankId": "en-top-1k", "lineId": "l-enp",
+                    "promptText": "hello", "targetText": "hello", "charCount": 5, "hanziCount": 0,
+                    "totalKeystrokes": 5, "errorCount": 0, "correctedCount": 0, "durationMs": 2_000,
+                    "cpm": 120.0, "wpm": 24.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+                }),
+                // Session started before growth_started_at with line completed after it
+                json!({
+                    "id": "ss-pre", "ts": now_ms - 10_000, "sessionId": "s-pre-vscode", "epoch": 0,
+                    "type": "session_start", "bankId": "zh-poetry", "bankName": "诗词",
+                    "languageId": "rust"
+                }),
+                json!({
+                    "id": "ss-desk", "ts": now_ms - 10_000, "sessionId": "s-desk", "epoch": 0,
+                    "type": "session_start", "bankId": "en-quotes", "bankName": "名言",
+                    "languageId": "stealthtype-studio"
+                }),
+                json!({
+                    "id": "ln-desk", "ts": now_ms - 1_000, "sessionId": "s-desk", "epoch": 0,
+                    "type": "line_complete", "bankId": "en-quotes", "lineId": "l-desk",
+                    "promptText": "hi", "targetText": "hi", "charCount": 2, "hanziCount": 0,
+                    "totalKeystrokes": 2, "errorCount": 0, "correctedCount": 0, "durationMs": 1_000,
+                    "cpm": 120.0, "wpm": 24.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+                }),
+            ],
+        )
+        .unwrap();
+
+        // Legacy line with line_id IS NULL + matching keystroke referencing lines.id
+        {
+            let conn = db.lock_conn().unwrap();
+            conn.execute(
+                "INSERT INTO lines (id, session_id, ts, bank_id, prompt_text, target_text, char_count, hanzi_count, total_keystrokes, error_count, corrected_count, duration_ms, cpm, wpm, accuracy, keystroke_accuracy, avg_error_lag, line_id)
+                 VALUES ('legacy-ln-id', 's-pre-vscode', ?1, 'zh-poetry', 'A', 'A', 1, 0, 1, 0, 0, 500, 120.0, 24.0, 1.0, 1.0, 0.0, NULL)",
+                params![now_ms - 1_000],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO keystrokes (id, session_id, ts, bank_id, line_id, idx, expected, actual, correct, was_corrected, finger, shift_finger, possible_shift_miss, latency_ms, same_finger)
+                 VALUES ('legacy-ks-id', 's-pre-vscode', ?1, 'zh-poetry', 'legacy-ln-id', 0, 'A', 'A', 1, 0, '左1', '右5', 0, 120, 0)",
+                params![now_ms - 1_000],
+            )
+            .unwrap();
+        }
+
+        // Verify check-in cycle day preview matches actual award for practice-only day-before-yesterday
+        let p_before = get_progression(&db).unwrap();
+        assert_eq!(p_before.checkin_cycle_day, 2);
+        let checked = claim_daily_checkin(&db).unwrap();
+        assert_eq!(checked.xp_awarded, CHECKIN_REWARDS[1].0);
+        assert_eq!(checked.coins_awarded, CHECKIN_REWARDS[1].1);
+
+        // Set growth_started_at after s-pre-vscode started and after dby_ln, but before post-growth lines
+        db.set_meta("growth_started_at", &(now_ms - 6_000).to_string())
+            .unwrap();
+        let p = get_progression(&db).unwrap();
+
+        let zh_ach = p.achievements.iter().find(|a| a.id == "ach_bank_zh_lines").unwrap();
+        assert_eq!(zh_ach.current, 1); // zh-poetry (legacy line) counted; zh-words-5k was before growth_started_at
+        let en_ach = p.achievements.iter().find(|a| a.id == "ach_bank_en_lines").unwrap();
+        assert_eq!(en_ach.current, 2); // en-top-1k + en-quotes
+        let shift_ach = p.achievements.iter().find(|a| a.id == "ach_acc_shift_clean").unwrap();
+        assert_eq!(shift_ach.current, 1); // legacy line_id IS NULL matched via lines.id
+        let dual_ach = p.achievements.iter().find(|a| a.id == "ach_spec_dual_end").unwrap();
+        assert_eq!(dual_ach.current, 1); // pre-growth session with post-growth line included
+
+        // Partially owned kit must fail with ownership error even when coins == 0
+        {
+            let conn = db.lock_conn().unwrap();
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('coins_spent', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![p.coins.to_string()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO unlocked_items (item_id, category, cost_coins, unlocked_at)
+                 VALUES ('sand', 'sound_pack', 260, 1000)",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(get_progression(&db).unwrap().coins, 0);
+        let err = purchase_reward_item(&db, "field_kit").unwrap_err();
+        assert!(err.contains("已拥有"), "expected ownership error before coins error, got: {}", err);
+
+        // Future-skewed row must not trigger reset_growth rollback failure
+        ingest_events_batch(
+            &db,
+            &[json!({
+                "id": "future-ln", "ts": now_ms + 3_600_000, "sessionId": "s-future", "epoch": 0,
+                "type": "line_complete", "bankId": "zh-words-5k", "lineId": "l-fut",
+                "promptText": "未来", "targetText": "weilai", "charCount": 6, "hanziCount": 2,
+                "totalKeystrokes": 6, "errorCount": 0, "correctedCount": 0, "durationMs": 2_000,
+                "cpm": 150.0, "wpm": 30.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+            })],
+        )
+        .unwrap();
+        let after_reset = reset_growth(&db).unwrap();
+        assert_eq!(after_reset.total_xp, 0);
+        assert!(after_reset.growth_started_at > now_ms + 3_600_000);
+    }
+
+    #[test]
+    fn weighted_career_session_speed_accuracy_and_ended_at_skew() {
+        let db = AppDb::open_memory().unwrap();
+        let now_ms = Local::now().timestamp_millis();
+
+        // Build 15 short slow lines (char_count=10 -> eff=9, duration=9000ms -> 60 CPM)
+        // + 5 long fast lines (char_count=51 -> eff=50, duration=10000ms -> 300 CPM)
+        // Unweighted avg CPM = (15*60 + 5*300)/20 = 120 CPM.
+        // Duration-weighted CPM = (15*9 + 5*50) * 60_000 / (15*9000 + 5*10000)
+        //   = 385 * 60_000 / 185_000 = 124.864... -> floor = 124 CPM.
+        let mut events = Vec::new();
+        for i in 0..15i64 {
+            events.push(json!({
+                "id": format!("short-{}", i), "ts": now_ms - 60_000 + i * 100,
+                "sessionId": "s-weighted", "epoch": 0, "type": "line_complete",
+                "bankId": "en-common", "lineId": format!("ls-{}", i),
+                "promptText": "a", "targetText": "a", "charCount": 10, "hanziCount": 0,
+                "totalKeystrokes": 10, "errorCount": 0, "correctedCount": 0,
+                "durationMs": 9_000, "cpm": 60.0, "wpm": 12.0, "accuracy": 1.0,
+                "keystrokeAccuracy": 1.0
+            }));
+        }
+        for i in 0..5i64 {
+            events.push(json!({
+                "id": format!("long-{}", i), "ts": now_ms - 30_000 + i * 100,
+                "sessionId": "s-weighted", "epoch": 0, "type": "line_complete",
+                "bankId": "en-common", "lineId": format!("ll-{}", i),
+                "promptText": "b", "targetText": "b", "charCount": 51, "hanziCount": 0,
+                "totalKeystrokes": 51, "errorCount": 0, "correctedCount": 0,
+                "durationMs": 10_000, "cpm": 300.0, "wpm": 60.0, "accuracy": 1.0,
+                "keystrokeAccuracy": 1.0
+            }));
+        }
+
+        // Session s-acc has 5 lines: 4 short perfect (2 chars each, acc=1.0) + 1 long line
+        // with 100 chars and 10 corrected (acc=0.90).
+        // Unweighted mean = (4*1.0 + 0.90)/5 = 0.98 (would wrongly pass!).
+        // Char-weighted acc = (8 + 90) / (8 + 100) = 98 / 108 = 0.9074 (< 0.98, must NOT count!).
+        for i in 0..4i64 {
+            events.push(json!({
+                "id": format!("acc-s-{}", i), "ts": now_ms - 20_000 + i * 100,
+                "sessionId": "s-acc-fail", "epoch": 0, "type": "line_complete",
+                "bankId": "en-common", "lineId": format!("la-{}", i),
+                "promptText": "aa", "targetText": "aa", "charCount": 2, "hanziCount": 0,
+                "totalKeystrokes": 2, "errorCount": 0, "correctedCount": 0,
+                "durationMs": 1_000, "cpm": 60.0, "wpm": 12.0, "accuracy": 1.0,
+                "keystrokeAccuracy": 1.0
+            }));
+        }
+        events.push(json!({
+            "id": "acc-long", "ts": now_ms - 19_000, "sessionId": "s-acc-fail", "epoch": 0,
+            "type": "line_complete", "bankId": "en-common", "lineId": "la-long",
+            "promptText": "x", "targetText": "x", "charCount": 100, "hanziCount": 0,
+            "totalKeystrokes": 110, "errorCount": 10, "correctedCount": 10,
+            "durationMs": 20_000, "cpm": 297.0, "wpm": 59.4, "accuracy": 0.90,
+            "keystrokeAccuracy": 0.909
+        }));
+
+        // Session with future-skewed ended_at (started_at is normal, ended_at is +2h in future)
+        events.push(json!({
+            "id": "ss-skew", "ts": now_ms - 5_000, "sessionId": "s-skew", "epoch": 0,
+            "type": "session_start", "bankId": "en-common", "bankName": "英文常用",
+            "languageId": "stealthtype-studio"
+        }));
+        let future_end = now_ms + 7_200_000;
+        events.push(json!({
+            "id": "se-skew", "ts": future_end, "sessionId": "s-skew", "epoch": 0,
+            "type": "session_end", "durationMs": 7_205_000, "totalChars": 10,
+            "totalKeystrokes": 10, "errorCount": 0, "correctedCount": 0,
+            "avgCpm": 60.0, "avgWpm": 12.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+        }));
+
+        ingest_events_batch(&db, &events).unwrap();
+
+        let ctx = evaluate_progression_in_conn(&db.lock_conn().unwrap(), 1000, Local::now()).unwrap();
+        // Total lines = 25 >= 20:
+        // s-weighted: eff = 15*9 + 5*50 = 385, dur = 185_000 (duration-weighted = 124, unweighted = 120)
+        // s-acc-fail: eff = 4*1 + 99 = 103, dur = 24_000 (duration-weighted = 257, unweighted = 107)
+        // Combined: (385 + 103) * 60_000 / (185_000 + 24_000) = 488 * 60_000 / 209_000 = 140.095 -> 140
+        assert_eq!(ctx.metrics.career_avg_cpm, 140);
+        assert_eq!(ctx.metrics.best_session_avg_cpm, 257);
+        // Only s-weighted passes (100% clean); s-acc-fail is 98/108 = 90.7% so excluded.
+        assert_eq!(ctx.metrics.sessions_ge_98, 1);
+
+        let p = ctx.overview;
+        let career_cpm = p.achievements.iter().find(|a| a.id == "ach_speed_avg").unwrap();
+        assert_eq!(career_cpm.current, 140);
+        let best_sess_cpm = p
+            .achievements
+            .iter()
+            .find(|a| a.id == "ach_speed_session_avg")
+            .unwrap();
+        assert!(best_sess_cpm.unlocked);
+        let sess_98 = p
+            .achievements
+            .iter()
+            .find(|a| a.id == "ach_acc_session_98")
+            .unwrap();
+        assert_eq!(sess_98.current, 1);
+
+        // reset_growth must jump past sessions.ended_at future skew.
+        let after_reset = reset_growth(&db).unwrap();
+        assert!(after_reset.growth_started_at > future_end);
     }
 }

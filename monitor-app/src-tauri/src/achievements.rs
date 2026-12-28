@@ -1,6 +1,6 @@
 use crate::progression::AchievementItem;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy)]
 pub struct StageSpec {
@@ -1418,31 +1418,57 @@ fn format_num(n: i64) -> String {
     out.chars().rev().collect()
 }
 
+fn build_claimed_stage_map<'a>(
+    claimed_keys: &'a HashSet<String>,
+) -> HashMap<&'a str, HashSet<u32>> {
+    let mut map: HashMap<&'a str, HashSet<u32>> = HashMap::new();
+    for k in claimed_keys {
+        if let Some(rest) = k.strip_prefix("achievement:") {
+            if let Some((fid, s_part)) = rest.rsplit_once(":s") {
+                if let Ok(st) = s_part.parse::<u32>() {
+                    if st >= 1 {
+                        map.entry(fid).or_default().insert(st);
+                        continue;
+                    }
+                }
+            }
+            for (legacy_id, (fid, st)) in LEGACY_ACH_STAGE_MAP {
+                if rest == legacy_id {
+                    map.entry(fid).or_default().insert(st);
+                    break;
+                }
+            }
+        }
+    }
+    map
+}
+
 pub fn evaluate_staged_achievements(
     metrics: &AchievementMetrics,
     claimed_keys: &HashSet<String>,
 ) -> Vec<AchievementItem> {
-    let claimed_stages = build_claimed_stage_lookup(claimed_keys);
+    let claimed_map = build_claimed_stage_map(claimed_keys);
     let mut out = Vec::with_capacity(ACHIEVEMENT_FAMILIES.len());
 
     for fam in &ACHIEVEMENT_FAMILIES {
         let raw_val = metrics.get(fam.metric);
         let finite_len = fam.stages.len() as u32;
         let is_repeatable = fam.repeat_step.is_some();
+        let fam_claimed = claimed_map.get(fam.id);
 
-        // Count claimed stages & determine pending claimable stages
+        // Count claimed stages & earned totals via O(1) per-family map lookup
         let mut claimed_count: u32 = 0;
         let mut total_xp_earned = 0i64;
         let mut total_coins_earned = 0i64;
         let mut max_claimed_stage: u32 = 0;
 
-        for (fid, st) in &claimed_stages {
-            if fid == fam.id {
-                claimed_count += 1;
-                if *st > max_claimed_stage {
-                    max_claimed_stage = *st;
+        if let Some(stages) = fam_claimed {
+            claimed_count = stages.len() as u32;
+            for &st in stages {
+                if st > max_claimed_stage {
+                    max_claimed_stage = st;
                 }
-                if let Some((_, xp, coin, _, _, _)) = stage_spec_for(fam, *st) {
+                if let Some((_, xp, coin, _, _, _)) = stage_spec_for(fam, st) {
                     total_xp_earned += xp;
                     total_coins_earned += coin;
                 }
@@ -1451,7 +1477,7 @@ pub fn evaluate_staged_achievements(
 
         // Walk stages from 1 upwards to find:
         // - first claimable stage (reached && not claimed)
-        // - first unreached stage
+        // - first unreached AND unclaimed stage (never break past claimed stages on non-monotonic metrics)
         // - total pending claimable count
         let scan_cap: u32 = if is_repeatable {
             max_claimed_stage.max(finite_len).saturating_add(40)
@@ -1468,18 +1494,17 @@ pub fn evaluate_staged_achievements(
                 break;
             };
             let reached = is_stage_reached(fam, raw_val, target);
-            let is_claimed = claimed_stages.contains(&(fam.id.to_string(), st));
+            let is_claimed = fam_claimed.is_some_and(|s| s.contains(&st));
             if reached && !is_claimed {
                 if first_claimable.is_none() {
                     first_claimable = Some(st);
                 }
                 pending_count += 1;
-            } else if !reached {
+            } else if !reached && !is_claimed {
                 if first_locked.is_none() {
                     first_locked = Some(st);
                 }
-                // For monotonic stages we can stop scanning unreached stages
-                if !is_repeatable || st >= finite_len {
+                if is_repeatable && st >= finite_len && st > max_claimed_stage {
                     break;
                 }
             }
@@ -1488,10 +1513,10 @@ pub fn evaluate_staged_achievements(
         let all_finite_claimed = !is_repeatable && claimed_count >= finite_len;
         let display_stage: u32 = if let Some(st) = first_claimable {
             st
-        } else if let Some(st) = first_locked {
-            st
         } else if all_finite_claimed {
             finite_len
+        } else if let Some(st) = first_locked {
+            st
         } else {
             max_claimed_stage.max(1)
         };
@@ -1500,7 +1525,7 @@ pub fn evaluate_staged_achievements(
             stage_spec_for(fam, display_stage).unwrap_or((1, 0, 0, "common", None, false));
         let claim_key = format!("achievement:{}:s{}", fam.id, display_stage);
         let stage_reached = is_stage_reached(fam, raw_val, target);
-        let stage_claimed = claimed_stages.contains(&(fam.id.to_string(), display_stage));
+        let stage_claimed = fam_claimed.is_some_and(|s| s.contains(&display_stage));
 
         // Build compact stage ladder for UI inspection (up to current + 2 ahead, capped sensibly)
         let preview_end: u32 = if is_repeatable {
@@ -1514,7 +1539,7 @@ pub fn evaluate_staged_achievements(
             else {
                 break;
             };
-            let st_claimed = claimed_stages.contains(&(fam.id.to_string(), st));
+            let st_claimed = fam_claimed.is_some_and(|s| s.contains(&st));
             let st_reached = is_stage_reached(fam, raw_val, st_target);
             let status = if st_claimed {
                 "claimed"
@@ -1668,4 +1693,51 @@ pub fn resolve_family_claimable_stages(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_monotonic_metrics_skip_claimed_stages_and_show_fully_claimed() {
+        // Suppose user previously reached 140ms (claimed stages 1..=3) and regressed to 280ms
+        let mut metrics = AchievementMetrics {
+            median_latency_ms: 280,
+            ..Default::default()
+        };
+        let mut claimed = HashSet::new();
+        for st in 1..=3 {
+            claimed.insert(format!("achievement:ach_speed_low_latency:s{}", st));
+        }
+        let items = evaluate_staged_achievements(&metrics, &claimed);
+        let lat = items.iter().find(|a| a.id == "ach_speed_low_latency").unwrap();
+        assert_eq!(lat.stage, 4, "must skip claimed stages 1..=3 even when regressed");
+        assert!(!lat.claimed);
+        assert_eq!(lat.stage_progress[0].status, "claimed");
+        assert_eq!(lat.stage_progress[1].status, "claimed");
+        assert_eq!(lat.stage_progress[2].status, "claimed");
+        assert_eq!(lat.stage_progress[3].status, "locked");
+
+        // When all finite stages are claimed on a non-monotonic metric, show final stage as claimed
+        metrics.career_acc_pct = 80;
+        let mut all_claimed = HashSet::new();
+        let acc_fam = ACHIEVEMENT_FAMILIES.iter().find(|f| f.id == "ach_acc_career").unwrap();
+        for st in 1..=(acc_fam.stages.len() as u32) {
+            all_claimed.insert(format!("achievement:ach_acc_career:s{}", st));
+        }
+        let items2 = evaluate_staged_achievements(&metrics, &all_claimed);
+        let acc = items2.iter().find(|a| a.id == "ach_acc_career").unwrap();
+        assert_eq!(acc.stage, acc_fam.stages.len() as u32);
+        assert!(acc.claimed);
+
+        // EquippedNonDefaultSlots: stage 1 & 2 claimed, currently 0 equipped -> show stage 3
+        let mut eq_claimed = HashSet::new();
+        eq_claimed.insert("achievement:ach_spec_full_loadout:s1".to_string());
+        eq_claimed.insert("achievement:ach_spec_full_loadout:s2".to_string());
+        let items3 = evaluate_staged_achievements(&metrics, &eq_claimed);
+        let eq = items3.iter().find(|a| a.id == "ach_spec_full_loadout").unwrap();
+        assert_eq!(eq.stage, 3);
+        assert!(!eq.claimed);
+    }
 }

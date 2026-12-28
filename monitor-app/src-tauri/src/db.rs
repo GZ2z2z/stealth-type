@@ -342,7 +342,19 @@ impl AppDb {
         )
         .map_err(|e| e.to_string())?;
         drop(conn);
-        self.invalidate_progression_cache();
+        if matches!(
+            key,
+            "streak_shields_count"
+                | "streak_shields_updated_at"
+                | "coins_spent"
+                | "growth_started_at"
+                | "growth_coin_credit"
+                | "reset_epoch"
+                | "daily_goal_chars"
+                | "daily_goal_minutes"
+        ) {
+            self.invalidate_progression_cache();
+        }
         Ok(())
     }
 
@@ -884,5 +896,43 @@ mod tests {
             )
             .unwrap();
         assert_eq!(has_outbox_idx, 1);
+    }
+
+    #[test]
+    fn set_meta_only_invalidates_progression_cache_for_progression_keys() {
+        let db = AppDb::open_memory().unwrap();
+        let v0 = db.progression_version();
+
+        for non_prog_key in [
+            "theme",
+            "events_offset",
+            "sync_last_pulled_seq",
+            "sync_state",
+            "ssh_tunnel_config",
+        ] {
+            db.set_meta(non_prog_key, "val").unwrap();
+        }
+        assert_eq!(db.progression_version(), v0);
+
+        let mut expected = v0;
+        for prog_key in [
+            "streak_shields_count",
+            "streak_shields_updated_at",
+            "coins_spent",
+            "growth_started_at",
+            "growth_coin_credit",
+            "reset_epoch",
+            "daily_goal_chars",
+            "daily_goal_minutes",
+        ] {
+            db.set_meta(prog_key, "1").unwrap();
+            expected += 1;
+            assert_eq!(
+                db.progression_version(),
+                expected,
+                "key {} must invalidate progression cache",
+                prog_key
+            );
+        }
     }
 }

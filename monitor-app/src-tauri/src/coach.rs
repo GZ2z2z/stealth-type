@@ -111,8 +111,8 @@ fn bank_for_finger(code: &str, culprit: Option<&FingerCulprit>) -> (&'static str
         if c.w_err > 0.0 {
             if c.w_shift_miss >= c.w_err * 0.35 {
                 return match code {
-                    "右5" | "左2" | "左3" | "左4" => ("right-shift", "右小指 Shift 协同左手大写/符号"),
-                    "左1" | "右2" | "右3" | "右4" => ("left-shift", "左小指 Shift 协同右手大写/符号"),
+                    "左1" | "左2" | "左3" | "左4" => ("right-shift", "右小指 Shift 协同左手大写/符号"),
+                    "右2" | "右3" | "右4" | "右5" => ("left-shift", "左小指 Shift 协同右手大写/符号"),
                     _ => ("right-shift", "Shift 组合键协同与回弹"),
                 };
             }
@@ -259,12 +259,13 @@ fn build_adaptive_coach_plan_at(db: &AppDb, now_ms: i64) -> AdaptiveCoachPlan {
             }
         }
 
+        let cutoff_180d = now_ms - 180 * 86_400_000;
         if let Ok(mut l_stmt) = conn.prepare(
             "SELECT bank_id, ts, char_count, corrected_count
              FROM lines
-             WHERE char_count > 0",
+             WHERE char_count > 0 AND ts >= ?1",
         ) {
-            if let Ok(rows) = l_stmt.query_map([], |r| {
+            if let Ok(rows) = l_stmt.query_map([cutoff_180d], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, i64>(1)?,
@@ -463,7 +464,13 @@ fn build_adaptive_coach_plan_at(db: &AppDb, now_ms: i64) -> AdaptiveCoachPlan {
 
     let weakest_bank = bank_acc
         .into_iter()
-        .filter(|(bid, b)| b.lines_count >= 3 && b.w_chars >= 20.0 && bid != "weak-drill")
+        .filter(|(bid, b)| {
+            b.lines_count >= 3
+                && b.w_chars >= 20.0
+                && bid != "weak-drill"
+                && !bid.starts_with("confusion-")
+                && !bid.starts_with("confusion:")
+        })
         .max_by(|a, b| {
             let ea = empirical_bayes_rate(a.1.w_corr, a.1.w_chars, bank_p0, EB_ALPHA);
             let eb = empirical_bayes_rate(b.1.w_corr, b.1.w_chars, bank_p0, EB_ALPHA);
@@ -616,8 +623,10 @@ mod tests {
             w_shift_miss: 6.0,
             ..Default::default()
         };
-        assert_eq!(bank_for_finger("左1", Some(&shift_cul)).0, "left-shift");
+        assert_eq!(bank_for_finger("左1", Some(&shift_cul)).0, "right-shift");
         assert_eq!(bank_for_finger("左2", Some(&shift_cul)).0, "right-shift");
+        assert_eq!(bank_for_finger("右2", Some(&shift_cul)).0, "left-shift");
+        assert_eq!(bank_for_finger("右5", Some(&shift_cul)).0, "left-shift");
 
         let digit_cul = FingerCulprit {
             w_err: 10.0,
@@ -775,5 +784,59 @@ mod tests {
         for st in &plan.stages {
             assert!(is_valid_executable_bank_id(&st.bank_id));
         }
+    }
+
+    #[test]
+    fn weakest_bank_excludes_confusion_drills_and_lines_older_than_180d() {
+        let db = AppDb::open_memory().unwrap();
+        let now = 1_750_000_000_000_i64;
+        let mut events = Vec::new();
+        for i in 0..130 {
+            let (exp, finger) = if i % 2 == 0 { ("f", "左4") } else { ("j", "右2") };
+            events.push(json!({
+                "id": format!("cf-ok-{}", i), "ts": now - i * 100, "sessionId": "s-cf",
+                "epoch": 0, "type": "keystroke", "bankId": "en-top-1k", "lineId": "lcf",
+                "idx": i % 20, "expected": exp, "actual": exp, "correct": true,
+                "wasCorrected": false, "finger": finger, "shiftFinger": null,
+                "possibleShiftMiss": false, "latencyMs": 120
+            }));
+        }
+        // Trigger a weakness so coach builds transfer stage
+        for i in 0..6 {
+            events.push(json!({
+                "id": format!("cf-err-{}", i), "ts": now - 100 - i * 50, "sessionId": "s-cf",
+                "epoch": 0, "type": "keystroke", "bankId": "en-top-1k", "lineId": "lcf",
+                "idx": i, "expected": "o", "actual": "p", "correct": false,
+                "wasCorrected": false, "finger": "右4", "shiftFinger": null,
+                "possibleShiftMiss": false, "latencyMs": 500
+            }));
+        }
+        // Dynamic confusion banks and >180d old lines must be ignored
+        for i in 0..3 {
+            events.push(json!({
+                "id": format!("cf-b1-{}", i), "ts": now - 1000 - i * 500, "sessionId": "s-cf",
+                "epoch": 0, "type": "line_complete", "bankId": "confusion-o-p", "lineId": format!("cb1-{}", i),
+                "promptText": "op", "targetText": "op", "charCount": 20, "hanziCount": 0,
+                "totalKeystrokes": 30, "errorCount": 15, "correctedCount": 15, "durationMs": 4000,
+                "cpm": 300.0, "wpm": 60.0, "accuracy": 0.25, "keystrokeAccuracy": 0.5
+            }));
+            events.push(json!({
+                "id": format!("cf-b2-{}", i), "ts": now - 1000 - i * 500, "sessionId": "s-cf",
+                "epoch": 0, "type": "line_complete", "bankId": "confusion:o:p", "lineId": format!("cb2-{}", i),
+                "promptText": "op", "targetText": "op", "charCount": 20, "hanziCount": 0,
+                "totalKeystrokes": 30, "errorCount": 15, "correctedCount": 15, "durationMs": 4000,
+                "cpm": 300.0, "wpm": 60.0, "accuracy": 0.25, "keystrokeAccuracy": 0.5
+            }));
+            events.push(json!({
+                "id": format!("cf-old-{}", i), "ts": now - 200 * DAY_MS + i * 500, "sessionId": "s-old",
+                "epoch": 0, "type": "line_complete", "bankId": "en-common", "lineId": format!("co-{}", i),
+                "promptText": "ab", "targetText": "ab", "charCount": 20, "hanziCount": 0,
+                "totalKeystrokes": 30, "errorCount": 15, "correctedCount": 15, "durationMs": 4000,
+                "cpm": 300.0, "wpm": 60.0, "accuracy": 0.25, "keystrokeAccuracy": 0.5
+            }));
+        }
+        ingest_events_batch(&db, &events).unwrap();
+        let plan = build_adaptive_coach_plan_at(&db, now);
+        assert_eq!(plan.stages.last().unwrap().bank_id, "mixed-all");
     }
 }

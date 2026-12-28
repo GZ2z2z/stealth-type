@@ -270,6 +270,13 @@ pub fn validate_config(cfg: &SshTunnelConfig) -> Result<(), String> {
     {
         return Err("主机名或用户名不能包含空格".to_string());
     }
+    if cfg.host.chars().any(char::is_control)
+        || cfg.username.chars().any(char::is_control)
+        || cfg.remote_host.chars().any(char::is_control)
+        || cfg.identity_file.chars().any(char::is_control)
+    {
+        return Err("主机名、用户名或私钥路径不能包含控制字符".to_string());
+    }
     if cfg.ssh_port == 0 || cfg.local_port == 0 || cfg.remote_port == 0 {
         return Err("端口号必须在 1–65535 之间".to_string());
     }
@@ -340,10 +347,17 @@ pub fn build_ssh_args(cfg: &SshTunnelConfig) -> Vec<String> {
             }
         ),
         "-L".to_string(),
-        format!(
-            "127.0.0.1:{}:{}:{}",
-            cfg.local_port, cfg.remote_host, cfg.remote_port
-        ),
+        {
+            let remote_host = if cfg.remote_host.contains(':') && !cfg.remote_host.starts_with('[') {
+                format!("[{}]", cfg.remote_host)
+            } else {
+                cfg.remote_host.clone()
+            };
+            format!(
+                "127.0.0.1:{}:{}:{}",
+                cfg.local_port, remote_host, cfg.remote_port
+            )
+        },
     ];
     if !cfg.identity_file.is_empty() {
         args.push("-i".to_string());
@@ -470,6 +484,7 @@ impl SshTunnelManager {
             rt.config = clean.clone();
             rt.ssh_binary = ssh_bin.clone();
             rt.pid = None;
+            rt.reconnect_count = 0;
             rt.last_error = None;
             if !clean.enabled {
                 rt.state = "disabled".to_string();
@@ -555,7 +570,7 @@ impl SshTunnelManager {
                 let pid = spawned.id();
                 win_job::attach_child(&spawned);
                 let last_stderr = Arc::new(Mutex::new(None::<String>));
-                if let Some(stderr) = spawned.stderr.take() {
+                let stderr_handle = spawned.stderr.take().map(|stderr| {
                     let slot = last_stderr.clone();
                     thread::spawn(move || {
                         let reader = BufReader::new(stderr);
@@ -567,10 +582,13 @@ impl SshTunnelManager {
                                 }
                             }
                         }
-                    });
-                }
+                    })
+                });
 
                 if !insert_child_if_current(&child_slot, &generation, &shutdown, gen, spawned) {
+                    if let Some(handle) = stderr_handle {
+                        let _ = handle.join();
+                    }
                     break;
                 }
                 if let Ok(mut rt) = runtime.lock() {
@@ -641,9 +659,15 @@ impl SshTunnelManager {
 
                 if shutdown.load(Ordering::SeqCst) || generation.load(Ordering::SeqCst) != gen {
                     kill_child_if_generation(&child_slot, gen);
+                    if let Some(handle) = stderr_handle {
+                        let _ = handle.join();
+                    }
                     break;
                 }
 
+                if let Some(handle) = stderr_handle {
+                    let _ = handle.join();
+                }
                 let stderr_msg = last_stderr.lock().ok().and_then(|g| g.clone());
                 let detail = stderr_msg
                     .or(exit_summary)
@@ -788,5 +812,53 @@ mod tests {
             );
             assert!(win_job::shared_kill_job().is_some());
         }
+    }
+
+    #[test]
+    fn ssh_tunnel_rejects_control_chars_and_brackets_ipv6_remote_host() {
+        let base = SshTunnelConfig {
+            enabled: true,
+            host: "example.com".to_string(),
+            username: "sync".to_string(),
+            remote_host: "::1".to_string(),
+            ..Default::default()
+        };
+        assert!(validate_config(&base).is_ok());
+        assert!(build_ssh_args(&base).contains(&"127.0.0.1:37890:[::1]:37890".to_string()));
+
+        let bracketed = SshTunnelConfig {
+            remote_host: "[::1]".to_string(),
+            ..base.clone()
+        };
+        assert!(build_ssh_args(&bracketed).contains(&"127.0.0.1:37890:[::1]:37890".to_string()));
+
+        for bad in [
+            SshTunnelConfig {
+                host: "example.com\nInjected".to_string(),
+                ..base.clone()
+            },
+            SshTunnelConfig {
+                username: "sync\r".to_string(),
+                ..base.clone()
+            },
+            SshTunnelConfig {
+                remote_host: "::1\0".to_string(),
+                ..base.clone()
+            },
+            SshTunnelConfig {
+                identity_file: "key\x1bfile".to_string(),
+                ..base
+            },
+        ] {
+            assert!(validate_config(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn apply_config_resets_reconnect_count() {
+        let mgr = SshTunnelManager::new(SshTunnelConfig::default());
+        mgr.runtime.lock().unwrap().reconnect_count = 7;
+        mgr.apply_config(SshTunnelConfig::default());
+        assert_eq!(mgr.status().reconnect_count, 0);
     }
 }

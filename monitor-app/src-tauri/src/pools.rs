@@ -1,7 +1,7 @@
 use crate::wordbanks::{PromptToken, WordbankData, WordbankItem, WordbankMeta};
 use flate2::read::GzDecoder;
 use serde::de::DeserializeOwned;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -570,17 +570,21 @@ fn pack_en_tokens_into_lines<'a>(
     pack_en_indexed(entries.len(), |i| entries[i], rng, target_lines, max_line_chars)
 }
 
-fn pack_zh_tokens_into_lines(
-    entries: &[&ZhPoolEntry],
+fn pack_zh_indexed<'a, F>(
+    total: usize,
+    get_entry: F,
     rng: &mut SimpleRng,
     target_lines: usize,
     words_per_line: usize,
-) -> Vec<WordbankItem> {
-    if entries.is_empty() || target_lines == 0 || words_per_line == 0 {
+) -> Vec<WordbankItem>
+where
+    F: Fn(usize) -> &'a ZhPoolEntry,
+{
+    if total == 0 || target_lines == 0 || words_per_line == 0 {
         return Vec::new();
     }
-    let initial_need = target_lines.saturating_mul(words_per_line).min(entries.len());
-    let mut indices = rng.sample_indices(entries.len(), initial_need);
+    let initial_need = target_lines.saturating_mul(words_per_line).min(total);
+    let mut indices = rng.sample_indices(total, initial_need);
     let mut out = Vec::with_capacity(target_lines);
     let mut cursor = 0usize;
     while out.len() < target_lines {
@@ -591,11 +595,11 @@ fn pack_zh_tokens_into_lines(
                 let remaining = (target_lines - out.len())
                     .saturating_mul(words_per_line)
                     .max(words_per_line)
-                    .min(entries.len());
-                indices = rng.sample_indices(entries.len(), remaining);
+                    .min(total);
+                indices = rng.sample_indices(total, remaining);
                 cursor = 0;
             }
-            let e = entries[indices[cursor]];
+            let e = get_entry(indices[cursor]);
             cursor += 1;
             if j > 0 && cur_len + e.2.len() + 1 > 68 {
                 break;
@@ -624,6 +628,15 @@ fn pack_zh_tokens_into_lines(
         }
     }
     out
+}
+
+fn pack_zh_tokens_into_lines(
+    entries: &[&ZhPoolEntry],
+    rng: &mut SimpleRng,
+    target_lines: usize,
+    words_per_line: usize,
+) -> Vec<WordbankItem> {
+    pack_zh_indexed(entries.len(), |i| entries[i], rng, target_lines, words_per_line)
 }
 
 fn parse_poetry_item(e: &ZhPoetryEntry) -> Option<WordbankItem> {
@@ -820,12 +833,11 @@ fn build_pool_bank_exact(bank_id: &str, session_lines: usize) -> Option<Wordbank
             };
             let pool = zh_pool();
             let take = limit.min(pool.len());
-            let entries: Vec<&ZhPoolEntry> = pool[..take].iter().collect();
-            pack_zh_tokens_into_lines(&entries, &mut rng, lines, 6)
+            pack_zh_indexed(take, |i| &pool[i], &mut rng, lines, 6)
         }
         "zh-idioms" => {
-            let entries: Vec<&ZhPoolEntry> = zh_idioms().iter().collect();
-            pack_zh_tokens_into_lines(&entries, &mut rng, lines, 3)
+            let idioms = zh_idioms();
+            pack_zh_indexed(idioms.len(), |i| &idioms[i], &mut rng, lines, 3)
         }
         "en-quotes" => {
             let quotes: Vec<&EnQuoteEntry> = en_quotes()
@@ -860,8 +872,23 @@ fn build_pool_bank_exact(bank_id: &str, session_lines: usize) -> Option<Wordbank
 /// and `actual` confused keys (with Chinese glosses from ECDICT).
 pub fn build_confusion_drill(expected: &str, actual: &str, lines: usize) -> WordbankData {
     let mut rng = SimpleRng::from_entropy();
-    let e_ch = expected.chars().next().unwrap_or('o').to_ascii_lowercase();
-    let a_ch = actual.chars().next().unwrap_or('p').to_ascii_lowercase();
+    let is_printable_ascii = |c: char| c.is_ascii() && (0x20..=0x7E).contains(&(c as u8));
+    let mut e_raw = expected
+        .chars()
+        .next()
+        .filter(|&c| is_printable_ascii(c))
+        .unwrap_or('o');
+    let mut a_raw = actual
+        .chars()
+        .next()
+        .filter(|&c| is_printable_ascii(c))
+        .unwrap_or('p');
+    if e_raw == ' ' && a_raw == ' ' {
+        e_raw = 'o';
+        a_raw = 'p';
+    }
+    let e_ch = e_raw.to_ascii_lowercase();
+    let a_ch = a_raw.to_ascii_lowercase();
     let both: Vec<(&str, &str)> = en_pool()
         .iter()
         .filter(|w| {
@@ -873,42 +900,61 @@ pub fn build_confusion_drill(expected: &str, actual: &str, lines: usize) -> Word
     let either: Vec<(&str, &str)> = if both.len() >= 18 {
         both
     } else {
+        let mut seen: HashSet<&str> = both.iter().map(|(w, _)| *w).collect();
         let mut combined = both;
         for w in en_pool().iter().filter(|w| {
             let s = w.0.as_str();
             w.2 <= 10_000 && (s.contains(e_ch) || s.contains(a_ch))
         }) {
-            combined.push((w.0.as_str(), w.1.as_str()));
-            if combined.len() >= 160 {
-                break;
+            let s = w.0.as_str();
+            if seen.insert(s) {
+                combined.push((s, w.1.as_str()));
+                if combined.len() >= 160 {
+                    break;
+                }
             }
         }
         combined
     };
 
-    let mut items = Vec::with_capacity(lines);
-    // Lead with 2 quick pure contrast warm-up rows
-    let e_str = expected.to_string();
-    let a_str = actual.to_string();
-    let pair_a = format!("{e_str}{a_str} {a_str}{e_str} {e_str}{e_str} {a_str}{a_str} {e_str}{a_str}{e_str} {a_str}{e_str}{a_str}");
-    let pair_b = format!("{e_str}{a_str}{a_str} {a_str}{e_str}{e_str} {e_str} {a_str} {e_str}{a_str} {a_str}{e_str}");
-    if let Some(i1) = make_plain_en_item(&pair_a) {
-        items.push(i1);
-    }
-    if let Some(i2) = make_plain_en_item(&pair_b) {
-        items.push(i2);
+    let target_lines = lines.max(3);
+    let mut items = Vec::with_capacity(target_lines);
+    let e_str = e_raw.to_string();
+    let a_str = a_raw.to_string();
+    let patterns = [
+        format!("{e_str}{a_str} {a_str}{e_str} {e_str}{e_str} {a_str}{a_str} {e_str}{a_str}{e_str} {a_str}{e_str}{a_str}"),
+        format!("{e_str}{a_str}{a_str} {a_str}{e_str}{e_str} {e_str} {a_str} {e_str}{a_str} {a_str}{e_str}"),
+        format!("{e_str}{e_str}{a_str} {a_str}{a_str}{e_str} {e_str}{a_str}{e_str}{a_str} {a_str}{e_str}{a_str}{e_str}"),
+        format!("{a_str}{e_str} {e_str}{a_str} {a_str}{a_str} {e_str}{e_str} {a_str}{e_str}{a_str} {e_str}{a_str}{e_str}"),
+        format!("{e_str} {a_str} {e_str}{a_str} {e_str}{e_str} {a_str}{e_str} {a_str}{a_str} {e_str}{a_str}{e_str}"),
+        format!("{e_str}{a_str}{e_str}{a_str} {a_str}{e_str}{e_str} {a_str}{e_str}{a_str} {e_str}{e_str}{a_str}{a_str}"),
+    ];
+    for p in patterns.iter().take(2) {
+        if let Some(it) = make_plain_en_item(p) {
+            items.push(it);
+        }
     }
     if !either.is_empty() {
-        let rest = lines.saturating_sub(items.len()).max(4);
+        let rest = target_lines.saturating_sub(items.len()).max(4);
         items.extend(pack_en_tokens_into_lines(&either, &mut rng, rest, 52));
+    }
+    let mut p_idx = 2usize;
+    while items.len() < target_lines {
+        let p = &patterns[p_idx % patterns.len()];
+        p_idx += 1;
+        if let Some(it) = make_plain_en_item(p) {
+            items.push(it);
+        } else {
+            break;
+        }
     }
 
     WordbankData {
         id: format!("confusion-{}-{}", e_ch, a_ch),
-        name: format!("混淆专练 {} / {}", expected, actual),
+        name: format!("混淆专练 {} / {}", e_raw, a_raw),
         mode: "en".to_string(),
         items,
-        description: Some(format!("针对「{} → {}」误触的对比强化词组（含中文释义）", expected, actual)),
+        description: Some(format!("针对「{} → {}」误触的对比强化词组（含中文释义）", e_raw, a_raw)),
     }
 }
 
@@ -1096,5 +1142,26 @@ mod tests {
                 assert!(h.2.is_ascii(), "non-ASCII keys in {}", h.0);
             }
         }
+    }
+
+    #[test]
+    fn confusion_drill_validates_ascii_and_fills_symbol_digit_pairs() {
+        let digits = build_confusion_drill("1", "2", 5);
+        assert!(digits.items.len() >= 5);
+        assert!(digits.items.iter().all(|it| !it.target_text.trim().is_empty()));
+        assert!(digits.items.iter().all(|it| it.target_text.contains('1') && it.target_text.contains('2')));
+
+        let syms = build_confusion_drill(";", "'", 1);
+        assert!(syms.items.len() >= 3);
+        assert!(syms.items.iter().all(|it| it.target_text.contains(';') && it.target_text.contains('\'')));
+
+        let invalid = build_confusion_drill("\u{0007}", "汉", 4);
+        assert_eq!(invalid.id, "confusion-o-p");
+        assert!(invalid.items.len() >= 4);
+        assert!(invalid.items.iter().all(|it| it.target_text.bytes().all(|b| (0x20..=0x7E).contains(&b))));
+
+        let rare_pair = build_confusion_drill("q", "z", 6);
+        assert!(rare_pair.items.len() >= 6);
+        assert!(rare_pair.items.iter().all(|it| !it.target_text.is_empty()));
     }
 }

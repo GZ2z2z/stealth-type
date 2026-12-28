@@ -4,7 +4,7 @@ use crate::progression::{
     export_progression_sync_state, merge_progression_sync_state, ProgressionSyncState,
 };
 use chrono::Local;
-use rusqlite::params;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -113,6 +113,10 @@ struct PushRequest<'a> {
     app_version: &'a str,
     reset_epoch: u64,
     events: &'a [Value],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    growth_started_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    growth_coin_credit: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     progression: Option<&'a ProgressionSyncState>,
 }
@@ -231,7 +235,10 @@ fn load_sync_meta(db: &AppDb) -> Result<HashMap<String, String>, String> {
 pub fn get_sync_config(db: &AppDb) -> Result<SyncConfig, String> {
     let device_id = ensure_device_id(db)?;
     let kv = load_sync_meta(db)?;
-    let enabled = kv.get("sync_enabled").map(|v| v == "true").unwrap_or(false);
+    let enabled = kv
+        .get("sync_enabled")
+        .map(|v| matches!(v.trim(), "true" | "1"))
+        .unwrap_or(false);
     let server_url = kv
         .get("sync_server_url")
         .map(|s| s.trim().to_string())
@@ -589,6 +596,42 @@ fn read_outbox_batch(
     Ok(batch)
 }
 
+fn read_epoch_in_conn(conn: &Connection) -> Result<u64, String> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'reset_epoch'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0))
+}
+
+fn abort_due_to_concurrent_clear(
+    db: &AppDb,
+    pushed: usize,
+    pulled: usize,
+    duplicates: usize,
+    progression_merged: bool,
+    epoch_realigned: bool,
+) -> Result<SyncRunResult, String> {
+    let current_epoch = db.get_reset_epoch().unwrap_or(0);
+    let status = get_sync_status(db)?;
+    Ok(SyncRunResult {
+        ok: false,
+        pushed,
+        pulled,
+        duplicates,
+        progression_merged,
+        epoch_realigned,
+        reset_epoch: current_epoch,
+        status,
+        message: "同步期间检测到本地历史已清空，已中止旧批次写入".to_string(),
+    })
+}
+
 fn record_sync_failure(db: &AppDb, state: &str, err_msg: &str) -> Result<SyncStatus, String> {
     db.set_meta("sync_state", state)?;
     db.set_meta("sync_last_error", err_msg)?;
@@ -627,6 +670,8 @@ fn backfill_legacy_events(db: &AppDb, data_dir: &Path) -> Result<usize, String> 
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let mut added = 0;
     let now = Local::now().timestamp_millis();
+    let mut backfilled_session_starts = std::collections::HashSet::<String>::new();
+    let mut backfilled_session_ends = std::collections::HashSet::<String>::new();
     if offset > 0 && path.try_exists().map_err(|e| e.to_string())? {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut insert = tx.prepare(
@@ -659,6 +704,11 @@ fn backfill_legacy_events(db: &AppDb, data_dir: &Path) -> Result<usize, String> 
             if id.is_empty() || session.is_empty() { continue; }
             added += insert.execute(params![id, epoch, payload, now, kind, session])
                 .map_err(|e| e.to_string())?;
+            if kind == "session_start" {
+                backfilled_session_starts.insert(session.to_string());
+            } else if kind == "session_end" {
+                backfilled_session_ends.insert(session.to_string());
+            }
         }
     }
     if compacted_unsynced && last_pulled_seq == 0 {
@@ -702,30 +752,34 @@ fn backfill_legacy_events(db: &AppDb, data_dir: &Path) -> Result<usize, String> 
                 .map_err(|e| e.to_string())?;
             for row in rows.flatten() {
                 let (sid, started_at, ended_at, duration_ms, bank_id, bank_name, language_id, total_chars, total_keystrokes, error_count, corrected_count, avg_cpm, avg_wpm, accuracy, keystroke_accuracy) = row;
-                let ss_id = format!("bf-ss-{}", sid);
-                let ss = serde_json::json!({
-                    "id": ss_id, "ts": started_at, "sessionId": sid, "epoch": epoch,
-                    "type": "session_start", "bankId": bank_id, "bankName": bank_name,
-                    "languageId": language_id
-                });
-                if let Ok(payload) = serde_json::to_string(&ss) {
-                    added += insert_raw
-                        .execute(params![ss_id, epoch as i64, payload, now])
-                        .map_err(|e| e.to_string())?;
+                if !backfilled_session_starts.contains(&sid) {
+                    let ss_id = format!("bf-ss-{}", sid);
+                    let ss = serde_json::json!({
+                        "id": ss_id, "ts": started_at, "sessionId": sid, "epoch": epoch,
+                        "type": "session_start", "bankId": bank_id, "bankName": bank_name,
+                        "languageId": language_id
+                    });
+                    if let Ok(payload) = serde_json::to_string(&ss) {
+                        added += insert_raw
+                            .execute(params![ss_id, epoch as i64, payload, now])
+                            .map_err(|e| e.to_string())?;
+                    }
                 }
                 if let Some(end_ts) = ended_at {
-                    let se_id = format!("bf-se-{}", sid);
-                    let se = serde_json::json!({
-                        "id": se_id, "ts": end_ts, "sessionId": sid, "epoch": epoch,
-                        "type": "session_end", "durationMs": duration_ms, "totalChars": total_chars,
-                        "totalKeystrokes": total_keystrokes, "errorCount": error_count,
-                        "correctedCount": corrected_count, "avgCpm": avg_cpm, "avgWpm": avg_wpm,
-                        "accuracy": accuracy, "keystrokeAccuracy": keystroke_accuracy
-                    });
-                    if let Ok(payload) = serde_json::to_string(&se) {
-                        added += insert_raw
-                            .execute(params![se_id, epoch as i64, payload, now])
-                            .map_err(|e| e.to_string())?;
+                    if !backfilled_session_ends.contains(&sid) {
+                        let se_id = format!("bf-se-{}", sid);
+                        let se = serde_json::json!({
+                            "id": se_id, "ts": end_ts, "sessionId": sid, "epoch": epoch,
+                            "type": "session_end", "durationMs": duration_ms, "totalChars": total_chars,
+                            "totalKeystrokes": total_keystrokes, "errorCount": error_count,
+                            "correctedCount": corrected_count, "avgCpm": avg_cpm, "avgWpm": avg_wpm,
+                            "accuracy": accuracy, "keystrokeAccuracy": keystroke_accuracy
+                        });
+                        if let Ok(payload) = serde_json::to_string(&se) {
+                            added += insert_raw
+                                .execute(params![se_id, epoch as i64, payload, now])
+                                .map_err(|e| e.to_string())?;
+                        }
                     }
                 }
             }
@@ -945,6 +999,15 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
         let sent_len = events.len();
         let is_last_batch = !has_more || batch_num + 1 == MAX_PUSH_BATCHES_PER_RUN;
 
+        let (growth_started_at, growth_coin_credit) = if progression_snapshot.growth_started_at > 0
+        {
+            (
+                Some(progression_snapshot.growth_started_at),
+                Some(progression_snapshot.growth_coin_credit),
+            )
+        } else {
+            (None, None)
+        };
         let payload = PushRequest {
             device_id: &config.device_id,
             device_name: &config.device_name,
@@ -952,6 +1015,8 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
             app_version: env!("CARGO_PKG_VERSION"),
             reset_epoch: local_epoch,
             events: &events,
+            growth_started_at,
+            growth_coin_credit,
             progression: if is_last_batch {
                 Some(&progression_snapshot)
             } else {
@@ -971,6 +1036,16 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     .map_err(|e| format!("解析同步推送响应失败: {}", e))?;
                 let acked = parsed.accepted.checked_add(parsed.duplicates);
                 if acked != Some(sent_len) {
+                    if db.get_reset_epoch()? != local_epoch {
+                        return abort_due_to_concurrent_clear(
+                            db,
+                            total_pushed,
+                            0,
+                            total_duplicates,
+                            false,
+                            epoch_realigned,
+                        );
+                    }
                     let msg = format!(
                         "同步推送确认数量异常（发送 {} 条，服务端确认 accepted={} + duplicates={}），本地待发队列已保留以便重试",
                         sent_len, parsed.accepted, parsed.duplicates
@@ -988,6 +1063,37 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                         message: msg,
                     });
                 }
+                let epoch_changed = {
+                    let conn = db.lock_conn()?;
+                    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                    if read_epoch_in_conn(&tx)? != local_epoch {
+                        true
+                    } else {
+                        if let Some(seq) = max_seq {
+                            tx.execute(
+                                "INSERT INTO meta (key, value) VALUES ('sync_last_pushed_seq', ?1)
+                                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                                params![seq.to_string()],
+                            )
+                            .map_err(|e| e.to_string())?;
+                            tx.execute("DELETE FROM sync_outbox WHERE seq <= ?1", params![seq])
+                                .map_err(|e| e.to_string())?;
+                            last_pushed_seq = seq;
+                        }
+                        tx.commit().map_err(|e| e.to_string())?;
+                        false
+                    }
+                };
+                if epoch_changed {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        0,
+                        total_duplicates,
+                        false,
+                        epoch_realigned,
+                    );
+                }
                 total_pushed += parsed.accepted;
                 total_duplicates += parsed.duplicates;
                 if parsed.reset_epoch > local_epoch {
@@ -996,28 +1102,21 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 if !parsed.devices.is_empty() {
                     persist_devices(db, &parsed.devices);
                 }
-                if let Some(seq) = max_seq {
-                    last_pushed_seq = seq;
-                    let conn = db.lock_conn()?;
-                    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-                    tx.execute(
-                        "INSERT INTO meta (key, value) VALUES ('sync_last_pushed_seq', ?1)
-                         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                        params![last_pushed_seq.to_string()],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    tx.execute(
-                        "DELETE FROM sync_outbox WHERE seq <= ?1",
-                        params![last_pushed_seq],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    tx.commit().map_err(|e| e.to_string())?;
-                }
                 if !has_more {
                     break;
                 }
             }
             Err(ureq::Error::Status(401, _)) => {
+                if db.get_reset_epoch()? != local_epoch {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        0,
+                        total_duplicates,
+                        false,
+                        epoch_realigned,
+                    );
+                }
                 let msg = "访问令牌无效（HTTP 401）".to_string();
                 let status = record_sync_failure(db, "error", &msg)?;
                 return Ok(SyncRunResult {
@@ -1039,6 +1138,16 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                         server_reset_epoch: local_epoch + 1,
                         server_growth_started_at: None,
                     });
+                if db.get_reset_epoch()? != local_epoch {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        0,
+                        total_duplicates,
+                        false,
+                        epoch_realigned,
+                    );
+                }
                 if conflict.server_reset_epoch > local_epoch {
                     // Snapshot local DB before clearing so offline unsynced records stay recoverable.
                     let _ = db.backup_to_dir(data_dir);
@@ -1049,7 +1158,33 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     )?;
                     if let Some(srv_started) = conflict.server_growth_started_at.filter(|&v| v > 0)
                     {
-                        db.set_meta("growth_started_at", &srv_started.to_string())?;
+                        let epoch_changed = {
+                            let conn = db.lock_conn()?;
+                            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                            if read_epoch_in_conn(&tx)? != local_epoch {
+                                true
+                            } else {
+                                tx.execute(
+                                    "INSERT INTO meta (key, value) VALUES ('growth_started_at', ?1)
+                                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                                    params![srv_started.to_string()],
+                                )
+                                .map_err(|e| e.to_string())?;
+                                tx.commit().map_err(|e| e.to_string())?;
+                                false
+                            }
+                        };
+                        if epoch_changed {
+                            return abort_due_to_concurrent_clear(
+                                db,
+                                total_pushed,
+                                0,
+                                total_duplicates,
+                                false,
+                                true,
+                            );
+                        }
+                        db.invalidate_progression_cache();
                     }
                     last_pulled_seq = 0;
                     epoch_realigned = true;
@@ -1073,6 +1208,16 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 });
             }
             Err(ureq::Error::Status(code, _)) => {
+                if db.get_reset_epoch()? != local_epoch {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        0,
+                        total_duplicates,
+                        false,
+                        epoch_realigned,
+                    );
+                }
                 let msg = format!("推送同步失败（HTTP {}）", code);
                 let status = record_sync_failure(db, "error", &msg)?;
                 return Ok(SyncRunResult {
@@ -1088,6 +1233,16 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 });
             }
             Err(ureq::Error::Transport(err)) => {
+                if db.get_reset_epoch()? != local_epoch {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        0,
+                        total_duplicates,
+                        false,
+                        epoch_realigned,
+                    );
+                }
                 let msg = format!("同步服务离线，本地队列已安全保留：{}", err);
                 let status = record_sync_failure(db, "offline", &msg)?;
                 return Ok(SyncRunResult {
@@ -1126,15 +1281,48 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     .map_err(|e| format!("解析同步拉取响应失败: {}", e))?;
 
                 if parsed.reset_epoch > local_epoch {
+                    if db.get_reset_epoch()? != local_epoch {
+                        return abort_due_to_concurrent_clear(
+                            db,
+                            total_pushed,
+                            total_pulled,
+                            total_duplicates,
+                            progression_merged,
+                            epoch_realigned,
+                        );
+                    }
                     let _ = db.backup_to_dir(data_dir);
                     local_epoch =
                         clear_history_to_epoch(db, data_dir, Some(parsed.reset_epoch))?;
                     if let Some(ref remote_prog) = parsed.progression {
                         if remote_prog.growth_started_at > 0 {
-                            db.set_meta(
-                                "growth_started_at",
-                                &remote_prog.growth_started_at.to_string(),
-                            )?;
+                            let epoch_changed = {
+                                let conn = db.lock_conn()?;
+                                let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                                if read_epoch_in_conn(&tx)? != local_epoch {
+                                    true
+                                } else {
+                                    tx.execute(
+                                        "INSERT INTO meta (key, value) VALUES ('growth_started_at', ?1)
+                                         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                                        params![remote_prog.growth_started_at.to_string()],
+                                    )
+                                    .map_err(|e| e.to_string())?;
+                                    tx.commit().map_err(|e| e.to_string())?;
+                                    false
+                                }
+                            };
+                            if epoch_changed {
+                                return abort_due_to_concurrent_clear(
+                                    db,
+                                    total_pushed,
+                                    total_pulled,
+                                    total_duplicates,
+                                    progression_merged,
+                                    true,
+                                );
+                            }
+                            db.invalidate_progression_cache();
                         }
                     }
                     last_pulled_seq = 0;
@@ -1151,45 +1339,143 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     }
                 }
 
-                if !parsed.events.is_empty() {
-                    // queue_for_sync = false so pulled remote events NEVER re-enter sync_outbox
-                    let inserted =
-                        ingest_events_batch_with_source(db, &parsed.events, false)?;
-                    total_pulled += inserted;
-                }
+                // Hold io_lock while applying this pull page so clear_history_atomic cannot race
+                // between the epoch check and updating events, progression, or sync_last_pulled_seq.
+                // Lock order is strictly sync_lock -> io_lock -> conn.
+                let epoch_changed = {
+                    let _io_guard = db.lock_io()?;
+                    if db.get_reset_epoch()? != local_epoch {
+                        true
+                    } else {
+                        if !parsed.events.is_empty() {
+                            // queue_for_sync = false so pulled remote events NEVER re-enter sync_outbox
+                            let inserted =
+                                ingest_events_batch_with_source(db, &parsed.events, false)?;
+                            total_pulled += inserted;
+                        }
 
-                if let Some(ref remote_prog) = parsed.progression {
-                    if epoch_realigned && remote_prog.growth_coin_credit > 0 {
-                        let local_started = db
-                            .get_meta("growth_started_at")?
-                            .and_then(|v| v.parse::<i64>().ok())
-                            .unwrap_or(0);
-                        if remote_prog.growth_started_at == local_started {
-                            let local_credit = db
-                                .get_meta("growth_coin_credit")?
-                                .and_then(|v| v.parse::<i64>().ok())
-                                .unwrap_or(0);
-                            if remote_prog.growth_coin_credit > local_credit {
-                                db.set_meta(
-                                    "growth_coin_credit",
-                                    &remote_prog.growth_coin_credit.to_string(),
-                                )?;
+                        if let Some(ref remote_prog) = parsed.progression {
+                            if epoch_realigned && remote_prog.growth_started_at > 0 {
+                                let local_started = db
+                                    .get_meta("growth_started_at")?
+                                    .and_then(|v| v.parse::<i64>().ok())
+                                    .unwrap_or(0);
+                                if remote_prog.growth_started_at == local_started {
+                                    let remote_unlocked_ids: std::collections::HashSet<&str> =
+                                        remote_prog
+                                            .unlocked_items
+                                            .iter()
+                                            .map(|u| u.item_id.trim())
+                                            .collect();
+                                    let (local_credit, local_only_pre_growth_cost) = {
+                                        let conn = db.lock_conn()?;
+                                        let mut extra_cost = 0i64;
+                                        let mut stmt = conn
+                                            .prepare(
+                                                "SELECT item_id, cost_coins
+                                                 FROM unlocked_items
+                                                 WHERE unlocked_at < ?1",
+                                            )
+                                            .map_err(|e| e.to_string())?;
+                                        let rows = stmt
+                                            .query_map(
+                                                params![remote_prog.growth_started_at],
+                                                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+                                            )
+                                            .map_err(|e| e.to_string())?;
+                                        for row in rows.flatten() {
+                                            let (item_id, cost_coins) = row;
+                                            if !remote_unlocked_ids.contains(item_id.trim()) {
+                                                extra_cost =
+                                                    extra_cost.saturating_add(cost_coins.max(0));
+                                            }
+                                        }
+                                        let local_consumable_spent: i64 = conn
+                                            .query_row(
+                                                "SELECT value FROM meta WHERE key = 'coins_spent'",
+                                                [],
+                                                |r| r.get::<_, String>(0),
+                                            )
+                                            .optional()
+                                            .map_err(|e| e.to_string())?
+                                            .and_then(|v| v.parse::<i64>().ok())
+                                            .unwrap_or(0)
+                                            .max(0);
+                                        extra_cost = extra_cost.saturating_add(
+                                            local_consumable_spent.saturating_sub(
+                                                remote_prog.consumable_spent.max(0),
+                                            ),
+                                        );
+                                        let local_credit: i64 = conn
+                                            .query_row(
+                                                "SELECT value FROM meta WHERE key = 'growth_coin_credit'",
+                                                [],
+                                                |r| r.get::<_, String>(0),
+                                            )
+                                            .optional()
+                                            .map_err(|e| e.to_string())?
+                                            .and_then(|v| v.parse::<i64>().ok())
+                                            .unwrap_or(0)
+                                            .max(0);
+                                        (local_credit, extra_cost)
+                                    };
+                                    let settled_credit = local_credit.max(
+                                        remote_prog
+                                            .growth_coin_credit
+                                            .max(0)
+                                            .saturating_add(local_only_pre_growth_cost),
+                                    );
+                                    if settled_credit > local_credit {
+                                        db.set_meta(
+                                            "growth_coin_credit",
+                                            &settled_credit.to_string(),
+                                        )?;
+                                    }
+                                }
+                            }
+                            if merge_progression_sync_state(db, remote_prog)? {
+                                progression_merged = true;
                             }
                         }
-                    }
-                    if merge_progression_sync_state(db, remote_prog)? {
-                        progression_merged = true;
-                    }
-                }
 
-                if !parsed.devices.is_empty() {
-                    persist_devices(db, &parsed.devices);
+                        if !parsed.devices.is_empty() {
+                            persist_devices(db, &parsed.devices);
+                        }
+
+                        if parsed.next_seq > last_pulled_seq {
+                            let conn = db.lock_conn()?;
+                            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                            if read_epoch_in_conn(&tx)? != local_epoch {
+                                true
+                            } else {
+                                tx.execute(
+                                    "INSERT INTO meta (key, value) VALUES ('sync_last_pulled_seq', ?1)
+                                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                                    params![parsed.next_seq.to_string()],
+                                )
+                                .map_err(|e| e.to_string())?;
+                                tx.commit().map_err(|e| e.to_string())?;
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if epoch_changed {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        total_pulled,
+                        total_duplicates,
+                        progression_merged,
+                        epoch_realigned,
+                    );
                 }
 
                 let prev_seq = last_pulled_seq;
                 if parsed.next_seq > last_pulled_seq {
                     last_pulled_seq = parsed.next_seq;
-                    db.set_meta("sync_last_pulled_seq", &last_pulled_seq.to_string())?;
                 }
 
                 pulled_pages += 1;
@@ -1198,6 +1484,16 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 }
             }
             Err(ureq::Error::Status(401, _)) => {
+                if db.get_reset_epoch()? != local_epoch {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        total_pulled,
+                        total_duplicates,
+                        progression_merged,
+                        epoch_realigned,
+                    );
+                }
                 let msg = "访问令牌无效（HTTP 401）".to_string();
                 let status = record_sync_failure(db, "error", &msg)?;
                 return Ok(SyncRunResult {
@@ -1213,6 +1509,16 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 });
             }
             Err(ureq::Error::Status(code, _)) => {
+                if db.get_reset_epoch()? != local_epoch {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        total_pulled,
+                        total_duplicates,
+                        progression_merged,
+                        epoch_realigned,
+                    );
+                }
                 let msg = format!("拉取同步失败（HTTP {}）", code);
                 let status = record_sync_failure(db, "error", &msg)?;
                 return Ok(SyncRunResult {
@@ -1228,6 +1534,16 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 });
             }
             Err(ureq::Error::Transport(err)) => {
+                if db.get_reset_epoch()? != local_epoch {
+                    return abort_due_to_concurrent_clear(
+                        db,
+                        total_pushed,
+                        total_pulled,
+                        total_duplicates,
+                        progression_merged,
+                        epoch_realigned,
+                    );
+                }
                 let msg = format!("拉取中断（服务离线）：{}", err);
                 let status = record_sync_failure(db, "offline", &msg)?;
                 return Ok(SyncRunResult {
@@ -1259,9 +1575,38 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
     }
 
     let now_ms = Local::now().timestamp_millis();
-    db.set_meta("sync_last_sync_at", &now_ms.to_string())?;
-    db.set_meta("sync_state", "synced")?;
-    db.set_meta("sync_last_error", "")?;
+    let finalized = {
+        let conn = db.lock_conn()?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        if read_epoch_in_conn(&tx)? != local_epoch {
+            false
+        } else {
+            for (k, v) in [
+                ("sync_last_sync_at", now_ms.to_string()),
+                ("sync_state", "synced".to_string()),
+                ("sync_last_error", String::new()),
+            ] {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![k, v],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            true
+        }
+    };
+    if !finalized {
+        return abort_due_to_concurrent_clear(
+            db,
+            total_pushed,
+            total_pulled,
+            total_duplicates,
+            progression_merged,
+            epoch_realigned,
+        );
+    }
 
     let status = get_sync_status(db)?;
     let message = if epoch_realigned {
@@ -1300,12 +1645,10 @@ mod tests {
     use crate::progression::{
         claim_daily_checkin, get_progression, submit_rank_exam, RankExamSubmission,
     };
+    use crate::mini_http::{HttpServer, Response};
     use serde_json::json;
     use std::fs;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::thread;
-    use tiny_http::{Method, Response, Server, StatusCode};
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
         let dir =
@@ -1369,6 +1712,13 @@ mod tests {
         assert!(st.config.auto_sync_on_complete);
         assert!(!st.config.auto_sync_on_startup);
         assert_eq!(st.state, "idle");
+
+        db.set_meta("sync_enabled", "1").unwrap();
+        assert!(get_sync_config(&db).unwrap().enabled);
+        db.set_meta("sync_enabled", " 1 ").unwrap();
+        assert!(get_sync_config(&db).unwrap().enabled);
+        db.set_meta("sync_enabled", "0").unwrap();
+        assert!(!get_sync_config(&db).unwrap().enabled);
     }
 
     #[test]
@@ -1380,9 +1730,6 @@ mod tests {
             progression: ProgressionSyncState,
             devices: Vec<RemoteDeviceInfo>,
         }
-        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
-        let port = server.server_addr().to_ip().unwrap().port();
-        let stop = Arc::new(AtomicBool::new(false));
         let token = "test-sync-token-123";
         let state = Arc::new(Mutex::new(MockState {
             events: vec![(
@@ -1400,157 +1747,147 @@ mod tests {
             devices: Vec::new(),
         }));
 
-        let server_bg = server.clone();
-        let stop_bg = stop.clone();
         let state_bg = state.clone();
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::SeqCst) {
-                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Some(r)) => r,
-                    Ok(None) => continue,
-                    Err(_) => break,
-                };
-                let auth_ok = req.headers().iter().any(|h| {
-                    h.field.equiv("Authorization") && h.value.as_str() == format!("Bearer {}", token)
-                });
-                let url = req.url().to_string();
-                if req.method() == &Method::Get && url == "/api/v1/health" {
-                    let st = state_bg.lock().unwrap();
-                    let body = json!({
-                        "ok": true,
-                        "version": "0.6.0",
-                        "uptimeSec": 12,
-                        "authenticated": auth_ok,
-                        "totalEvents": st.events.len(),
-                        "devicesCount": st.devices.len(),
-                        "resetEpoch": 0,
-                        "serverTimeMs": 1700000009000i64
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                    continue;
-                }
-                if !auth_ok {
-                    let _ = req.respond(
-                        Response::from_string(r#"{"ok":false}"#).with_status_code(StatusCode(401)),
-                    );
-                    continue;
-                }
-                if req.method() == &Method::Post && url == "/api/v1/sync/push" {
-                    let mut raw = String::new();
-                    req.as_reader().read_to_string(&mut raw).unwrap();
-                    let v: Value = serde_json::from_str(&raw).unwrap();
-                    let mut st = state_bg.lock().unwrap();
-                    let mut accepted = 0usize;
-                    let mut duplicates = 0usize;
-                    if let Some(arr) = v.get("events").and_then(|x| x.as_array()) {
-                        for ev in arr {
-                            let id = ev.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                            if st.seen_ids.insert(id) {
-                                let seq = (st.events.len() as i64) + 1;
-                                st.events.push((seq, ev.clone()));
-                                accepted += 1;
-                            } else {
-                                duplicates += 1;
-                            }
-                        }
-                    }
-                    if let Some(prog) = v.get("progression") {
-                        if let Ok(parsed) = serde_json::from_value::<ProgressionSyncState>(prog.clone()) {
-                            for c in parsed.checkins {
-                                if !st.progression.checkins.iter().any(|x| x.date == c.date) {
-                                    st.progression.checkins.push(c);
-                                }
-                            }
-                            for r in parsed.claimed_rewards {
-                                if !st.progression.claimed_rewards.iter().any(|x| x.claim_key == r.claim_key) {
-                                    st.progression.claimed_rewards.push(r);
-                                }
-                            }
-                            for u in parsed.unlocked_items {
-                                if !st.progression.unlocked_items.iter().any(|x| x.item_id == u.item_id) {
-                                    st.progression.unlocked_items.push(u);
-                                }
-                            }
-                            for (slot, eq) in parsed.equipped_items {
-                                let replace = st
-                                    .progression
-                                    .equipped_items
-                                    .get(&slot)
-                                    .map(|cur| eq.updated_at > cur.updated_at)
-                                    .unwrap_or(true);
-                                if replace {
-                                    st.progression.equipped_items.insert(slot, eq);
-                                }
-                            }
-                            if parsed.streak_shields.updated_at > st.progression.streak_shields.updated_at {
-                                st.progression.streak_shields = parsed.streak_shields;
-                            }
-                            for ex in parsed.passed_exams {
-                                if let Some(cur) = st
-                                    .progression
-                                    .passed_exams
-                                    .iter_mut()
-                                    .find(|x| x.target_tier_id == ex.target_tier_id)
-                                {
-                                    cur.passed_at = cur.passed_at.min(ex.passed_at);
-                                    cur.best_cpm = cur.best_cpm.max(ex.best_cpm);
-                                    cur.best_accuracy = cur.best_accuracy.max(ex.best_accuracy);
-                                } else {
-                                    st.progression.passed_exams.push(ex);
-                                }
-                            }
-                        }
-                    }
-                    let dev = RemoteDeviceInfo {
-                        device_id: v["deviceId"].as_str().unwrap_or("").to_string(),
-                        device_name: v["deviceName"].as_str().unwrap_or("").to_string(),
-                        platform: v["platform"].as_str().unwrap_or("windows").to_string(),
-                        app_version: v["appVersion"].as_str().unwrap_or("0.6.0").to_string(),
-                        last_seen_at: 1700000009000,
-                        last_sync_at: 1700000009000,
-                        total_events_pushed: accepted as i64,
-                    };
-                    st.devices = vec![dev];
-                    let body = json!({
-                        "ok": true,
-                        "accepted": accepted,
-                        "duplicates": duplicates,
-                        "serverSeq": st.events.len(),
-                        "resetEpoch": 0,
-                        "devices": st.devices
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
-                    let since: i64 = url
-                        .split("since=")
-                        .nth(1)
-                        .and_then(|s| s.split('&').next())
-                        .and_then(|n| n.parse().ok())
-                        .unwrap_or(0);
-                    let st = state_bg.lock().unwrap();
-                    let slice: Vec<Value> = st
-                        .events
-                        .iter()
-                        .filter(|(seq, _)| *seq > since)
-                        .map(|(_, ev)| ev.clone())
-                        .collect();
-                    let next_seq = st.events.last().map(|(seq, _)| *seq).unwrap_or(since);
-                    let body = json!({
-                        "ok": true,
-                        "events": slice,
-                        "nextSeq": next_seq,
-                        "hasMore": false,
-                        "resetEpoch": 0,
-                        "progression": st.progression,
-                        "devices": st.devices
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                }
+        let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, move |req| {
+            let auth_ok = req.headers().iter().any(|h| {
+                h.eq_name("Authorization") && h.value == format!("Bearer {}", token)
+            });
+            let url = req.url().to_string();
+            if req.method() == "GET" && url == "/api/v1/health" {
+                let st = state_bg.lock().unwrap();
+                let body = json!({
+                    "ok": true,
+                    "version": "0.6.0",
+                    "uptimeSec": 12,
+                    "authenticated": auth_ok,
+                    "totalEvents": st.events.len(),
+                    "devicesCount": st.devices.len(),
+                    "resetEpoch": 0,
+                    "serverTimeMs": 1700000009000i64
+                })
+                .to_string();
+                return Response::json(200, body);
             }
-        });
+            if !auth_ok {
+                return Response::json(401, r#"{"ok":false}"#);
+            }
+            if req.method() == "POST" && url == "/api/v1/sync/push" {
+                let raw = req.read_body_string().unwrap();
+                let v: Value = serde_json::from_str(&raw).unwrap();
+                let mut st = state_bg.lock().unwrap();
+                let mut accepted = 0usize;
+                let mut duplicates = 0usize;
+                if let Some(arr) = v.get("events").and_then(|x| x.as_array()) {
+                    for ev in arr {
+                        let id = ev.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        if st.seen_ids.insert(id) {
+                            let seq = (st.events.len() as i64) + 1;
+                            st.events.push((seq, ev.clone()));
+                            accepted += 1;
+                        } else {
+                            duplicates += 1;
+                        }
+                    }
+                }
+                if let Some(prog) = v.get("progression") {
+                    if let Ok(parsed) = serde_json::from_value::<ProgressionSyncState>(prog.clone()) {
+                        for c in parsed.checkins {
+                            if !st.progression.checkins.iter().any(|x| x.date == c.date) {
+                                st.progression.checkins.push(c);
+                            }
+                        }
+                        for r in parsed.claimed_rewards {
+                            if !st.progression.claimed_rewards.iter().any(|x| x.claim_key == r.claim_key) {
+                                st.progression.claimed_rewards.push(r);
+                            }
+                        }
+                        for u in parsed.unlocked_items {
+                            if !st.progression.unlocked_items.iter().any(|x| x.item_id == u.item_id) {
+                                st.progression.unlocked_items.push(u);
+                            }
+                        }
+                        for (slot, eq) in parsed.equipped_items {
+                            let replace = st
+                                .progression
+                                .equipped_items
+                                .get(&slot)
+                                .map(|cur| eq.updated_at > cur.updated_at)
+                                .unwrap_or(true);
+                            if replace {
+                                st.progression.equipped_items.insert(slot, eq);
+                            }
+                        }
+                        if parsed.streak_shields.updated_at > st.progression.streak_shields.updated_at {
+                            st.progression.streak_shields = parsed.streak_shields;
+                        }
+                        for ex in parsed.passed_exams {
+                            if let Some(cur) = st
+                                .progression
+                                .passed_exams
+                                .iter_mut()
+                                .find(|x| x.target_tier_id == ex.target_tier_id)
+                            {
+                                cur.passed_at = cur.passed_at.min(ex.passed_at);
+                                cur.best_cpm = cur.best_cpm.max(ex.best_cpm);
+                                cur.best_accuracy = cur.best_accuracy.max(ex.best_accuracy);
+                            } else {
+                                st.progression.passed_exams.push(ex);
+                            }
+                        }
+                    }
+                }
+                let dev = RemoteDeviceInfo {
+                    device_id: v["deviceId"].as_str().unwrap_or("").to_string(),
+                    device_name: v["deviceName"].as_str().unwrap_or("").to_string(),
+                    platform: v["platform"].as_str().unwrap_or("windows").to_string(),
+                    app_version: v["appVersion"].as_str().unwrap_or("0.6.0").to_string(),
+                    last_seen_at: 1700000009000,
+                    last_sync_at: 1700000009000,
+                    total_events_pushed: accepted as i64,
+                };
+                st.devices = vec![dev];
+                let body = json!({
+                    "ok": true,
+                    "accepted": accepted,
+                    "duplicates": duplicates,
+                    "serverSeq": st.events.len(),
+                    "resetEpoch": 0,
+                    "devices": st.devices
+                })
+                .to_string();
+                Response::json(200, body)
+            } else if req.method() == "GET" && url.starts_with("/api/v1/sync/pull") {
+                let since: i64 = url
+                    .split("since=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                let st = state_bg.lock().unwrap();
+                let slice: Vec<Value> = st
+                    .events
+                    .iter()
+                    .filter(|(seq, _)| *seq > since)
+                    .map(|(_, ev)| ev.clone())
+                    .collect();
+                let next_seq = st.events.last().map(|(seq, _)| *seq).unwrap_or(since);
+                let body = json!({
+                    "ok": true,
+                    "events": slice,
+                    "nextSeq": next_seq,
+                    "hasMore": false,
+                    "resetEpoch": 0,
+                    "progression": st.progression,
+                    "devices": st.devices
+                })
+                .to_string();
+                Response::json(200, body)
+            } else {
+                Response::json(404, r#"{"ok":false}"#)
+            }
+        })
+        .unwrap();
+        let port = server.port();
 
         let dir = temp_dir("roundtrip");
         let db = AppDb::open_memory().unwrap();
@@ -1661,9 +1998,7 @@ mod tests {
         assert_eq!(prog_b.passed_exams.len(), 1);
         assert_eq!(prog_b.passed_exams[0].target_tier_id, "silver");
 
-        stop.store(true, Ordering::SeqCst);
-        server.unblock();
-        let _ = handle.join();
+        server.stop();
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&dir_b);
     }
@@ -1708,55 +2043,47 @@ mod tests {
 
         // Now spin up a mock server at serverResetEpoch = 3 returning 409 on epoch 0 push,
         // then serving a fresh epoch-3 event on pull.
-        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
-        let port = server.server_addr().to_ip().unwrap().port();
-        let stop = Arc::new(AtomicBool::new(false));
-        let server_bg = server.clone();
-        let stop_bg = stop.clone();
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::SeqCst) {
-                let req = match server_bg.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Some(r)) => r,
-                    Ok(None) => continue,
-                    Err(_) => break,
-                };
-                let url = req.url().to_string();
-                if req.method() == &Method::Post && url == "/api/v1/sync/push" {
-                    let body = json!({
-                        "ok": false,
-                        "error": "epoch_mismatch",
-                        "serverResetEpoch": 3
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(409)));
-                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
-                    let body = json!({
-                        "ok": true,
-                        "events": [{
-                            "id": "ep3-k1", "ts": 1700000099000i64, "sessionId": "s-ep3",
-                            "epoch": 3, "type": "keystroke", "bankId": "num-pure", "lineId": "l-ep3",
-                            "idx": 0, "expected": "9", "actual": "9", "correct": true, "wasCorrected": false,
-                            "finger": "右4", "shiftFinger": null, "possibleShiftMiss": false,
-                            "latencyMs": 95, "tokenText": "9", "sameFinger": false
-                        }],
-                        "nextSeq": 1,
-                        "hasMore": false,
-                        "resetEpoch": 3,
-                        "progression": ProgressionSyncState::default(),
-                        "devices": []
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else if req.method() == &Method::Get && url == "/api/v1/health" {
-                    let body = json!({
-                        "ok": true, "version": "0.6.0", "authenticated": true,
-                        "totalEvents": 1, "devicesCount": 1
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                }
+        let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, |req| {
+            let url = req.url().to_string();
+            if req.method() == "POST" && url == "/api/v1/sync/push" {
+                let body = json!({
+                    "ok": false,
+                    "error": "epoch_mismatch",
+                    "serverResetEpoch": 3
+                })
+                .to_string();
+                Response::json(409, body)
+            } else if req.method() == "GET" && url.starts_with("/api/v1/sync/pull") {
+                let body = json!({
+                    "ok": true,
+                    "events": [{
+                        "id": "ep3-k1", "ts": 1700000099000i64, "sessionId": "s-ep3",
+                        "epoch": 3, "type": "keystroke", "bankId": "num-pure", "lineId": "l-ep3",
+                        "idx": 0, "expected": "9", "actual": "9", "correct": true, "wasCorrected": false,
+                        "finger": "右4", "shiftFinger": null, "possibleShiftMiss": false,
+                        "latencyMs": 95, "tokenText": "9", "sameFinger": false
+                    }],
+                    "nextSeq": 1,
+                    "hasMore": false,
+                    "resetEpoch": 3,
+                    "progression": ProgressionSyncState::default(),
+                    "devices": []
+                })
+                .to_string();
+                Response::json(200, body)
+            } else if req.method() == "GET" && url == "/api/v1/health" {
+                let body = json!({
+                    "ok": true, "version": "0.6.0", "authenticated": true,
+                    "totalEvents": 1, "devicesCount": 1
+                })
+                .to_string();
+                Response::json(200, body)
+            } else {
+                Response::json(404, r#"{"ok":false}"#)
             }
-        });
+        })
+        .unwrap();
+        let port = server.port();
 
         update_sync_config(
             &db,
@@ -1791,9 +2118,7 @@ mod tests {
             "expected recoverable backup snapshot before 409 epoch realignment"
         );
 
-        stop.store(true, Ordering::SeqCst);
-        server.unblock();
-        let _ = handle.join();
+        server.stop();
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1825,54 +2150,50 @@ mod tests {
         .unwrap();
         assert_eq!(db.get_meta("sync_backfilled_v1").unwrap(), None);
 
-        // Multi-batch push (2001 events -> 2 batches) must attach progression ONLY on the final batch
-        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
-        let port = server.server_addr().to_ip().unwrap().port();
-        let stop = Arc::new(AtomicBool::new(false));
+        // Multi-batch push (2001 events -> 2 batches) must attach progression ONLY on the final batch,
+        // while attaching growthStartedAt / growthCoinCredit on EVERY batch when growth_started_at > 0.
         let prog_flags = Arc::new(Mutex::new(Vec::<bool>::new()));
-        let server_bg = server.clone();
-        let stop_bg = stop.clone();
+        let growth_headers = Arc::new(Mutex::new(Vec::<(Option<i64>, Option<i64>)>::new()));
         let prog_flags_bg = prog_flags.clone();
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::SeqCst) {
-                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Some(r)) => r,
-                    Ok(None) => continue,
-                    Err(_) => break,
-                };
-                let url = req.url().to_string();
-                if req.method() == &Method::Post && url == "/api/v1/sync/push" {
-                    let mut raw = String::new();
-                    req.as_reader().read_to_string(&mut raw).unwrap();
-                    let v: Value = serde_json::from_str(&raw).unwrap();
-                    prog_flags_bg
-                        .lock()
-                        .unwrap()
-                        .push(v.get("progression").is_some_and(|p| !p.is_null()));
-                    let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
-                    let body = json!({
-                        "ok": true, "accepted": cnt, "duplicates": 0,
-                        "serverSeq": cnt, "resetEpoch": 0, "devices": []
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
-                    let body = json!({
-                        "ok": true, "events": [], "nextSeq": 0, "hasMore": false,
-                        "resetEpoch": 0, "progression": null, "devices": []
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else {
-                    let body = json!({
-                        "ok": true, "version": "1.2.2", "authenticated": true,
-                        "totalEvents": 0, "devicesCount": 0
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                }
+        let growth_headers_bg = growth_headers.clone();
+        let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, move |req| {
+            let url = req.url().to_string();
+            if req.method() == "POST" && url == "/api/v1/sync/push" {
+                let raw = req.read_body_string().unwrap();
+                let v: Value = serde_json::from_str(&raw).unwrap();
+                prog_flags_bg
+                    .lock()
+                    .unwrap()
+                    .push(v.get("progression").is_some_and(|p| !p.is_null()));
+                growth_headers_bg.lock().unwrap().push((
+                    v.get("growthStartedAt").and_then(|x| x.as_i64()),
+                    v.get("growthCoinCredit").and_then(|x| x.as_i64()),
+                ));
+                let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
+                let body = json!({
+                    "ok": true, "accepted": cnt, "duplicates": 0,
+                    "serverSeq": cnt, "resetEpoch": 0, "devices": []
+                })
+                .to_string();
+                Response::json(200, body)
+            } else if req.method() == "GET" && url.starts_with("/api/v1/sync/pull") {
+                let body = json!({
+                    "ok": true, "events": [], "nextSeq": 0, "hasMore": false,
+                    "resetEpoch": 0, "progression": null, "devices": []
+                })
+                .to_string();
+                Response::json(200, body)
+            } else {
+                let body = json!({
+                    "ok": true, "version": "1.2.2", "authenticated": true,
+                    "totalEvents": 0, "devicesCount": 0
+                })
+                .to_string();
+                Response::json(200, body)
             }
-        });
+        })
+        .unwrap();
+        let port = server.port();
 
         let dir = temp_dir("multibatch");
         let db2 = AppDb::open_memory().unwrap();
@@ -1889,6 +2210,8 @@ mod tests {
             },
         )
         .unwrap();
+        db2.set_meta("growth_started_at", "1700000005000").unwrap();
+        db2.set_meta("growth_coin_credit", "321").unwrap();
         {
             let conn = db2.lock_conn().unwrap();
             let tx = conn.unchecked_transaction().unwrap();
@@ -1912,6 +2235,10 @@ mod tests {
         assert!(res.ok);
         assert_eq!(res.pushed, PUSH_BATCH_LIMIT + 1);
         assert_eq!(*prog_flags.lock().unwrap(), vec![false, true]);
+        assert_eq!(
+            *growth_headers.lock().unwrap(),
+            vec![(Some(1700000005000), Some(321)), (Some(1700000005000), Some(321))]
+        );
         let remaining: i64 = db2
             .lock_conn()
             .unwrap()
@@ -1921,6 +2248,9 @@ mod tests {
 
         // Exact batch boundary regression: 2,000 events must still send progression on batch 0.
         prog_flags.lock().unwrap().clear();
+        growth_headers.lock().unwrap().clear();
+        db2.set_meta("growth_started_at", "0").unwrap();
+        db2.set_meta("growth_coin_credit", "0").unwrap();
         {
             let conn = db2.lock_conn().unwrap();
             let tx = conn.unchecked_transaction().unwrap();
@@ -1944,6 +2274,7 @@ mod tests {
         assert!(res_exact.ok);
         assert_eq!(res_exact.pushed, PUSH_BATCH_LIMIT);
         assert_eq!(*prog_flags.lock().unwrap(), vec![true]);
+        assert_eq!(*growth_headers.lock().unwrap(), vec![(None, None)]);
         let remaining_exact: i64 = db2
             .lock_conn()
             .unwrap()
@@ -1983,73 +2314,59 @@ mod tests {
             .unwrap();
         assert_eq!(remaining_4k, 0);
 
-        stop.store(true, Ordering::SeqCst);
-        server.unblock();
-        let _ = handle.join();
+        server.stop();
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn sync_push_rejects_partial_or_anomalous_ack_and_retries_cleanly() {
-        use std::sync::atomic::AtomicUsize;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
-        let port = server.server_addr().to_ip().unwrap().port();
-        let stop = Arc::new(AtomicBool::new(false));
         let attempt = Arc::new(AtomicUsize::new(0));
-
-        let server_bg = server.clone();
-        let stop_bg = stop.clone();
         let attempt_bg = attempt.clone();
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::SeqCst) {
-                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Some(r)) => r,
-                    Ok(None) => continue,
-                    Err(_) => break,
+        let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, move |req| {
+            let url = req.url().to_string();
+            if req.method() == "POST" && url == "/api/v1/sync/push" {
+                let raw = req.read_body_string().unwrap();
+                let v: Value = serde_json::from_str(&raw).unwrap();
+                let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
+                let turn = attempt_bg.fetch_add(1, Ordering::SeqCst);
+                let (accepted, duplicates) = match turn {
+                    // Turn 0: partial ack (server skipped 2 of 5 events)
+                    0 => (cnt.saturating_sub(2), 0),
+                    // Turn 1: anomalous over-ack (accepted + duplicates > sent_len)
+                    1 => (cnt, 1),
+                    // Turn 2: retry succeeds with 3 duplicates + 2 newly accepted
+                    _ => (2, cnt.saturating_sub(2)),
                 };
-                let url = req.url().to_string();
-                if req.method() == &Method::Post && url == "/api/v1/sync/push" {
-                    let mut raw = String::new();
-                    req.as_reader().read_to_string(&mut raw).unwrap();
-                    let v: Value = serde_json::from_str(&raw).unwrap();
-                    let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
-                    let turn = attempt_bg.fetch_add(1, Ordering::SeqCst);
-                    let (accepted, duplicates) = match turn {
-                        // Turn 0: partial ack (server skipped 2 of 5 events)
-                        0 => (cnt.saturating_sub(2), 0),
-                        // Turn 1: anomalous over-ack (accepted + duplicates > sent_len)
-                        1 => (cnt, 1),
-                        // Turn 2: retry succeeds with 3 duplicates + 2 newly accepted
-                        _ => (2, cnt.saturating_sub(2)),
-                    };
-                    let body = json!({
-                        "ok": true,
-                        "accepted": accepted,
-                        "duplicates": duplicates,
-                        "serverSeq": cnt,
-                        "resetEpoch": 0,
-                        "devices": []
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
-                    let body = json!({
-                        "ok": true, "events": [], "nextSeq": 0, "hasMore": false,
-                        "resetEpoch": 0, "progression": null, "devices": []
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else {
-                    let body = json!({
-                        "ok": true, "version": "1.4.0", "authenticated": true,
-                        "totalEvents": 5, "devicesCount": 1
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                }
+                let body = json!({
+                    "ok": true,
+                    "accepted": accepted,
+                    "duplicates": duplicates,
+                    "serverSeq": cnt,
+                    "resetEpoch": 0,
+                    "devices": []
+                })
+                .to_string();
+                Response::json(200, body)
+            } else if req.method() == "GET" && url.starts_with("/api/v1/sync/pull") {
+                let body = json!({
+                    "ok": true, "events": [], "nextSeq": 0, "hasMore": false,
+                    "resetEpoch": 0, "progression": null, "devices": []
+                })
+                .to_string();
+                Response::json(200, body)
+            } else {
+                let body = json!({
+                    "ok": true, "version": "1.4.0", "authenticated": true,
+                    "totalEvents": 5, "devicesCount": 1
+                })
+                .to_string();
+                Response::json(200, body)
             }
-        });
+        })
+        .unwrap();
+        let port = server.port();
 
         let dir = temp_dir("partial-ack");
         let db = AppDb::open_memory().unwrap();
@@ -2120,9 +2437,7 @@ mod tests {
         assert_eq!(remaining, 0);
         assert_eq!(attempt.load(Ordering::SeqCst), 3);
 
-        stop.store(true, Ordering::SeqCst);
-        server.unblock();
-        let _ = handle.join();
+        server.stop();
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2204,96 +2519,85 @@ mod tests {
         let dir = temp_dir("pull-repeat-prog");
         let db = Arc::new(AppDb::open_memory().unwrap());
 
-        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
-        let port = server.server_addr().to_ip().unwrap().port();
-        let stop = Arc::new(AtomicBool::new(false));
-        let server_bg = server.clone();
-        let stop_bg = stop.clone();
         let db_bg = db.clone();
         let prog_bg = remote_prog;
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::SeqCst) {
-                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Some(r)) => r,
-                    Ok(None) => continue,
-                    Err(_) => break,
-                };
-                let url = req.url().to_string();
-                if req.method() == &Method::Post && url == "/api/v1/sync/push" {
-                    let mut raw = String::new();
-                    req.as_reader().read_to_string(&mut raw).unwrap();
-                    let v: Value = serde_json::from_str(&raw).unwrap();
-                    let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
+        let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, move |req| {
+            let url = req.url().to_string();
+            if req.method() == "POST" && url == "/api/v1/sync/push" {
+                let raw = req.read_body_string().unwrap();
+                let v: Value = serde_json::from_str(&raw).unwrap();
+                let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
+                let body = json!({
+                    "ok": true, "accepted": cnt, "duplicates": 0,
+                    "serverSeq": cnt, "resetEpoch": 0, "devices": []
+                })
+                .to_string();
+                Response::json(200, body)
+            } else if req.method() == "GET" && url.starts_with("/api/v1/sync/pull") {
+                let since: i64 = url
+                    .split("since=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                if since == 0 {
                     let body = json!({
-                        "ok": true, "accepted": cnt, "duplicates": 0,
-                        "serverSeq": cnt, "resetEpoch": 0, "devices": []
+                        "ok": true,
+                        "events": [{
+                            "id": "pull-p1", "ts": 1700000001000i64, "sessionId": "s-pull",
+                            "epoch": 0, "type": "keystroke", "bankId": "num-pure", "lineId": "l-p",
+                            "idx": 0, "expected": "1", "actual": "1", "correct": true,
+                            "wasCorrected": false, "finger": "左1", "shiftFinger": null,
+                            "possibleShiftMiss": false, "latencyMs": 100
+                        }],
+                        "nextSeq": 1,
+                        "hasMore": true,
+                        "resetEpoch": 0,
+                        "progression": prog_bg,
+                        "devices": []
                     })
                     .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
-                    let since: i64 = url
-                        .split("since=")
-                        .nth(1)
-                        .and_then(|s| s.split('&').next())
-                        .and_then(|n| n.parse().ok())
-                        .unwrap_or(0);
-                    if since == 0 {
-                        let body = json!({
-                            "ok": true,
-                            "events": [{
-                                "id": "pull-p1", "ts": 1700000001000i64, "sessionId": "s-pull",
-                                "epoch": 0, "type": "keystroke", "bankId": "num-pure", "lineId": "l-p",
-                                "idx": 0, "expected": "1", "actual": "1", "correct": true,
-                                "wasCorrected": false, "finger": "左1", "shiftFinger": null,
-                                "possibleShiftMiss": false, "latencyMs": 100
-                            }],
-                            "nextSeq": 1,
-                            "hasMore": true,
-                            "resetEpoch": 0,
-                            "progression": prog_bg,
-                            "devices": []
-                        })
-                        .to_string();
-                        let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                    } else {
-                        // Simulate a concurrent local progression mutation between page 1 and page 2
-                        // while page 2 carries the exact same remote progression JSON as page 1.
-                        {
-                            let conn = db_bg.lock_conn().unwrap();
-                            conn.execute(
-                                "DELETE FROM claimed_rewards WHERE claim_key = 'test:multi-page:1'",
-                                [],
-                            )
-                            .unwrap();
-                        }
-                        let body = json!({
-                            "ok": true,
-                            "events": [{
-                                "id": "pull-p2", "ts": 1700000002000i64, "sessionId": "s-pull",
-                                "epoch": 0, "type": "keystroke", "bankId": "num-pure", "lineId": "l-p",
-                                "idx": 1, "expected": "2", "actual": "2", "correct": true,
-                                "wasCorrected": false, "finger": "左2", "shiftFinger": null,
-                                "possibleShiftMiss": false, "latencyMs": 110
-                            }],
-                            "nextSeq": 2,
-                            "hasMore": false,
-                            "resetEpoch": 0,
-                            "progression": prog_bg,
-                            "devices": []
-                        })
-                        .to_string();
-                        let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                    }
+                    Response::json(200, body)
                 } else {
+                    // Simulate a concurrent local progression mutation between page 1 and page 2
+                    // while page 2 carries the exact same remote progression JSON as page 1.
+                    {
+                        let conn = db_bg.lock_conn().unwrap();
+                        conn.execute(
+                            "DELETE FROM claimed_rewards WHERE claim_key = 'test:multi-page:1'",
+                            [],
+                        )
+                        .unwrap();
+                    }
                     let body = json!({
-                        "ok": true, "version": "1.4.0", "authenticated": true,
-                        "totalEvents": 2, "devicesCount": 1
+                        "ok": true,
+                        "events": [{
+                            "id": "pull-p2", "ts": 1700000002000i64, "sessionId": "s-pull",
+                            "epoch": 0, "type": "keystroke", "bankId": "num-pure", "lineId": "l-p",
+                            "idx": 1, "expected": "2", "actual": "2", "correct": true,
+                            "wasCorrected": false, "finger": "左2", "shiftFinger": null,
+                            "possibleShiftMiss": false, "latencyMs": 110
+                        }],
+                        "nextSeq": 2,
+                        "hasMore": false,
+                        "resetEpoch": 0,
+                        "progression": prog_bg,
+                        "devices": []
                     })
                     .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                    Response::json(200, body)
                 }
+            } else {
+                let body = json!({
+                    "ok": true, "version": "1.4.0", "authenticated": true,
+                    "totalEvents": 2, "devicesCount": 1
+                })
+                .to_string();
+                Response::json(200, body)
             }
-        });
+        })
+        .unwrap();
+        let port = server.port();
 
         update_sync_config(
             &db,
@@ -2332,9 +2636,7 @@ mod tests {
             );
         }
 
-        stop.store(true, Ordering::SeqCst);
-        server.unblock();
-        let _ = handle.join();
+        server.stop();
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2382,185 +2684,172 @@ mod tests {
             progression: ProgressionSyncState,
         }
 
-        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
-        let port = server.server_addr().to_ip().unwrap().port();
-        let stop = Arc::new(AtomicBool::new(false));
         let st_shared = Arc::new(Mutex::new(ServerState {
             reset_epoch: 0,
             events: Vec::new(),
             seen_ids: HashSet::new(),
             progression: ProgressionSyncState::default(),
         }));
-
-        let server_bg = server.clone();
-        let stop_bg = stop.clone();
         let st_bg = st_shared.clone();
-        let handle = thread::spawn(move || {
-            while !stop_bg.load(Ordering::SeqCst) {
-                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Some(r)) => r,
-                    Ok(None) => continue,
-                    Err(_) => break,
-                };
-                let url = req.url().to_string();
-                if req.method() == &Method::Get && url == "/api/v1/health" {
-                    let st = st_bg.lock().unwrap();
+        let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, move |req| {
+            let url = req.url().to_string();
+            if req.method() == "GET" && url == "/api/v1/health" {
+                let st = st_bg.lock().unwrap();
+                let body = json!({
+                    "ok": true, "version": "1.2.2", "authenticated": true,
+                    "totalEvents": st.events.len(), "devicesCount": 1
+                })
+                .to_string();
+                Response::json(200, body)
+            } else if req.method() == "POST" && url == "/api/v1/sync/push" {
+                let raw = req.read_body_string().unwrap();
+                let v: Value = serde_json::from_str(&raw).unwrap();
+                let req_epoch = v["resetEpoch"].as_u64().unwrap_or(0);
+                let mut st = st_bg.lock().unwrap();
+                if req_epoch < st.reset_epoch {
                     let body = json!({
-                        "ok": true, "version": "1.2.2", "authenticated": true,
-                        "totalEvents": st.events.len(), "devicesCount": 1
+                        "ok": false,
+                        "error": "epoch_mismatch",
+                        "serverResetEpoch": st.reset_epoch,
+                        "serverGrowthStartedAt": st.progression.growth_started_at
                     })
                     .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else if req.method() == &Method::Post && url == "/api/v1/sync/push" {
-                    let mut raw = String::new();
-                    req.as_reader().read_to_string(&mut raw).unwrap();
-                    let v: Value = serde_json::from_str(&raw).unwrap();
-                    let req_epoch = v["resetEpoch"].as_u64().unwrap_or(0);
-                    let mut st = st_bg.lock().unwrap();
-                    if req_epoch < st.reset_epoch {
-                        let body = json!({
-                            "ok": false,
-                            "error": "epoch_mismatch",
-                            "serverResetEpoch": st.reset_epoch,
-                            "serverGrowthStartedAt": st.progression.growth_started_at
-                        })
-                        .to_string();
-                        let _ = req.respond(
-                            Response::from_string(body).with_status_code(StatusCode(409)),
-                        );
-                        continue;
+                    return Response::json(409, body);
+                }
+                let incoming_prog = v
+                    .get("progression")
+                    .and_then(|p| serde_json::from_value::<ProgressionSyncState>(p.clone()).ok());
+                if req_epoch > st.reset_epoch {
+                    st.reset_epoch = req_epoch;
+                    st.events.clear();
+                    st.seen_ids.clear();
+                    st.progression.checkins.clear();
+                    st.progression.claimed_rewards.clear();
+                    st.progression.passed_exams.clear();
+                    let has_newer = incoming_prog
+                        .as_ref()
+                        .is_some_and(|p| p.growth_started_at > st.progression.growth_started_at);
+                    if !has_newer {
+                        st.progression.growth_started_at = st
+                            .progression
+                            .growth_started_at
+                            .saturating_add(1)
+                            .max(chrono::Utc::now().timestamp_millis());
+                        st.progression.growth_coin_credit = st
+                            .progression
+                            .unlocked_items
+                            .iter()
+                            .map(|u| u.cost_coins)
+                            .sum();
                     }
-                    let incoming_prog = v
-                        .get("progression")
-                        .and_then(|p| serde_json::from_value::<ProgressionSyncState>(p.clone()).ok());
-                    if req_epoch > st.reset_epoch {
-                        st.reset_epoch = req_epoch;
-                        st.events.clear();
-                        st.seen_ids.clear();
+                }
+                let mut accepted = 0usize;
+                let mut duplicates = 0usize;
+                if let Some(arr) = v["events"].as_array() {
+                    for ev in arr {
+                        let id = ev["id"].as_str().unwrap_or("").to_string();
+                        if id.is_empty() {
+                            continue;
+                        }
+                        if st.seen_ids.insert(id) {
+                            let seq = (st.events.len() as i64) + 1;
+                            st.events.push((seq, ev.clone()));
+                            accepted += 1;
+                        } else {
+                            duplicates += 1;
+                        }
+                    }
+                }
+                if let Some(p) = incoming_prog {
+                    if p.growth_started_at > st.progression.growth_started_at {
+                        st.progression.growth_started_at = p.growth_started_at;
+                        st.progression.growth_coin_credit = p.growth_coin_credit.max(0);
                         st.progression.checkins.clear();
                         st.progression.claimed_rewards.clear();
                         st.progression.passed_exams.clear();
-                        let has_newer = incoming_prog
-                            .as_ref()
-                            .is_some_and(|p| p.growth_started_at > st.progression.growth_started_at);
-                        if !has_newer {
-                            st.progression.growth_started_at = st
-                                .progression
-                                .growth_started_at
-                                .saturating_add(1)
-                                .max(chrono::Utc::now().timestamp_millis());
-                            st.progression.growth_coin_credit = st
-                                .progression
-                                .unlocked_items
-                                .iter()
-                                .map(|u| u.cost_coins)
-                                .sum();
-                        }
                     }
-                    let mut accepted = 0usize;
-                    let mut duplicates = 0usize;
-                    if let Some(arr) = v["events"].as_array() {
-                        for ev in arr {
-                            let id = ev["id"].as_str().unwrap_or("").to_string();
-                            if id.is_empty() {
-                                continue;
-                            }
-                            if st.seen_ids.insert(id) {
-                                let seq = (st.events.len() as i64) + 1;
-                                st.events.push((seq, ev.clone()));
-                                accepted += 1;
-                            } else {
-                                duplicates += 1;
+                    if p.growth_started_at >= st.progression.growth_started_at {
+                        for c in p.checkins {
+                            if !st.progression.checkins.iter().any(|x| x.date == c.date) {
+                                st.progression.checkins.push(c);
                             }
                         }
-                    }
-                    if let Some(p) = incoming_prog {
-                        if p.growth_started_at > st.progression.growth_started_at {
-                            st.progression.growth_started_at = p.growth_started_at;
-                            st.progression.growth_coin_credit = p.growth_coin_credit.max(0);
-                            st.progression.checkins.clear();
-                            st.progression.claimed_rewards.clear();
-                            st.progression.passed_exams.clear();
-                        }
-                        if p.growth_started_at >= st.progression.growth_started_at {
-                            for c in p.checkins {
-                                if !st.progression.checkins.iter().any(|x| x.date == c.date) {
-                                    st.progression.checkins.push(c);
-                                }
-                            }
-                            for r in p.claimed_rewards {
-                                if !st
-                                    .progression
-                                    .claimed_rewards
-                                    .iter()
-                                    .any(|x| x.claim_key == r.claim_key)
-                                {
-                                    st.progression.claimed_rewards.push(r);
-                                }
-                            }
-                            for ex in p.passed_exams {
-                                if !st
-                                    .progression
-                                    .passed_exams
-                                    .iter()
-                                    .any(|x| x.target_tier_id == ex.target_tier_id)
-                                {
-                                    st.progression.passed_exams.push(ex);
-                                }
-                            }
-                        }
-                        for u in p.unlocked_items {
+                        for r in p.claimed_rewards {
                             if !st
                                 .progression
-                                .unlocked_items
+                                .claimed_rewards
                                 .iter()
-                                .any(|x| x.item_id == u.item_id)
+                                .any(|x| x.claim_key == r.claim_key)
                             {
-                                st.progression.unlocked_items.push(u);
+                                st.progression.claimed_rewards.push(r);
                             }
                         }
-                        for (slot, eq) in p.equipped_items {
-                            let replace = st
+                        for ex in p.passed_exams {
+                            if !st
                                 .progression
-                                .equipped_items
-                                .get(&slot)
-                                .map(|cur| eq.updated_at > cur.updated_at)
-                                .unwrap_or(true);
-                            if replace {
-                                st.progression.equipped_items.insert(slot, eq);
+                                .passed_exams
+                                .iter()
+                                .any(|x| x.target_tier_id == ex.target_tier_id)
+                            {
+                                st.progression.passed_exams.push(ex);
                             }
                         }
                     }
-                    let body = json!({
-                        "ok": true, "accepted": accepted, "duplicates": duplicates,
-                        "serverSeq": st.events.len(), "resetEpoch": st.reset_epoch, "devices": []
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
-                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
-                    let since: i64 = url
-                        .split("since=")
-                        .nth(1)
-                        .and_then(|s| s.split('&').next())
-                        .and_then(|n| n.parse().ok())
-                        .unwrap_or(0);
-                    let st = st_bg.lock().unwrap();
-                    let slice: Vec<Value> = st
-                        .events
-                        .iter()
-                        .filter(|(seq, _)| *seq > since)
-                        .map(|(_, ev)| ev.clone())
-                        .collect();
-                    let next_seq = st.events.last().map(|(seq, _)| *seq).unwrap_or(since);
-                    let body = json!({
-                        "ok": true, "events": slice, "nextSeq": next_seq, "hasMore": false,
-                        "resetEpoch": st.reset_epoch, "progression": st.progression, "devices": []
-                    })
-                    .to_string();
-                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                    for u in p.unlocked_items {
+                        if !st
+                            .progression
+                            .unlocked_items
+                            .iter()
+                            .any(|x| x.item_id == u.item_id)
+                        {
+                            st.progression.unlocked_items.push(u);
+                        }
+                    }
+                    for (slot, eq) in p.equipped_items {
+                        let replace = st
+                            .progression
+                            .equipped_items
+                            .get(&slot)
+                            .map(|cur| eq.updated_at > cur.updated_at)
+                            .unwrap_or(true);
+                        if replace {
+                            st.progression.equipped_items.insert(slot, eq);
+                        }
+                    }
                 }
+                let body = json!({
+                    "ok": true, "accepted": accepted, "duplicates": duplicates,
+                    "serverSeq": st.events.len(), "resetEpoch": st.reset_epoch, "devices": []
+                })
+                .to_string();
+                Response::json(200, body)
+            } else if req.method() == "GET" && url.starts_with("/api/v1/sync/pull") {
+                let since: i64 = url
+                    .split("since=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                let st = st_bg.lock().unwrap();
+                let slice: Vec<Value> = st
+                    .events
+                    .iter()
+                    .filter(|(seq, _)| *seq > since)
+                    .map(|(_, ev)| ev.clone())
+                    .collect();
+                let next_seq = st.events.last().map(|(seq, _)| *seq).unwrap_or(since);
+                let body = json!({
+                    "ok": true, "events": slice, "nextSeq": next_seq, "hasMore": false,
+                    "resetEpoch": st.reset_epoch, "progression": st.progression, "devices": []
+                })
+                .to_string();
+                Response::json(200, body)
+            } else {
+                Response::json(404, r#"{"ok":false}"#)
             }
-        });
+        })
+        .unwrap();
+        let port = server.port();
 
         let base_url = format!("http://127.0.0.1:{}", port);
         let dir_a = temp_dir("r11-a");
@@ -2709,163 +2998,138 @@ mod tests {
             assert_eq!(ks, 0);
         }
 
-        stop.store(true, Ordering::SeqCst);
-        server.unblock();
-        let _ = handle.join();
+        server.stop();
         let _ = fs::remove_dir_all(&dir_a);
         let _ = fs::remove_dir_all(&dir_b);
     }
 
     #[test]
     fn pull_epoch_realignment_restarts_from_seq_zero_without_corrupting_cursor() {
-        use std::sync::{
-            atomic::{AtomicBool, Ordering},
-            Arc, Mutex,
-        };
-        use tiny_http::{Header, Method, Response, Server};
-
-        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
-        let addr = server.server_addr().to_ip().unwrap();
-        let base_url = format!("http://{}", addr);
-        let stop = Arc::new(AtomicBool::new(false));
         let pull_sinces = Arc::new(Mutex::new(Vec::<String>::new()));
-
-        let srv_clone = server.clone();
-        let stop_clone = stop.clone();
         let sinces_clone = pull_sinces.clone();
 
-        let handle = std::thread::spawn(move || {
-            while !stop_clone.load(Ordering::SeqCst) {
-                let Ok(Some(mut req)) = srv_clone.recv_timeout(std::time::Duration::from_millis(50))
-                else {
-                    continue;
-                };
-                let url = req.url().to_string();
-                let method = req.method().clone();
-                let mut body = String::new();
-                let _ = req.as_reader().read_to_string(&mut body);
+        let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, move |req| {
+            let url = req.url().to_string();
+            let method = req.method().to_string();
+            let _ = req.read_body_string();
 
-                let (status, payload) = if method == Method::Get && url == "/api/v1/health" {
+            let (status, payload) = if method == "GET" && url == "/api/v1/health" {
+                (
+                    200,
+                    serde_json::json!({
+                        "ok": true,
+                        "version": "1.4.0",
+                        "authenticated": true,
+                        "totalEvents": 2,
+                        "devicesCount": 1
+                    }),
+                )
+            } else if method == "POST" && url == "/api/v1/sync/push" {
+                (
+                    200,
+                    serde_json::json!({
+                        "ok": true,
+                        "accepted": 0,
+                        "duplicates": 0,
+                        "serverSeq": 500,
+                        "resetEpoch": 0,
+                        "devices": []
+                    }),
+                )
+            } else if method == "GET" && url.starts_with("/api/v1/sync/pull") {
+                let since = url
+                    .split("since=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("0")
+                    .to_string();
+                sinces_clone.lock().unwrap().push(since.clone());
+                if since == "500" {
+                    // Server reset to epoch 1 between push and pull; nextSeq echoes requested since=500.
                     (
                         200,
                         serde_json::json!({
                             "ok": true,
-                            "version": "1.4.0",
-                            "authenticated": true,
-                            "totalEvents": 2,
-                            "devicesCount": 1
-                        }),
-                    )
-                } else if method == Method::Post && url == "/api/v1/sync/push" {
-                    (
-                        200,
-                        serde_json::json!({
-                            "ok": true,
-                            "accepted": 0,
-                            "duplicates": 0,
-                            "serverSeq": 500,
-                            "resetEpoch": 0,
+                            "events": [],
+                            "nextSeq": 500,
+                            "hasMore": false,
+                            "resetEpoch": 1,
+                            "progression": {
+                                "growthStartedAt": 1_700_000_999_000i64,
+                                "growthCoinCredit": 0,
+                                "consumableSpent": 0,
+                                "checkins": [],
+                                "claimedRewards": [],
+                                "unlockedItems": [],
+                                "equippedItems": {},
+                                "streakShields": { "count": 1, "updatedAt": 1000 },
+                                "passedExams": []
+                            },
                             "devices": []
                         }),
                     )
-                } else if method == Method::Get && url.starts_with("/api/v1/sync/pull") {
-                    let since = url
-                        .split("since=")
-                        .nth(1)
-                        .and_then(|s| s.split('&').next())
-                        .unwrap_or("0")
-                        .to_string();
-                    sinces_clone.lock().unwrap().push(since.clone());
-                    if since == "500" {
-                        // Server reset to epoch 1 between push and pull; nextSeq echoes requested since=500.
-                        (
-                            200,
-                            serde_json::json!({
-                                "ok": true,
-                                "events": [],
-                                "nextSeq": 500,
-                                "hasMore": false,
-                                "resetEpoch": 1,
-                                "progression": {
-                                    "growthStartedAt": 1_700_000_999_000i64,
-                                    "growthCoinCredit": 0,
-                                    "consumableSpent": 0,
-                                    "checkins": [],
-                                    "claimedRewards": [],
-                                    "unlockedItems": [],
-                                    "equippedItems": {},
-                                    "streakShields": { "count": 1, "updatedAt": 1000 },
-                                    "passedExams": []
-                                },
-                                "devices": []
-                            }),
-                        )
-                    } else {
-                        // Clean restart from since=0 returns new-epoch events at seq 1..2.
-                        (
-                            200,
-                            serde_json::json!({
-                                "ok": true,
-                                "events": [
-                                    {
-                                        "id": "ep1-ss-1",
-                                        "ts": 1_700_001_000_000i64,
-                                        "sessionId": "ep1-s1",
-                                        "epoch": 1,
-                                        "type": "session_start",
-                                        "bankId": "en-common",
-                                        "bankName": "英文常用",
-                                        "languageId": "stealthtype-studio"
-                                    },
-                                    {
-                                        "id": "ep1-ks-1",
-                                        "ts": 1_700_001_000_200i64,
-                                        "sessionId": "ep1-s1",
-                                        "epoch": 1,
-                                        "type": "keystroke",
-                                        "bankId": "en-common",
-                                        "lineId": "ep1-l1",
-                                        "idx": 0,
-                                        "expected": "a",
-                                        "actual": "a",
-                                        "correct": true,
-                                        "wasCorrected": false,
-                                        "finger": "左1",
-                                        "shiftFinger": null,
-                                        "possibleShiftMiss": false,
-                                        "latencyMs": 0
-                                    }
-                                ],
-                                "nextSeq": 2,
-                                "hasMore": false,
-                                "resetEpoch": 1,
-                                "progression": {
-                                    "growthStartedAt": 1_700_000_999_000i64,
-                                    "growthCoinCredit": 0,
-                                    "consumableSpent": 0,
-                                    "checkins": [],
-                                    "claimedRewards": [],
-                                    "unlockedItems": [],
-                                    "equippedItems": {},
-                                    "streakShields": { "count": 1, "updatedAt": 1000 },
-                                    "passedExams": []
-                                },
-                                "devices": []
-                            }),
-                        )
-                    }
                 } else {
-                    (404, serde_json::json!({ "ok": false }))
-                };
+                    // Clean restart from since=0 returns new-epoch events at seq 1..2.
+                    (
+                        200,
+                        serde_json::json!({
+                            "ok": true,
+                            "events": [
+                                {
+                                    "id": "ep1-ss-1",
+                                    "ts": 1_700_001_000_000i64,
+                                    "sessionId": "ep1-s1",
+                                    "epoch": 1,
+                                    "type": "session_start",
+                                    "bankId": "en-common",
+                                    "bankName": "英文常用",
+                                    "languageId": "stealthtype-studio"
+                                },
+                                {
+                                    "id": "ep1-ks-1",
+                                    "ts": 1_700_001_000_200i64,
+                                    "sessionId": "ep1-s1",
+                                    "epoch": 1,
+                                    "type": "keystroke",
+                                    "bankId": "en-common",
+                                    "lineId": "ep1-l1",
+                                    "idx": 0,
+                                    "expected": "a",
+                                    "actual": "a",
+                                    "correct": true,
+                                    "wasCorrected": false,
+                                    "finger": "左1",
+                                    "shiftFinger": null,
+                                    "possibleShiftMiss": false,
+                                    "latencyMs": 0
+                                }
+                            ],
+                            "nextSeq": 2,
+                            "hasMore": false,
+                            "resetEpoch": 1,
+                            "progression": {
+                                "growthStartedAt": 1_700_000_999_000i64,
+                                "growthCoinCredit": 0,
+                                "consumableSpent": 0,
+                                "checkins": [],
+                                "claimedRewards": [],
+                                "unlockedItems": [],
+                                "equippedItems": {},
+                                "streakShields": { "count": 1, "updatedAt": 1000 },
+                                "passedExams": []
+                            },
+                            "devices": []
+                        }),
+                    )
+                }
+            } else {
+                (404, serde_json::json!({ "ok": false }))
+            };
 
-                let resp = Response::from_string(payload.to_string())
-                    .with_status_code(status)
-                    .with_header(
-                        Header::from_bytes("Content-Type", "application/json").unwrap(),
-                    );
-                let _ = req.respond(resp);
-            }
-        });
+            Response::json(status, payload.to_string())
+        })
+        .unwrap();
+        let base_url = format!("http://127.0.0.1:{}", server.port());
 
         let dir = temp_dir("pull-realign-cursor");
         let db = AppDb::open_memory().unwrap();
@@ -2906,9 +3170,318 @@ mod tests {
             .unwrap();
         assert_eq!(ks_count, 1);
 
-        stop.store(true, Ordering::SeqCst);
-        server.unblock();
-        let _ = handle.join();
+        server.stop();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backfill_skips_duplicate_synthetic_session_events() {
+        let dir = temp_dir("bf-dedup-sess");
+        let db = AppDb::open_memory().unwrap();
+        let ss1 = json!({
+            "id": "ss-1", "ts": 1000, "sessionId": "s1", "epoch": 0,
+            "type": "session_start", "bankId": "en-common", "bankName": "英文常用",
+            "languageId": "stealthtype-studio"
+        });
+        let se1 = json!({
+            "id": "se-1", "ts": 2000, "sessionId": "s1", "epoch": 0,
+            "type": "session_end", "durationMs": 1000, "totalChars": 1,
+            "totalKeystrokes": 1, "errorCount": 0, "correctedCount": 0,
+            "avgCpm": 60.0, "avgWpm": 12.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+        });
+        let ss2 = json!({
+            "id": "ss-2", "ts": 3000, "sessionId": "s2", "epoch": 0,
+            "type": "session_start", "bankId": "en-common", "bankName": "英文常用",
+            "languageId": "stealthtype-studio"
+        });
+        let se2 = json!({
+            "id": "se-2", "ts": 4000, "sessionId": "s2", "epoch": 0,
+            "type": "session_end", "durationMs": 1000, "totalChars": 1,
+            "totalKeystrokes": 1, "errorCount": 0, "correctedCount": 0,
+            "avgCpm": 60.0, "avgWpm": 12.0, "accuracy": 1.0, "keystrokeAccuracy": 1.0
+        });
+        ingest_events_batch_with_source(&db, &[ss1.clone(), se1.clone(), ss2, se2], false)
+            .unwrap();
+
+        // Only s1's session_start/session_end remain in events.jsonl; s2 was trimmed by compaction.
+        let jsonl = format!("{}\n{}\n", ss1, se1);
+        fs::write(dir.join("events.jsonl"), &jsonl).unwrap();
+        db.set_meta("events_offset", &jsonl.len().to_string())
+            .unwrap();
+        db.set_meta("jsonl_compacted_while_unsynced", "1").unwrap();
+
+        assert_eq!(backfill_legacy_events(&db, &dir).unwrap(), 4);
+        let ids: Vec<String> = read_outbox_batch(&db, 0, 0, 100)
+            .unwrap()
+            .into_iter()
+            .map(|(_, v)| v["id"].as_str().unwrap().to_string())
+            .collect();
+        assert!(ids.contains(&"ss-1".to_string()));
+        assert!(ids.contains(&"se-1".to_string()));
+        assert!(!ids.contains(&"bf-ss-s1".to_string()));
+        assert!(!ids.contains(&"bf-se-s1".to_string()));
+        assert!(ids.contains(&"bf-ss-s2".to_string()));
+        assert!(ids.contains(&"bf-se-s2".to_string()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_clear_during_push_or_pull_aborts_without_corrupting_cursors() {
+        use crate::ingest::clear_history_atomic;
+
+        for clear_on_push in [true, false] {
+            let dir = temp_dir(if clear_on_push {
+                "race-clear-push"
+            } else {
+                "race-clear-pull"
+            });
+            let db = Arc::new(AppDb::open_memory().unwrap());
+            let db_bg = db.clone();
+            let dir_bg = dir.clone();
+            let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, move |req| {
+                let url = req.url().to_string();
+                if req.method() == "POST" && url == "/api/v1/sync/push" {
+                    let raw = req.read_body_string().unwrap_or_default();
+                    let v: Value = serde_json::from_str(&raw).unwrap();
+                    let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
+                    if clear_on_push {
+                        clear_history_atomic(&db_bg, &dir_bg).unwrap();
+                    }
+                    let body = json!({
+                        "ok": true, "accepted": cnt, "duplicates": 0,
+                        "serverSeq": cnt, "resetEpoch": 0, "devices": []
+                    })
+                    .to_string();
+                    Response::json(200, body)
+                } else if req.method() == "GET" && url.starts_with("/api/v1/sync/pull") {
+                    if !clear_on_push {
+                        clear_history_atomic(&db_bg, &dir_bg).unwrap();
+                    }
+                    let body = json!({
+                        "ok": true,
+                        "events": [{
+                            "id": "stale-pull-k1", "ts": 1700000001000i64, "sessionId": "s-stale",
+                            "epoch": 0, "type": "keystroke", "bankId": "num-pure", "lineId": "l1",
+                            "idx": 0, "expected": "1", "actual": "1", "correct": true,
+                            "wasCorrected": false, "finger": "左1", "shiftFinger": null,
+                            "possibleShiftMiss": false, "latencyMs": 100
+                        }],
+                        "nextSeq": 5,
+                        "hasMore": false,
+                        "resetEpoch": 0,
+                        "progression": {
+                            "growthStartedAt": 0,
+                            "growthCoinCredit": 0,
+                            "consumableSpent": 0,
+                            "checkins": [{
+                                "date": "2026-12-27",
+                                "claimedAt": 1000,
+                                "xpAwarded": 60,
+                                "coinsAwarded": 20,
+                                "streakDay": 1,
+                                "usedShield": false
+                            }],
+                            "claimedRewards": [],
+                            "unlockedItems": [],
+                            "equippedItems": {},
+                            "streakShields": { "count": 0, "updatedAt": 0 },
+                            "passedExams": []
+                        },
+                        "devices": []
+                    })
+                    .to_string();
+                    Response::json(200, body)
+                } else {
+                    let body = json!({
+                        "ok": true, "version": "1.4.1", "authenticated": true,
+                        "totalEvents": 0, "devicesCount": 0
+                    })
+                    .to_string();
+                    Response::json(200, body)
+                }
+            })
+            .unwrap();
+            let port = server.port();
+
+            update_sync_config(
+                &db,
+                SyncConfig {
+                    enabled: true,
+                    server_url: format!("http://127.0.0.1:{}", port),
+                    token: "tok".to_string(),
+                    device_id: "pc-race".to_string(),
+                    device_name: "Race-PC".to_string(),
+                    auto_sync_on_complete: false,
+                    auto_sync_on_startup: false,
+                },
+            )
+            .unwrap();
+            ingest_local_events_batch(
+                &db,
+                &dir,
+                &[json!({
+                    "id": "race-local-1", "ts": 1700000001000i64, "sessionId": "s-race",
+                    "type": "keystroke", "bankId": "num-pure", "lineId": "l1", "idx": 0,
+                    "expected": "2", "actual": "2", "correct": true, "wasCorrected": false,
+                    "finger": "左2", "shiftFinger": null, "possibleShiftMiss": false,
+                    "latencyMs": 100
+                })],
+            )
+            .unwrap();
+
+            let res = sync_now(&db, &dir).unwrap();
+            assert!(!res.ok);
+            assert_eq!(res.reset_epoch, 1);
+            assert_eq!(
+                db.get_meta("sync_last_pushed_seq").unwrap().as_deref(),
+                Some("0")
+            );
+            assert_eq!(
+                db.get_meta("sync_last_pulled_seq").unwrap().as_deref(),
+                Some("0")
+            );
+            assert_ne!(res.status.state, "error");
+            assert_ne!(res.status.state, "synced");
+
+            let conn = db.lock_conn().unwrap();
+            let ks: i64 = conn
+                .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
+                .unwrap();
+            let checkins: i64 = conn
+                .query_row("SELECT COUNT(*) FROM checkins", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(ks, 0);
+            assert_eq!(checkins, 0);
+            drop(conn);
+
+            server.stop();
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn epoch_realign_credits_local_only_pre_growth_items_without_deficit() {
+        let cases = [
+            // (remote_credit, remote_unlocked, remote_consumable, local_item_unlocked_at, local_consumable, expected_credit)
+            (
+                220i64,
+                vec![json!({
+                    "itemId": "a_item", "category": "key_effect",
+                    "costCoins": 200, "unlockedAt": 1000
+                })],
+                20i64,
+                2000i64,
+                50i64,
+                410i64, // 220 + 160 (b_item < 5000) + (50 - 20)
+            ),
+            (
+                0i64,
+                vec![],
+                0i64,
+                2000i64,
+                0i64,
+                160i64, // remote credit 0 still credits local-only pre-growth item
+            ),
+            (
+                200i64,
+                vec![json!({
+                    "itemId": "a_item", "category": "key_effect",
+                    "costCoins": 200, "unlockedAt": 1000
+                })],
+                0i64,
+                5500i64, // >= growth_started_at (5000): must NOT be added to remote credit
+                0i64,
+                200i64,
+            ),
+        ];
+
+        for (idx, (rem_credit, rem_unlocked, rem_consumable, b_unlocked_at, local_consumable, expected_credit)) in
+            cases.into_iter().enumerate()
+        {
+            let dir = temp_dir(&format!("realign-credit-{}", idx));
+            let db = AppDb::open_memory().unwrap();
+            let server = HttpServer::start("127.0.0.1:0", 8 * 1024 * 1024, 2, move |req| {
+                let url = req.url().to_string();
+                if req.method() == "POST" && url == "/api/v1/sync/push" {
+                    let body = json!({
+                        "ok": false,
+                        "error": "epoch_mismatch",
+                        "serverResetEpoch": 1,
+                        "serverGrowthStartedAt": 5000
+                    })
+                    .to_string();
+                    Response::json(409, body)
+                } else if req.method() == "GET" && url.starts_with("/api/v1/sync/pull") {
+                    let body = json!({
+                        "ok": true,
+                        "events": [],
+                        "nextSeq": 0,
+                        "hasMore": false,
+                        "resetEpoch": 1,
+                        "progression": {
+                            "growthStartedAt": 5000,
+                            "growthCoinCredit": rem_credit,
+                            "consumableSpent": rem_consumable,
+                            "checkins": [],
+                            "claimedRewards": [],
+                            "unlockedItems": rem_unlocked,
+                            "equippedItems": {},
+                            "streakShields": { "count": 0, "updatedAt": 0 },
+                            "passedExams": []
+                        },
+                        "devices": []
+                    })
+                    .to_string();
+                    Response::json(200, body)
+                } else {
+                    let body = json!({
+                        "ok": true, "version": "1.4.1", "authenticated": true,
+                        "totalEvents": 0, "devicesCount": 1
+                    })
+                    .to_string();
+                    Response::json(200, body)
+                }
+            })
+            .unwrap();
+            let port = server.port();
+
+            update_sync_config(
+                &db,
+                SyncConfig {
+                    enabled: true,
+                    server_url: format!("http://127.0.0.1:{}", port),
+                    token: "tok".to_string(),
+                    device_id: "pc-credit".to_string(),
+                    device_name: "Credit-PC".to_string(),
+                    auto_sync_on_complete: false,
+                    auto_sync_on_startup: false,
+                },
+            )
+            .unwrap();
+            db.set_meta("coins_spent", &local_consumable.to_string())
+                .unwrap();
+            db.lock_conn()
+                .unwrap()
+                .execute(
+                    "INSERT INTO unlocked_items (item_id, category, cost_coins, unlocked_at)
+                     VALUES ('b_item', 'desk_theme', 160, ?1)",
+                    params![b_unlocked_at],
+                )
+                .unwrap();
+
+            let res = sync_now(&db, &dir).unwrap();
+            assert!(res.ok);
+            assert!(res.epoch_realigned);
+            let actual_credit: i64 = db
+                .get_meta("growth_coin_credit")
+                .unwrap()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(actual_credit, expected_credit, "case {}", idx);
+
+            server.stop();
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }

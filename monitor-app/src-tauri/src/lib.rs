@@ -3,6 +3,7 @@ pub mod catalog;
 pub mod coach;
 pub mod db;
 pub mod ingest;
+pub mod mini_http;
 pub mod pools;
 pub mod progression;
 pub mod ssh_tunnel;
@@ -17,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -47,6 +48,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub daemon_guard: Option<Arc<DaemonGuard>>,
     pub poller_stop: Arc<AtomicBool>,
+    pub poller_handle: Mutex<Option<thread::JoinHandle<()>>>,
+    pub settings_lock: Arc<Mutex<()>>,
     pub ssh_tunnel: Arc<ssh_tunnel::SshTunnelManager>,
 }
 
@@ -181,12 +184,17 @@ async fn update_settings(
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
     let db = state.db.clone();
+    let settings_lock = state.settings_lock.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = settings_lock
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
         let normalized = stats::normalize_settings(&settings);
         let current_autostart = app
             .autolaunch()
             .is_enabled()
             .unwrap_or_else(|_| stats::get_settings(&db).autostart);
+        let mut toggled = false;
         if current_autostart != normalized.autostart {
             if normalized.autostart {
                 app.autolaunch()
@@ -197,8 +205,27 @@ async fn update_settings(
                     .disable()
                     .map_err(|e| format!("关闭开机自启失败: {}", e))?;
             }
+            toggled = true;
         }
-        stats::save_settings(&db, &normalized)
+        match stats::save_settings(&db, &normalized) {
+            Ok(saved) => Ok(saved),
+            Err(err) => {
+                if toggled {
+                    let rollback = if current_autostart {
+                        app.autolaunch().enable()
+                    } else {
+                        app.autolaunch().disable()
+                    };
+                    if let Err(rb_err) = rollback {
+                        eprintln!(
+                            "[StealthType] failed to rollback autostart to {}: {}",
+                            current_autostart, rb_err
+                        );
+                    }
+                }
+                Err(err)
+            }
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -592,10 +619,6 @@ fn show_main_window(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let boot_start = Instant::now();
-    let data_dir = get_data_dir();
-    let db_t0 = Instant::now();
-    let db = Arc::new(AppDb::open_in_dir(&data_dir).expect("failed to open stats.db"));
-    diag_log("db_open", db_t0);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -604,6 +627,25 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
+            let data_dir = get_data_dir();
+            let db_t0 = Instant::now();
+            let db = Arc::new(AppDb::open_in_dir(&data_dir).expect("failed to open stats.db"));
+            diag_log("db_open", db_t0);
+
+            if let Ok(ep) = db.get_reset_epoch() {
+                let disk_ep = fs::read_to_string(data_dir.join("reset-epoch"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u64>().ok());
+                if disk_ep.is_none_or(|d| d < ep) {
+                    if let Err(err) = ingest::write_reset_epoch(&data_dir, ep) {
+                        eprintln!(
+                            "[StealthType] warning: failed to reconcile reset-epoch file: {}",
+                            err
+                        );
+                    }
+                }
+            }
+
             let handle = app.handle().clone();
             let guard = match start_http_server(db.clone(), data_dir.clone(), Some(handle.clone()))
             {
@@ -622,24 +664,16 @@ pub fn run() {
             let initial_ssh = ssh_tunnel::load_config(&db);
             let ssh_tunnel_mgr = ssh_tunnel::SshTunnelManager::new(initial_ssh);
 
-            app.manage(AppState {
-                db: db.clone(),
-                data_dir: data_dir.clone(),
-                daemon_guard: guard,
-                poller_stop: poller_stop.clone(),
-                ssh_tunnel: ssh_tunnel_mgr,
-            });
-
             // Background JSONL catchup poller (runs immediate non-blocking initial catchup,
             // then polls every 1s in 200ms interruptible slices for clean shutdown).
             let db_poll = db.clone();
             let dir_poll = data_dir.clone();
             let handle_poll = handle.clone();
             let stop_poll = poller_stop.clone();
-            thread::spawn(move || {
+            let poller_handle = thread::spawn(move || {
                 while !stop_poll.load(Ordering::SeqCst) {
                     if let Ok(n) = poll_jsonl(&db_poll, &dir_poll) {
-                        if n > 0 {
+                        if n > 0 && !stop_poll.load(Ordering::SeqCst) {
                             let _ = handle_poll.emit("stats-updated", n);
                         }
                     }
@@ -650,6 +684,16 @@ pub fn run() {
                         thread::sleep(Duration::from_millis(200));
                     }
                 }
+            });
+
+            app.manage(AppState {
+                db: db.clone(),
+                data_dir: data_dir.clone(),
+                daemon_guard: guard,
+                poller_stop,
+                poller_handle: Mutex::new(Some(poller_handle)),
+                settings_lock: Arc::new(Mutex::new(())),
+                ssh_tunnel: ssh_tunnel_mgr,
             });
 
             // Warm gzipped wordbank pools off the UI thread so first tab opens stay instant.
@@ -709,6 +753,11 @@ pub fn run() {
                     state.ssh_tunnel.stop();
                     if let Some(ref guard) = state.daemon_guard {
                         guard.cleanup();
+                    }
+                    if let Ok(mut slot) = state.poller_handle.lock() {
+                        if let Some(handle) = slot.take() {
+                            let _ = handle.join();
+                        }
                     }
                     let _ = state.db.wal_checkpoint();
                 }

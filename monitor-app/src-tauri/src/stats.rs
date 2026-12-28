@@ -526,9 +526,10 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
     let now_ms = now.timestamp_millis();
     let today = now.date_naive();
     let today_str = today.format("%Y-%m-%d").to_string();
+    let range_n = range_days.clamp(1, 365) as i64;
     let since_365 = local_date_start_ms(today - Duration::days(364));
     let today_start = local_date_start_ms(today);
-    let since_range = local_date_start_ms(today - Duration::days((range_days.max(1) as i64) - 1));
+    let since_range = local_date_start_ms(today - Duration::days(range_n - 1));
 
     let conn = db.lock_conn()?;
 
@@ -785,6 +786,9 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
                 "SELECT bank_id, SUM(char_count), SUM(corrected_count)
                  FROM lines
                  WHERE char_count > 0
+                   AND bank_id != 'weak-drill'
+                   AND bank_id NOT LIKE 'confusion-%'
+                   AND bank_id NOT LIKE 'confusion:%'
                  GROUP BY bank_id
                  HAVING COUNT(*) >= 3",
             )
@@ -833,7 +837,7 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
                 .to_string(),
             minutes: step1_min,
             shortcut: "点击开练 / Alt+R".to_string(),
-            target_bank_id: None,
+            target_bank_id: Some("__auto__".to_string()),
         });
     }
     prescription.push(PrescriptionStep {
@@ -875,7 +879,6 @@ pub fn get_overview(db: &AppDb, range_days: u32) -> Result<OverviewStats, String
     let today_keystrokes = today_ks.max(today_acc.map(|d| d.keystrokes).unwrap_or(0));
 
     // Overall range KPIs
-    let range_n = range_days.clamp(1, 365) as i64;
     let mut range_chars = 0i64;
     let mut range_eff_chars = 0.0f64;
     let mut range_dur = 0i64;
@@ -1318,7 +1321,7 @@ pub(crate) fn classify_confusion(
 pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<FingerKeyStats, String> {
     let today = Local::now().date_naive();
     let since = range_days
-        .map(|d| local_date_start_ms(today - Duration::days((d.max(1) as i64) - 1)))
+        .map(|d| local_date_start_ms(today - Duration::days((d.clamp(1, 3650) as i64) - 1)))
         .unwrap_or(0);
 
     #[derive(Default)]
@@ -1381,67 +1384,26 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
             since
         };
 
-        let mut key_stmt = conn
-            .prepare(
-                "SELECT expected, MAX(finger), COUNT(*),
-                        SUM(CASE WHEN correct = 0 THEN 1 ELSE 0 END),
-                        SUM(CASE WHEN correct = 1 AND was_corrected = 0 THEN 1 ELSE 0 END),
-                        AVG(CASE WHEN correct = 1 AND was_corrected = 0 AND latency_ms BETWEEN 15 AND 2000 THEN latency_ms ELSE NULL END)
-                 FROM keystrokes
-                 WHERE ts >= ?1
-                 GROUP BY expected
-                 ORDER BY COUNT(*) DESC",
-            )
-            .map_err(|e| e.to_string())?;
-        let key_rows = key_stmt
-            .query_map(params![effective_since], |r| {
-                let key: String = r.get(0)?;
-                let raw_finger: String = r.get(1)?;
-                let finger = if raw_finger.is_empty() {
-                    key.chars()
-                        .next()
-                        .and_then(ansi_key_info)
-                        .map(|(_, _, f)| f.to_string())
-                        .unwrap_or_default()
-                } else {
-                    raw_finger
-                };
-                let count: i64 = r.get(2)?;
-                let err: i64 = r.get(3)?;
-                let first_try: i64 = r.get(4)?;
-                let lat: Option<f64> = r.get(5)?;
-                Ok(KeyStat {
-                    key,
-                    finger,
-                    count,
-                    error_count: err,
-                    error_rate: if count > 0 {
-                        err as f64 / count as f64
-                    } else {
-                        0.0
-                    },
-                    first_try_rate: if count > 0 {
-                        first_try as f64 / count as f64
-                    } else {
-                        1.0
-                    },
-                    avg_latency_ms: lat.unwrap_or(0.0).round(),
-                    p50_latency_ms: 0.0,
-                    p90_latency_ms: 0.0,
-                    relative_latency_ratio: 0.0,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-        keys = key_rows.flatten().collect();
-
-        // Collect clean correct IKI latency samples + error confusion pairs over the aligned window
+        // Single-pass scan over the aligned keystrokes window (replaces 4 separate 60k-row queries).
         {
+            #[derive(Default)]
+            struct KeyAcc {
+                count: i64,
+                errors: i64,
+                first_try: i64,
+                lat_sum: i64,
+                lat_count: i64,
+                max_finger: String,
+            }
+            let mut key_acc: HashMap<String, KeyAcc> = HashMap::new();
+            let mut sc_map: HashMap<String, (i64, i64, i64)> = HashMap::new();
+            let mut f_counts: HashMap<String, (i64, i64, i64, i64)> = HashMap::new();
+
             let mut s_stmt = conn
                 .prepare(
-                    "SELECT session_id, ts, expected, actual, correct, was_corrected, finger, possible_shift_miss, latency_ms
+                    "SELECT session_id, ts, expected, actual, correct, was_corrected, finger, shift_finger, possible_shift_miss, latency_ms
                      FROM keystrokes
-                     WHERE ts >= ?1
-                     ORDER BY ts DESC",
+                     WHERE ts >= ?1",
                 )
                 .map_err(|e| e.to_string())?;
             let s_rows = s_stmt
@@ -1454,17 +1416,62 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
                         r.get::<_, i64>(4)?,
                         r.get::<_, i64>(5)?,
                         r.get::<_, String>(6)?,
-                        r.get::<_, i64>(7)?,
+                        r.get::<_, Option<String>>(7)?,
                         r.get::<_, i64>(8)?,
+                        r.get::<_, i64>(9)?,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
-            for (sid, ts, exp, act, correct, was_corrected, finger, shift_miss, lat) in
+            for (sid, ts, exp, act, correct, was_corrected, finger, shift_finger, shift_miss, lat) in
                 s_rows.flatten()
             {
-                let is_clean_iki = correct == 1
-                    && was_corrected == 0
-                    && (MIN_CLEAN_IKI_MS..=MAX_CLEAN_IKI_MS).contains(&lat);
+                let is_err = correct == 0;
+                let is_first_try = correct == 1 && was_corrected == 0;
+                let is_clean_iki = is_first_try && (MIN_CLEAN_IKI_MS..=MAX_CLEAN_IKI_MS).contains(&lat);
+
+                let ka = key_acc.entry(exp.clone()).or_default();
+                ka.count += 1;
+                if is_err {
+                    ka.errors += 1;
+                }
+                if is_first_try {
+                    ka.first_try += 1;
+                }
+                if is_clean_iki {
+                    ka.lat_sum += lat;
+                    ka.lat_count += 1;
+                }
+                if finger > ka.max_finger {
+                    ka.max_finger = finger.clone();
+                }
+
+                // 10-finger main bars: ALWAYS attributed to base target finger
+                total_f_cnt += 1;
+                if is_err {
+                    total_f_err += 1;
+                }
+                let fa = f_counts.entry(finger.clone()).or_default();
+                fa.0 += 1;
+                if is_err {
+                    fa.1 += 1;
+                }
+                if is_clean_iki {
+                    fa.2 += lat;
+                    fa.3 += 1;
+                }
+
+                // Separate Shift combo breakdown
+                if let Some(sf) = shift_finger {
+                    let sc = sc_map.entry(sf).or_default();
+                    sc.0 += 1;
+                    if is_err {
+                        sc.1 += 1;
+                    }
+                    if shift_miss == 1 {
+                        sc.2 += 1;
+                    }
+                }
+
                 if is_clean_iki {
                     let lf = lat as f64;
                     global_lats.push(lf);
@@ -1472,7 +1479,7 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
                     finger_lats.entry(finger.clone()).or_default().push(lf);
                     session_samples.entry(sid).or_default().push((ts, lat));
                 }
-                if correct == 0 && !exp.is_empty() && !act.is_empty() && exp != act {
+                if is_err && !exp.is_empty() && !act.is_empty() && exp != act {
                     let entry = confusion_counts
                         .entry((exp, act))
                         .or_insert_with(|| (0, 0, finger));
@@ -1482,61 +1489,70 @@ pub fn get_finger_key_stats(db: &AppDb, range_days: Option<u32>) -> Result<Finge
                     }
                 }
             }
-        }
 
-        // 10-finger main bars: ALWAYS attributed to base target finger
-        {
-            let mut f_stmt = conn
-                .prepare(
-                    "SELECT finger, COUNT(*),
-                            SUM(CASE WHEN correct = 0 THEN 1 ELSE 0 END),
-                            AVG(CASE WHEN correct = 1 AND was_corrected = 0 AND latency_ms BETWEEN 15 AND 2000 THEN latency_ms ELSE NULL END)
-                     FROM keystrokes
-                     WHERE ts >= ?1
-                     GROUP BY finger",
-                )
-                .map_err(|e| e.to_string())?;
-            let f_rows = f_stmt
-                .query_map(params![effective_since], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
-                    ))
+            keys = key_acc
+                .into_iter()
+                .map(|(key, ka)| {
+                    let finger = if ka.max_finger.is_empty() {
+                        key.chars()
+                            .next()
+                            .and_then(ansi_key_info)
+                            .map(|(_, _, f)| f.to_string())
+                            .unwrap_or_default()
+                    } else {
+                        ka.max_finger
+                    };
+                    let avg_lat = if ka.lat_count > 0 {
+                        (ka.lat_sum as f64 / ka.lat_count as f64).round()
+                    } else {
+                        0.0
+                    };
+                    KeyStat {
+                        key,
+                        finger,
+                        count: ka.count,
+                        error_count: ka.errors,
+                        error_rate: if ka.count > 0 {
+                            ka.errors as f64 / ka.count as f64
+                        } else {
+                            0.0
+                        },
+                        first_try_rate: if ka.count > 0 {
+                            ka.first_try as f64 / ka.count as f64
+                        } else {
+                            1.0
+                        },
+                        avg_latency_ms: avg_lat,
+                        p50_latency_ms: 0.0,
+                        p90_latency_ms: 0.0,
+                        relative_latency_ratio: 0.0,
+                    }
                 })
-                .map_err(|e| e.to_string())?;
-            for row in f_rows.flatten() {
-                total_f_cnt += row.1;
-                total_f_err += row.2;
-                f_map.insert(row.0, (row.1, row.2, row.3));
+                .collect();
+            keys.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.key.cmp(&b.key)));
+
+            for (code, (cnt, err, lat_sum, lat_cnt)) in f_counts {
+                let avg_lat = if lat_cnt > 0 {
+                    lat_sum as f64 / lat_cnt as f64
+                } else {
+                    0.0
+                };
+                f_map.insert(code, (cnt, err, avg_lat));
             }
-        }
 
-        // Separate Shift combo breakdown
-        {
-            let mut sc_stmt = conn
-                .prepare(
-                    "SELECT shift_finger, COUNT(*),
-                            SUM(CASE WHEN correct = 0 THEN 1 ELSE 0 END),
-                            SUM(CASE WHEN possible_shift_miss = 1 THEN 1 ELSE 0 END)
-                     FROM keystrokes
-                     WHERE ts >= ?1 AND shift_finger IS NOT NULL
-                     GROUP BY shift_finger
-                     ORDER BY shift_finger ASC",
-                )
-                .map_err(|e| e.to_string())?;
-            let sc_rows = sc_stmt
-                .query_map(params![effective_since], |r| {
-                    Ok(ShiftComboStat {
-                        shift_finger: r.get(0)?,
-                        count: r.get(1)?,
-                        error_count: r.get(2)?,
-                        possible_shift_miss_count: r.get(3)?,
-                    })
+            let mut sc_vec: Vec<ShiftComboStat> = sc_map
+                .into_iter()
+                .map(|(shift_finger, (count, error_count, possible_shift_miss_count))| {
+                    ShiftComboStat {
+                        shift_finger,
+                        count,
+                        error_count,
+                        possible_shift_miss_count,
+                    }
                 })
-                .map_err(|e| e.to_string())?;
-            shift_combos = sc_rows.flatten().collect();
+                .collect();
+            sc_vec.sort_by(|a, b| a.shift_finger.cmp(&b.shift_finger));
+            shift_combos = sc_vec;
         }
 
         // Bigram stats:
@@ -1956,6 +1972,7 @@ fn query_sessions(
     offset: i64,
     source: Option<&str>,
     bank_id: Option<&str>,
+    include_consistency: bool,
 ) -> Result<Vec<SessionSummaryRow>, String> {
     let conn = db.lock_conn()?;
     // Filter out legacy 0-keystroke 0-line ghost rows without scanning the entire `lines` table first:
@@ -2057,43 +2074,41 @@ fn query_sessions(
         .flatten()
         .collect();
 
-    // Single batched query to attach consistency & IKI P50/P90 per returned session.
-    if !collected.is_empty() {
-        let placeholders = collected
-            .iter()
-            .map(|_| "?")
-            .collect::<Vec<_>>()
-            .join(",");
-        let ks_sql = format!(
-            "SELECT session_id, ts, latency_ms FROM keystrokes
-             WHERE session_id IN ({})
-               AND correct = 1 AND was_corrected = 0 AND latency_ms BETWEEN 15 AND 2000",
-            placeholders
-        );
-        if let Ok(mut ks_stmt) = conn.prepare(&ks_sql) {
-            let params_vec: Vec<&dyn rusqlite::ToSql> = collected
-                .iter()
-                .map(|s| &s.id as &dyn rusqlite::ToSql)
-                .collect();
-            let mut per_sess: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
-            if let Ok(rows) = ks_stmt.query_map(params_vec.as_slice(), |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            }) {
-                for (sid, ts, lat) in rows.flatten() {
-                    per_sess.entry(sid).or_default().push((ts, lat));
+    // Chunked queries (500 IDs/batch) avoid SQLite bind parameter limits on large exports.
+    if include_consistency && !collected.is_empty() {
+        let mut per_sess: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+        for chunk in collected.chunks(500) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let ks_sql = format!(
+                "SELECT session_id, ts, latency_ms FROM keystrokes
+                 WHERE session_id IN ({})
+                   AND correct = 1 AND was_corrected = 0 AND latency_ms BETWEEN 15 AND 2000",
+                placeholders
+            );
+            if let Ok(mut ks_stmt) = conn.prepare(&ks_sql) {
+                let params_vec: Vec<&dyn rusqlite::ToSql> = chunk
+                    .iter()
+                    .map(|s| &s.id as &dyn rusqlite::ToSql)
+                    .collect();
+                if let Ok(rows) = ks_stmt.query_map(params_vec.as_slice(), |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                }) {
+                    for (sid, ts, lat) in rows.flatten() {
+                        per_sess.entry(sid).or_default().push((ts, lat));
+                    }
                 }
             }
-            for s in &mut collected {
-                if let Some(samples) = per_sess.get(&s.id) {
-                    let (cons, p50, p90) = compute_session_consistency(samples);
-                    s.consistency = cons;
-                    s.iki_p50_ms = p50;
-                    s.iki_p90_ms = p90;
-                }
+        }
+        for s in &mut collected {
+            if let Some(samples) = per_sess.get(&s.id) {
+                let (cons, p50, p90) = compute_session_consistency(samples);
+                s.consistency = cons;
+                s.iki_p50_ms = p50;
+                s.iki_p90_ms = p90;
             }
         }
     }
@@ -2107,7 +2122,14 @@ pub fn get_sessions(
     source: Option<&str>,
     bank_id: Option<&str>,
 ) -> Result<Vec<SessionSummaryRow>, String> {
-    query_sessions(db, Some(limit.clamp(0, 200)), offset.max(0), source, bank_id)
+    query_sessions(
+        db,
+        Some(limit.clamp(0, 200)),
+        offset.max(0),
+        source,
+        bank_id,
+        true,
+    )
 }
 
 pub fn get_session_detail(db: &AppDb, session_id: &str) -> Result<Vec<LineDetailRow>, String> {
@@ -2127,14 +2149,12 @@ pub fn get_session_detail(db: &AppDb, session_id: &str) -> Result<Vec<LineDetail
             let char_count: i64 = r.get(4)?;
             let corrected: i64 = r.get(7)?;
             let duration_ms: i64 = r.get(9)?;
-            let stored_cpm: f64 = r.get(10)?;
-            let stored_wpm: f64 = r.get(11)?;
-            let eff_chars = effective_chars(char_count);
-            let (cpm, wpm) = if eff_chars > 0 && duration_ms >= 200 {
+            let (cpm, wpm) = if char_count <= 0 || duration_ms < 200 {
+                (0.0, 0.0)
+            } else {
+                let eff_chars = effective_chars(char_count);
                 let c = ((eff_chars as f64) * 60000.0 / (duration_ms as f64) * 10.0).round() / 10.0;
                 (c, (c / 5.0 * 10.0).round() / 10.0)
-            } else {
-                (stored_cpm, stored_wpm)
             };
             Ok(LineDetailRow {
                 id: r.get(0)?,
@@ -2170,8 +2190,9 @@ fn csv_quote(val: &str) -> String {
 }
 
 pub fn export_data(db: &AppDb, format: &str) -> Result<String, String> {
-    let sessions = query_sessions(db, None, 0, None, None)?;
-    if format.eq_ignore_ascii_case("csv") {
+    let is_csv = format.eq_ignore_ascii_case("csv");
+    let sessions = query_sessions(db, None, 0, None, None, !is_csv)?;
+    if is_csv {
         let mut out = String::from("id,started_at,bank_id,bank_name,duration_ms,total_chars,total_keystrokes,error_count,corrected_count,avg_cpm,avg_wpm,accuracy,keystroke_accuracy\n");
         for s in sessions {
             out.push_str(&format!(
@@ -2718,8 +2739,8 @@ mod tests {
         )
         .unwrap();
         let ov = get_overview(&db, 7).unwrap();
-        // Fewer than 5 hits -> weak finger/key prescription not falsely triggered on 1 sample
-        assert_eq!(ov.prescription[0].target_bank_id, None);
+        // Fewer than 5 hits -> weak finger/key prescription falls back to auto 7-stage
+        assert_eq!(ov.prescription[0].target_bank_id.as_deref(), Some("__auto__"));
         // Fewer than 3 lines -> weak bank falls back to mixed-all
         assert_eq!(ov.prescription[2].target_bank_id.as_deref(), Some("mixed-all"));
     }
@@ -3044,5 +3065,91 @@ mod tests {
             (sess.keystroke_accuracy - expected_sess["keystrokeAccuracy"].as_f64().unwrap()).abs()
                 < 1e-6
         );
+    }
+
+    #[test]
+    fn large_range_days_clamps_without_panic_and_detail_zeros_short_lines() {
+        let db = AppDb::open_memory().unwrap();
+        let ov = get_overview(&db, u32::MAX).unwrap();
+        assert_eq!(ov.trend_series.len(), 365);
+        assert!(get_finger_key_stats(&db, Some(u32::MAX)).is_ok());
+
+        let now = Local::now().timestamp_millis();
+        let mut events = Vec::new();
+        // Exclude weak-drill and dynamic confusion banks from weak_bank_opt
+        for bid in ["weak-drill", "confusion-o-p", "confusion:o:p"] {
+            for i in 0..3 {
+                events.push(serde_json::json!({
+                    "id": format!("ex-{}-{}", bid, i), "ts": now - 1000 - i * 100,
+                    "sessionId": "s-ex", "epoch": 0, "type": "line_complete",
+                    "bankId": bid, "lineId": format!("ex-{}-{}", bid, i),
+                    "promptText": "op", "targetText": "op", "charCount": 20, "hanziCount": 0,
+                    "totalKeystrokes": 30, "errorCount": 15, "correctedCount": 15,
+                    "durationMs": 4000, "cpm": 300.0, "wpm": 60.0,
+                    "accuracy": 0.25, "keystrokeAccuracy": 0.5
+                }));
+            }
+        }
+        // Short line with stale nonzero stored cpm/wpm must return (0.0, 0.0)
+        events.push(serde_json::json!({
+            "id": "short-stale", "ts": now - 500, "sessionId": "s-short", "epoch": 0,
+            "type": "line_complete", "bankId": "en-common", "lineId": "short-stale",
+            "promptText": "ab", "targetText": "ab", "charCount": 2, "hanziCount": 0,
+            "totalKeystrokes": 2, "errorCount": 0, "correctedCount": 0,
+            "durationMs": 100, "cpm": 999.0, "wpm": 199.8,
+            "accuracy": 1.0, "keystrokeAccuracy": 1.0
+        }));
+        ingest_events_batch(&db, &events).unwrap();
+
+        let ov2 = get_overview(&db, 7).unwrap();
+        assert_eq!(ov2.prescription[2].target_bank_id.as_deref(), Some("mixed-all"));
+
+        let detail = get_session_detail(&db, "s-short").unwrap();
+        assert_eq!(detail.len(), 1);
+        assert_eq!(detail[0].cpm, 0.0);
+        assert_eq!(detail[0].wpm, 0.0);
+    }
+
+    #[test]
+    fn chunked_consistency_query_handles_over_500_sessions() {
+        let db = AppDb::open_memory().unwrap();
+        let base_ts = 1_700_000_000_000i64;
+        let mut batch = Vec::with_capacity(550 * 2);
+        for i in 0..550i64 {
+            let sid = format!("s-chunk-{}", i);
+            let ts = base_ts + i * 1_000;
+            batch.push(serde_json::json!({
+                "id": format!("ss-c-{}", i), "ts": ts, "sessionId": sid, "epoch": 0,
+                "type": "session_start", "bankId": "en-common", "bankName": "英文常用",
+                "languageId": "stealthtype-studio"
+            }));
+            batch.push(serde_json::json!({
+                "id": format!("se-c-{}", i), "ts": ts + 500, "sessionId": sid, "epoch": 0,
+                "type": "session_end", "durationMs": 500, "totalChars": 5, "totalKeystrokes": 5,
+                "errorCount": 0, "correctedCount": 0, "avgCpm": 600.0, "avgWpm": 120.0,
+                "accuracy": 1.0, "keystrokeAccuracy": 1.0
+            }));
+        }
+        // Attach 10 clean keystrokes to the 540th session so it sits in chunk 2
+        for k in 0..10i64 {
+            batch.push(serde_json::json!({
+                "id": format!("ks-c-540-{}", k), "ts": base_ts + 540 * 1_000 + k * 50,
+                "sessionId": "s-chunk-540", "epoch": 0, "type": "keystroke",
+                "bankId": "en-common", "lineId": "l-540", "idx": k,
+                "expected": "a", "actual": "a", "correct": true, "wasCorrected": false,
+                "finger": "左1", "shiftFinger": null, "possibleShiftMiss": false, "latencyMs": 200
+            }));
+        }
+        ingest_events_batch(&db, &batch).unwrap();
+
+        let json_str = export_data(&db, "json").unwrap();
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(parsed.len(), 550);
+        let s540 = parsed.iter().find(|s| s["id"] == "s-chunk-540").unwrap();
+        assert_eq!(s540["consistency"].as_f64(), Some(100.0));
+        assert_eq!(s540["ikiP50Ms"].as_f64(), Some(200.0));
+
+        let csv_str = export_data(&db, "csv").unwrap();
+        assert_eq!(csv_str.lines().count() - 1, 550);
     }
 }

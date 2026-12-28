@@ -83,6 +83,33 @@ const fn consumable(
     }
 }
 
+const fn kit(
+    id: &'static str,
+    rarity: &'static str,
+    name: &'static str,
+    description: &'static str,
+    cost_coins: i64,
+    badge_text: Option<&'static str>,
+    sort_order: i32,
+) -> RewardCatalogEntry {
+    RewardCatalogEntry {
+        id,
+        category: "consumable",
+        rarity,
+        name,
+        description,
+        cost_coins,
+        preview_token: id,
+        repeatable: false,
+        unlock_requirement: None,
+        series_tag: Some("utility"),
+        badge_text,
+        sort_order,
+        is_limited: false,
+        is_active: true,
+    }
+}
+
 /// 60 effects, 60 keyboards, 14 hand materials, 14 desks, 24 sounds, 12 frames, 4 consumables.
 pub static REWARD_CATALOG: [RewardCatalogEntry; 188] = [
     // ==================== key_effect (30) ====================
@@ -262,38 +289,76 @@ pub static REWARD_CATALOG: [RewardCatalogEntry; 188] = [
     item("eclipse", "key_effect", "legendary", "日全食", "暗月掠过日轮，接触点爆出星芒", 1930, "atelier", Some("新品"), 77, false),
     item("orrery", "key_effect", "legendary", "行星仪", "三重交叉轨道托起不同速度的行星", 2100, "atelier", Some("新品"), 78, false),
     item("mandala", "key_effect", "legendary", "万花镜", "八组菱形镜片反向旋开，嵌套成花窗", 2400, "atelier", Some("新品"), 79, false),
-    item("felt", "sound_pack", "common", "毡垫木槌", "软毡吞掉高频，松键只留轻擦声", 0, "atelier", Some("新品"), 271, false),
-    item("sand", "sound_pack", "common", "雪地脚步", "细碎冰粒在脚下压实，抬脚时松散回落", 260, "atelier", Some("新品"), 272, false),
-    item("paper", "sound_pack", "common", "纸页翻角", "短促折纸脆响，松开后纸页沙沙掠过", 320, "atelier", Some("新品"), 273, false),
-    item("camera_snap", "sound_pack", "rare", "胶片快门", "双帘先后落下，回车带有过片棘轮声", 450, "atelier", Some("新品"), 274, false),
-    item("soda", "sound_pack", "rare", "汽水开盖", "低压爆破接一小段泄气嘶声", 500, "atelier", Some("新品"), 275, false),
-    item("paw_pad", "sound_pack", "rare", "猫爪软糖", "肉垫闷扑与橡胶上滑啾声，空格低声弹跳", 560, "atelier", Some("新品"), 276, false),
-    item("spring", "sound_pack", "rare", "弹簧玩具", "俯冲的金属弹簧颤音，松开反向弹起", 690, "atelier", Some("新品"), 277, false),
-    item("arcade", "sound_pack", "epic", "像素投币", "方波逐阶跳升，退格倒放，回车多一级", 790, "atelier", Some("新品"), 278, false),
-    item("sonar", "sound_pack", "epic", "潜艇声呐", "水下敲击和短促延迟回声，空格更深沉", 860, "atelier", Some("新品"), 279, false),
-    item("porcelain_tap", "sound_pack", "epic", "茶盏碰瓷", "瓷面多重泛音轻撞，带一声短促杯沿回碰", 960, "atelier", Some("新品"), 280, false),
-    item("clockwork", "sound_pack", "epic", "怀表擒纵", "左右字母区交替滴答，空格上弦，回车落锁", 1150, "atelier", Some("新品"), 281, false),
-    item("teleport", "sound_pack", "legendary", "量子跃迁", "双声束交叉扫频，连打时拉开音束间距", 1580, "atelier", Some("新品"), 282, false),
-    item("linen", "hand_material", "rare", "斜纹亚麻", "双向交织的纤维沿指节铺开，保留柔和漫反射", 380, "atelier", Some("新品"), 371, false),
-    item("topo", "hand_material", "rare", "地貌测绘", "等高线顺手背起伏，提示指尖亮起橙色", 540, "atelier", Some("新品"), 372, false),
-    item("kintsugi", "hand_material", "epic", "金缮青瓷", "细金裂纹沿不规则瓷片边缘交错", 760, "atelier", Some("新品"), 373, false),
-    item("scan", "hand_material", "epic", "扫描投影", "半透明扫描线与高亮侧缘勾勒出掌骨轮廓", 890, "atelier", Some("新品"), 374, false),
-    item("lapis", "hand_material", "epic", "星砂琉璃", "深色玻璃内部撒入疏密不一的金色矿砂", 1150, "atelier", Some("新品"), 375, false),
-    item("carbon", "hand_material", "epic", "赛车碳纤", "斜向编织的纤维束交替反光，指尖亮起红线", 1300, "atelier", Some("新品"), 376, false),
-    item("opal", "hand_material", "legendary", "欧泊偏光", "珠母层随手势与法线偏转，从紫蓝流向蜜桃金", 1900, "atelier", Some("新品"), 377, false),
-    item("dunes", "desk_theme", "common", "风积沙丘", "风刻等高线沿两侧沙脊蜿蜒", 300, "atelier", Some("新品"), 482, false),
-    item("tracks", "desk_theme", "rare", "环形赛道", "弯道切入两角，内圈点缀斑马路肩", 400, "atelier", Some("新品"), 483, false),
-    item("window", "desk_theme", "rare", "雨夜列车", "车窗水痕斜落在远处的城市灯影前", 560, "atelier", Some("新品"), 484, false),
-    item("bamboo_desk", "desk_theme", "rare", "竹影窗棂", "竹节与成簇尖叶探入两侧窗格", 630, "atelier", Some("新品"), 485, false),
-    item("starmap", "desk_theme", "epic", "南天星图", "星轨与星座连线铺开一张夜航图", 820, "atelier", Some("新品"), 486, false),
-    item("waves", "desk_theme", "epic", "青海波", "靛蓝叠扇如海浪层层相扣", 970, "atelier", Some("新品"), 487, false),
-    item("mountains", "desk_theme", "epic", "远山日出", "霞日穿过重峦，近处松林沿山脊展开", 1350, "atelier", Some("新品"), 488, false),
+    item("felt", "sound_pack", "common", "毡垫木槌", "软毡吞掉高频，松键只留轻擦声", 0, "atelier", Some("新品"), 482, false),
+    item("sand", "sound_pack", "common", "雪地脚步", "细碎冰粒在脚下压实，抬脚时松散回落", 260, "atelier", Some("新品"), 483, false),
+    item("paper", "sound_pack", "common", "纸页翻角", "短促折纸脆响，松开后纸页沙沙掠过", 320, "atelier", Some("新品"), 484, false),
+    item("camera_snap", "sound_pack", "rare", "胶片快门", "双帘先后落下，回车带有过片棘轮声", 450, "atelier", Some("新品"), 485, false),
+    item("soda", "sound_pack", "rare", "汽水开盖", "低压爆破接一小段泄气嘶声", 500, "atelier", Some("新品"), 486, false),
+    item("paw_pad", "sound_pack", "rare", "猫爪软糖", "肉垫闷扑与橡胶上滑啾声，空格低声弹跳", 560, "atelier", Some("新品"), 487, false),
+    item("spring", "sound_pack", "rare", "弹簧玩具", "俯冲的金属弹簧颤音，松开反向弹起", 690, "atelier", Some("新品"), 488, false),
+    item("arcade", "sound_pack", "epic", "像素投币", "方波逐阶跳升，退格倒放，回车多一级", 790, "atelier", Some("新品"), 489, false),
+    item("sonar", "sound_pack", "epic", "潜艇声呐", "水下敲击和短促延迟回声，空格更深沉", 860, "atelier", Some("新品"), 490, false),
+    item("porcelain_tap", "sound_pack", "epic", "茶盏碰瓷", "瓷面多重泛音轻撞，带一声短促杯沿回碰", 960, "atelier", Some("新品"), 491, false),
+    item("clockwork", "sound_pack", "epic", "怀表擒纵", "左右字母区交替滴答，空格上弦，回车落锁", 1150, "atelier", Some("新品"), 492, false),
+    item("teleport", "sound_pack", "legendary", "量子跃迁", "双声束交叉扫频，连打时拉开音束间距", 1580, "atelier", Some("新品"), 493, false),
+    item("linen", "hand_material", "rare", "斜纹亚麻", "双向交织的纤维沿指节铺开，保留柔和漫反射", 380, "atelier", Some("新品"), 271, false),
+    item("topo", "hand_material", "rare", "地貌测绘", "等高线顺手背起伏，提示指尖亮起橙色", 540, "atelier", Some("新品"), 272, false),
+    item("kintsugi", "hand_material", "epic", "金缮青瓷", "细金裂纹沿不规则瓷片边缘交错", 760, "atelier", Some("新品"), 273, false),
+    item("scan", "hand_material", "epic", "扫描投影", "半透明扫描线与高亮侧缘勾勒出掌骨轮廓", 890, "atelier", Some("新品"), 274, false),
+    item("lapis", "hand_material", "epic", "星砂琉璃", "深色玻璃内部撒入疏密不一的金色矿砂", 1150, "atelier", Some("新品"), 275, false),
+    item("carbon", "hand_material", "epic", "赛车碳纤", "斜向编织的纤维束交替反光，指尖亮起红线", 1300, "atelier", Some("新品"), 276, false),
+    item("opal", "hand_material", "legendary", "欧泊偏光", "珠母层随手势与法线偏转，从紫蓝流向蜜桃金", 1900, "atelier", Some("新品"), 277, false),
+    item("dunes", "desk_theme", "common", "风积沙丘", "风刻等高线沿两侧沙脊蜿蜒", 300, "atelier", Some("新品"), 371, false),
+    item("tracks", "desk_theme", "rare", "环形赛道", "弯道切入两角，内圈点缀斑马路肩", 400, "atelier", Some("新品"), 372, false),
+    item("window", "desk_theme", "rare", "雨夜列车", "车窗水痕斜落在远处的城市灯影前", 560, "atelier", Some("新品"), 373, false),
+    item("bamboo_desk", "desk_theme", "rare", "竹影窗棂", "竹节与成簇尖叶探入两侧窗格", 630, "atelier", Some("新品"), 374, false),
+    item("starmap", "desk_theme", "epic", "南天星图", "星轨与星座连线铺开一张夜航图", 820, "atelier", Some("新品"), 375, false),
+    item("waves", "desk_theme", "epic", "青海波", "靛蓝叠扇如海浪层层相扣", 970, "atelier", Some("新品"), 376, false),
+    item("mountains", "desk_theme", "epic", "远山日出", "霞日穿过重峦，近处松林沿山脊展开", 1350, "atelier", Some("新品"), 377, false),
     item("laurel", "rank_frame", "rare", "月桂桂冠", "双枝向上合拢，叶脉依次闪动", 540, "atelier", Some("新品"), 561, false),
     item("helm", "rank_frame", "rare", "远航舵轮", "八柄木舵缓缓转动，黄铜包边", 690, "atelier", Some("新品"), 562, false),
     item("lotus", "rank_frame", "epic", "莲华宝座", "内外两层莲瓣环绕徽记舒展", 910, "atelier", Some("新品"), 563, false),
     item("gear", "rank_frame", "epic", "精工擒纵", "十二齿黄铜轮与铆钉圈反向旋转", 1160, "atelier", Some("新品"), 564, false),
     item("bat", "rank_frame", "legendary", "夜巡蝠翼", "骨翼伸展，尖钩膜翼轻轻拍动", 1520, "atelier", Some("新品"), 565, false),
     item("chronos", "rank_frame", "legendary", "星辰时计", "罗马刻度与长短指针环绕段位盘", 2120, "atelier", Some("新品"), 566, false),
-    consumable("field_kit", "rare", "拟音采集券", "一次解锁雪地脚步和纸页翻角，已拥有任一款时不可兑换", 460, Some("新品"), 630),
-    consumable("voyage_kit", "legendary", "夜航布景券", "一次解锁南天星图和土星过境，已拥有任一款时不可兑换", 1680, Some("新品"), 631),
+    kit("field_kit", "rare", "拟音采集券", "一次解锁雪地脚步和纸页翻角，已拥有任一款时不可兑换", 460, Some("新品"), 630),
+    kit("voyage_kit", "legendary", "夜航布景券", "一次解锁南天星图和土星过境，已拥有任一款时不可兑换", 1680, Some("新品"), 631),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_sort_orders_are_category_grouped_and_kits_not_repeatable() {
+        for entry in &REWARD_CATALOG {
+            match entry.category {
+                "key_effect" => assert!((10..=99).contains(&entry.sort_order), "{}={}", entry.id, entry.sort_order),
+                "keyboard_style" => assert!((100..=199).contains(&entry.sort_order), "{}={}", entry.id, entry.sort_order),
+                "hand_material" => assert!((200..=299).contains(&entry.sort_order), "{}={}", entry.id, entry.sort_order),
+                "desk_theme" => assert!((300..=399).contains(&entry.sort_order), "{}={}", entry.id, entry.sort_order),
+                "sound_pack" => assert!((400..=499).contains(&entry.sort_order), "{}={}", entry.id, entry.sort_order),
+                "rank_frame" => assert!((500..=599).contains(&entry.sort_order), "{}={}", entry.id, entry.sort_order),
+                "consumable" => assert!((600..=699).contains(&entry.sort_order), "{}={}", entry.id, entry.sort_order),
+                other => panic!("unexpected category {}", other),
+            }
+        }
+        let max_starter_sound = REWARD_CATALOG
+            .iter()
+            .filter(|e| e.category == "sound_pack" && e.series_tag == Some("starter") || (e.category == "sound_pack" && e.id == "bamboo"))
+            .map(|e| e.sort_order)
+            .max()
+            .unwrap();
+        for entry in REWARD_CATALOG.iter().filter(|e| e.category == "sound_pack" && e.series_tag == Some("atelier")) {
+            assert!(entry.sort_order > max_starter_sound, "{} must sort after starter sounds", entry.id);
+        }
+        for kit_id in ["field_kit", "voyage_kit"] {
+            let entry = REWARD_CATALOG.iter().find(|e| e.id == kit_id).unwrap();
+            assert!(!entry.repeatable, "{} must not be repeatable", kit_id);
+        }
+        for shield_id in ["streak_shield", "streak_shield_bundle"] {
+            let entry = REWARD_CATALOG.iter().find(|e| e.id == shield_id).unwrap();
+            assert!(entry.repeatable, "{} must remain repeatable", shield_id);
+        }
+    }
+}

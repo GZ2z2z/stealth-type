@@ -644,6 +644,10 @@ fn scan_custom_fingerprint(data_dir: &Path) -> CustomFingerprint {
     fp
 }
 
+fn is_reserved_bank_id(id: &str) -> bool {
+    matches!(id, "weak-drill" | "__auto__" | "full-benchmark") || pools::pool_spec(id).is_some()
+}
+
 fn load_custom_banks_cached(data_dir: &Path) -> (Vec<Arc<WordbankData>>, CustomFingerprint) {
     static CUSTOM_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedCustomBanks>>> = OnceLock::new();
     let cache_mutex = CUSTOM_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -680,13 +684,14 @@ fn load_custom_banks_cached(data_dir: &Path) -> (Vec<Arc<WordbankData>>, CustomF
             }
         };
         match parse_wordbank_json(&raw) {
-            Some(bank) if bank.id != "weak-drill" => {
+            Some(bank) if !is_reserved_bank_id(&bank.id) => {
                 banks.push(Arc::new(bank));
             }
-            Some(_) => {
+            Some(bank) => {
                 eprintln!(
-                    "[StealthType] skipping custom wordbank {}: reserved id 'weak-drill'",
-                    path.display()
+                    "[StealthType] skipping custom wordbank {}: reserved id '{}'",
+                    path.display(),
+                    bank.id
                 );
             }
             None => {
@@ -836,16 +841,46 @@ fn analyze_weaknesses_from_db(db: &AppDb, source_banks: &[&WordbankData]) -> Wea
     let mut missed_words: HashMap<String, f64> = HashMap::new();
     let mut missed_targets: HashMap<String, f64> = HashMap::new();
 
+    let is_occurrence_complete = |done: &ActiveWordOccurrence| -> bool {
+        if done.is_zh {
+            let mut has_known = false;
+            if let Some(keys) = bank_zh_keys.get(done.token.as_str()) {
+                has_known = true;
+                if keys.iter().any(|&k| k == done.consumed_expected) {
+                    return true;
+                }
+            }
+            if let Some(entry) = zh_lookup_map().get(done.token.as_str()) {
+                has_known = true;
+                if entry.2 == done.consumed_expected {
+                    return true;
+                }
+            }
+            if has_known {
+                false
+            } else {
+                done.consumed_expected.chars().count() >= done.token_char_len
+            }
+        } else if done.start_idx >= 0 && done.max_idx >= done.start_idx {
+            ((done.max_idx - done.start_idx + 1) as usize) >= done.token_char_len
+        } else {
+            done.consumed_expected.chars().count() >= done.token_char_len
+        }
+    };
+
     let flush_occurrence =
         |occ: Option<ActiveWordOccurrence>, srs: &mut HashMap<String, WordSrsState>| {
             if let Some(done) = occ {
-                let rec = srs.entry(done.token).or_default();
                 if done.had_error_or_correction {
+                    let rec = srs.entry(done.token).or_default();
                     rec.ever_missed = true;
                     rec.miss_count += 1;
                     rec.clean_streak = 0;
-                } else if rec.ever_missed {
-                    rec.clean_streak += 1;
+                } else if is_occurrence_complete(&done) {
+                    let rec = srs.entry(done.token).or_default();
+                    if rec.ever_missed {
+                        rec.clean_streak += 1;
+                    }
                 }
             }
         };
@@ -1871,7 +1906,8 @@ pub fn import_custom_wordbank(
                 items.push(serde_json::json!({ "tokens": chunk }));
             }
         } else {
-            let prepared = cap_leading_spaces(&normalized, 4);
+            let mapped: String = normalized.chars().map(map_zh_punct).collect();
+            let prepared = cap_leading_spaces(&mapped, 4);
             if prepared.trim().chars().count() < 2 {
                 continue;
             }
@@ -1879,7 +1915,7 @@ pub fn import_custom_wordbank(
                 if items.len() >= 500 {
                     break;
                 }
-                if chunk.trim().chars().count() >= 2 && chunk.is_ascii() {
+                if chunk.trim().chars().count() >= 2 && is_ascii_printable(&chunk) {
                     items.push(serde_json::json!({ "text": chunk }));
                 }
             }
@@ -1937,11 +1973,11 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
     let (banks_map, custom_fp) = load_static_banks_map(data_dir);
     let (weak_bank, weak_desc) = get_or_build_weak_drill(db, data_dir, &banks_map, &custom_fp);
     let mut metas = Vec::with_capacity(banks_map.len() + crate::pools::POOL_BANK_SPECS.len() + 2);
-    let mut seen = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
 
     for id in BANK_ORDER {
         if id == "weak-drill" {
-            seen.insert(id);
+            seen.insert(id.to_string());
             metas.push(WordbankMeta {
                 id: weak_bank.id.clone(),
                 name: weak_bank.name.clone(),
@@ -1952,7 +1988,7 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
                 has_gloss: Some(false),
             });
         } else if let Some(bank) = banks_map.get(id) {
-            seen.insert(id);
+            seen.insert(id.to_string());
             metas.push(WordbankMeta {
                 id: bank.id.clone(),
                 name: bank.name.clone(),
@@ -1969,7 +2005,7 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
     }
 
     // Dynamic full-benchmark entry
-    seen.insert("full-benchmark");
+    seen.insert("full-benchmark".to_string());
     metas.push(WordbankMeta {
         id: "full-benchmark".to_string(),
         name: "全面测试".to_string(),
@@ -1982,7 +2018,7 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
 
     // Dual-engine compressed pools (118,822+ entries)
     for meta in crate::pools::list_pool_metas() {
-        if !seen.contains(meta.id.as_str()) {
+        if seen.insert(meta.id.clone()) {
             metas.push(meta);
         }
     }
@@ -1990,7 +2026,7 @@ pub fn list_wordbanks(db: &AppDb, data_dir: &Path) -> Vec<WordbankMeta> {
     let mut extras: Vec<&WordbankData> = banks_map
         .values()
         .map(|b| b.as_ref())
-        .filter(|b| !seen.contains(b.id.as_str()))
+        .filter(|b| !seen.contains(&b.id))
         .collect();
     extras.sort_by(|a, b| a.id.cmp(&b.id));
     for bank in extras {
@@ -2667,6 +2703,76 @@ mod tests {
             .iter()
             .filter(|t| t.kind == "zh")
             .all(|t| t.pinyin.as_deref().is_some_and(|p| !p.is_empty())));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_banks_reject_reserved_ids_and_import_validates_printable_ascii() {
+        let dir = temp_dir("reserved-and-ascii");
+        let wb_dir = dir.join("wordbanks");
+        fs::create_dir_all(&wb_dir).unwrap();
+        for reserved in ["weak-drill", "__auto__", "full-benchmark", "en-top-1k"] {
+            fs::write(
+                wb_dir.join(format!("{}.json", reserved)),
+                format!(
+                    r#"{{"id":"{}","name":"Spoof","mode":"en","items":[{{"text":"spoof text"}}]}}"#,
+                    reserved
+                ),
+            )
+            .unwrap();
+        }
+        let db = AppDb::open_memory().unwrap();
+        let metas = list_wordbanks(&db, &dir);
+        let ids: HashSet<&str> = metas.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids.len(), metas.len(), "no duplicate bank ids allowed");
+        assert!(!ids.contains("__auto__"));
+        let top1k = metas.iter().find(|m| m.id == "en-top-1k").unwrap();
+        assert_ne!(top1k.name, "Spoof");
+
+        // Non-Hanzi line with CJK punctuation maps cleanly, while ASCII control chars are rejected
+        let content = "100，200！\nbad\u{0007}control\nhello world";
+        let meta = import_custom_wordbank(&dir, "ascii-check", content, "en").unwrap();
+        let loaded = get_wordbank_items(&db, &dir, &meta.id).unwrap();
+        let targets: Vec<&str> = loaded.items.iter().map(|it| it.target_text.as_str()).collect();
+        assert!(targets.contains(&"100,200!"), "targets={:?}", targets);
+        assert!(targets.contains(&"hello world"), "targets={:?}", targets);
+        assert!(!targets.iter().any(|t| t.contains('\u{0007}')));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn partial_aborted_occurrence_does_not_increment_srs_clean_streak() {
+        let dir = temp_dir("srs-partial");
+        let db = AppDb::open_memory().unwrap();
+        let mut ts = 1_000i64;
+        let mut events = vec![json!({
+            "id": "p-err-0", "ts": ts, "sessionId": "s-p", "type": "keystroke",
+            "bankId": "en-words", "lineId": "l-miss", "idx": 0,
+            "expected": "f", "actual": "x", "correct": false, "wasCorrected": false,
+            "finger": "左4", "shiftFinger": null, "possibleShiftMiss": false,
+            "latencyMs": 120, "tokenText": "function", "sameFinger": false
+        })];
+        ts += 100;
+        // 3 aborted attempts typing only "fun" (3/8 chars) must NOT graduate "function"
+        for att in 0..3 {
+            for (idx, ch) in "fun".chars().enumerate() {
+                events.push(json!({
+                    "id": format!("p-ab-{}-{}", att, idx), "ts": ts, "sessionId": "s-p",
+                    "type": "keystroke", "bankId": "en-words", "lineId": format!("l-ab-{}", att),
+                    "idx": idx as i64, "expected": ch.to_string(), "actual": ch.to_string(),
+                    "correct": true, "wasCorrected": false, "finger": "左4",
+                    "shiftFinger": null, "possibleShiftMiss": false,
+                    "latencyMs": 120, "tokenText": "function", "sameFinger": false
+                }));
+                ts += 100;
+            }
+        }
+        ingest_local_events_batch(&db, &dir, &events).unwrap();
+        let (banks_map, _) = load_static_banks_map(&dir);
+        let source_banks = ordered_static_banks(&banks_map);
+        let prof = analyze_weaknesses_from_db(&db, &source_banks);
+        assert!(prof.missed_words.contains_key("function"));
+        assert!(!prof.summary_text.contains("已毕业"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,15 +1,13 @@
 use crate::db::AppDb;
+use crate::mini_http::{BodyError, Header, HttpServer, Response};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
-use tiny_http::{Header, Method, Response, Server, StatusCode};
 use uuid::Uuid;
 
 pub const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -65,7 +63,15 @@ fn s(v: &Value, key: &str) -> String {
 }
 
 fn i(v: &Value, key: &str) -> i64 {
-    v.get(key).and_then(|x| x.as_i64()).unwrap_or(0)
+    v.get(key)
+        .and_then(|x| {
+            x.as_i64().or_else(|| {
+                x.as_f64()
+                    .filter(|n| n.is_finite())
+                    .map(|n| n.round() as i64)
+            })
+        })
+        .unwrap_or(0)
 }
 
 fn f(v: &Value, key: &str) -> f64 {
@@ -205,8 +211,14 @@ fn ingest_events_in_tx(
     };
 
     for (idx_in_batch, ev) in raw_events.iter().enumerate() {
-        let ev_epoch = ev.get("epoch").and_then(|x| x.as_u64()).unwrap_or(0);
-        if ev_epoch < current_epoch {
+        let ev_epoch = match ev.get("epoch") {
+            None | Some(Value::Null) => 0,
+            Some(x) => match x.as_u64() {
+                Some(v) if v <= i64::MAX as u64 => v,
+                _ => continue,
+            },
+        };
+        if ev_epoch != current_epoch {
             continue;
         }
         let id = s(ev, "id");
@@ -447,10 +459,11 @@ fn compact_events_jsonl_with_min_idle(
     }
     let file_mtime = meta.modified().ok();
     if !min_idle.is_zero() {
-        if let Some(elapsed) = file_mtime.and_then(|m| m.elapsed().ok()) {
-            if elapsed < min_idle {
-                return Ok(false);
-            }
+        let Some(elapsed) = file_mtime.and_then(|m| m.elapsed().ok()) else {
+            return Ok(false);
+        };
+        if elapsed < min_idle {
+            return Ok(false);
         }
     }
 
@@ -458,7 +471,7 @@ fn compact_events_jsonl_with_min_idle(
         .get_meta("events_offset")?
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    if offset < file_len {
+    if offset != file_len {
         return Ok(false);
     }
 
@@ -623,10 +636,6 @@ pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
     loop {
         let n = file.read(&mut chunk).map_err(|e| e.to_string())?;
         if n == 0 {
-            if pending.len() > JSONL_MAX_LINE_BYTES {
-                let new_offset = offset + pending.len() as u64;
-                db.set_meta("events_offset", &new_offset.to_string())?;
-            }
             break;
         }
         pending.extend_from_slice(&chunk[..n]);
@@ -662,7 +671,8 @@ pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
         }
     }
 
-    if offset >= file_len {
+    drop(file);
+    if offset == file_len {
         let _ = compact_events_jsonl_if_needed(db, data_dir);
     }
 
@@ -672,17 +682,12 @@ pub fn poll_jsonl(db: &AppDb, data_dir: &Path) -> Result<usize, String> {
 pub struct DaemonGuard {
     daemon_path: PathBuf,
     token: String,
-    stop: Arc<AtomicBool>,
-    server: Arc<Server>,
-    worker_count: usize,
+    server: Arc<HttpServer>,
 }
 
 impl DaemonGuard {
     pub fn cleanup(&self) {
-        self.stop.store(true, Ordering::SeqCst);
-        for _ in 0..self.worker_count {
-            self.server.unblock();
-        }
+        self.server.signal_stop();
         if let Ok(raw) = fs::read_to_string(&self.daemon_path) {
             if let Ok(val) = serde_json::from_str::<Value>(&raw) {
                 if val.get("token").and_then(|x| x.as_str()) == Some(&self.token) {
@@ -690,6 +695,7 @@ impl DaemonGuard {
                 }
             }
         }
+        self.server.stop();
     }
 }
 
@@ -700,30 +706,35 @@ impl Drop for DaemonGuard {
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
+    let mut diff = (a.len() ^ b.len()) as u64;
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= u64::from(x ^ y);
     }
     diff == 0
 }
 
 fn check_bearer(req_headers: &[Header], expected: &str) -> bool {
-    let want = format!("Bearer {}", expected);
+    let mut auth_header: Option<&str> = None;
     for h in req_headers {
-        if h.field.equiv("Authorization") {
-            return constant_time_eq(h.value.as_str().as_bytes(), want.as_bytes());
+        if h.eq_name("Authorization") {
+            if auth_header.is_some() {
+                return false;
+            }
+            auth_header = Some(h.value.as_str());
         }
     }
-    false
+    let Some(val) = auth_header else {
+        return false;
+    };
+    let want = format!("Bearer {}", expected);
+    constant_time_eq(val.as_bytes(), want.as_bytes())
 }
 
-fn has_non_empty_origin(req_headers: &[Header]) -> bool {
-    req_headers
-        .iter()
-        .any(|h| h.field.equiv("Origin") && !h.value.as_str().trim().is_empty())
+fn has_origin_header(req_headers: &[Header]) -> bool {
+    req_headers.iter().any(|h| h.eq_name("Origin"))
 }
 
 pub fn start_http_server(
@@ -732,17 +743,80 @@ pub fn start_http_server(
     app_handle: Option<AppHandle>,
 ) -> Result<(u16, String, DaemonGuard), String> {
     fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-    let server = Arc::new(
-        Server::http("127.0.0.1:37821")
-            .or_else(|_| Server::http("127.0.0.1:0"))
-            .map_err(|e| e.to_string())?,
-    );
-    let port = server
-        .server_addr()
-        .to_ip()
-        .map(|a| a.port())
-        .ok_or_else(|| "failed to get server port".to_string())?;
     let token = Uuid::new_v4().simple().to_string();
+
+    let db_bg = db.clone();
+    let token_bg = token.clone();
+    let handle_bg = app_handle.clone();
+    let make_handler = move || {
+        let db_h = db_bg.clone();
+        let token_h = token_bg.clone();
+        let handle_h = handle_bg.clone();
+        move |req: &mut crate::mini_http::Request| -> Response {
+            if has_origin_header(req.headers()) {
+                return Response::text(403, "forbidden origin");
+            }
+
+            if req.method() != "POST" || req.url() != "/ingest" {
+                return Response::text(404, "not found");
+            }
+
+            if !check_bearer(req.headers(), &token_h) {
+                return Response::text(401, "unauthorized");
+            }
+
+            let body = match req.read_body() {
+                Ok(b) => b,
+                Err(BodyError::TooLarge) => return Response::text(413, "payload too large"),
+                Err(BodyError::Timeout) => return Response::text(408, "request timeout"),
+                Err(_) => return Response::text(400, "bad body"),
+            };
+
+            let events: Vec<Value> = match serde_json::from_slice::<Value>(&body) {
+                Ok(Value::Array(arr)) => arr,
+                Ok(obj @ Value::Object(_)) => vec![obj],
+                _ => return Response::text(400, "invalid json"),
+            };
+
+            if events.len() > MAX_HTTP_BATCH_EVENTS {
+                return Response::text(413, "too many events");
+            }
+
+            match ingest_events_batch(&db_h, &events) {
+                Ok(inserted) => {
+                    if inserted > 0 {
+                        if let Some(ref handle) = handle_h {
+                            let _ = handle.emit("stats-updated", inserted);
+                        }
+                    }
+                    Response::text(200, "ok")
+                }
+                Err(err) => {
+                    eprintln!("[StealthType] ingest HTTP error: {}", err);
+                    Response::text(500, "internal error")
+                }
+            }
+        }
+    };
+
+    let server = Arc::new(
+        HttpServer::start(
+            "127.0.0.1:37821",
+            MAX_HTTP_BODY_BYTES,
+            HTTP_WORKER_THREADS,
+            make_handler(),
+        )
+        .or_else(|_| {
+            HttpServer::start(
+                "127.0.0.1:0",
+                MAX_HTTP_BODY_BYTES,
+                HTTP_WORKER_THREADS,
+                make_handler(),
+            )
+        })
+        .map_err(|e| e.to_string())?,
+    );
+    let port = server.port();
 
     let daemon_path = data_dir.join("daemon.json");
     let daemon_tmp = data_dir.join("daemon.json.tmp");
@@ -753,127 +827,13 @@ pub fn start_http_server(
         let _ = fs::remove_file(&daemon_tmp);
     }
 
-    let stop = Arc::new(AtomicBool::new(false));
-
-    for _ in 0..HTTP_WORKER_THREADS {
-        let server_bg = server.clone();
-        let db_bg = db.clone();
-        let stop_bg = stop.clone();
-        let token_bg = token.clone();
-        let handle_bg = app_handle.clone();
-
-        thread::spawn(move || {
-            while !stop_bg.load(Ordering::SeqCst) {
-                let req = match server_bg.recv_timeout(Duration::from_millis(300)) {
-                    Ok(Some(r)) => r,
-                    Ok(None) => continue,
-                    Err(_) => break,
-                };
-
-                if has_non_empty_origin(req.headers()) {
-                    let _ = req.respond(
-                        Response::from_string("forbidden origin").with_status_code(StatusCode(403)),
-                    );
-                    continue;
-                }
-
-                if req.method() != &Method::Post || req.url() != "/ingest" {
-                    let _ = req.respond(
-                        Response::from_string("not found").with_status_code(StatusCode(404)),
-                    );
-                    continue;
-                }
-
-                if !check_bearer(req.headers(), &token_bg) {
-                    let _ = req.respond(
-                        Response::from_string("unauthorized").with_status_code(StatusCode(401)),
-                    );
-                    continue;
-                }
-
-                if req
-                    .body_length()
-                    .is_some_and(|len| len > MAX_HTTP_BODY_BYTES)
-                {
-                    let _ = req.respond(
-                        Response::from_string("payload too large")
-                            .with_status_code(StatusCode(413)),
-                    );
-                    continue;
-                }
-
-                let mut body = Vec::with_capacity(
-                    req.body_length().unwrap_or(0).min(MAX_HTTP_BODY_BYTES),
-                );
-                let mut req = req;
-                if req
-                    .as_reader()
-                    .take((MAX_HTTP_BODY_BYTES as u64) + 1)
-                    .read_to_end(&mut body)
-                    .is_err()
-                {
-                    let _ = req.respond(
-                        Response::from_string("bad body").with_status_code(StatusCode(400)),
-                    );
-                    continue;
-                }
-
-                if body.len() > MAX_HTTP_BODY_BYTES {
-                    let _ = req.respond(
-                        Response::from_string("payload too large")
-                            .with_status_code(StatusCode(413)),
-                    );
-                    continue;
-                }
-
-                let events: Vec<Value> = match serde_json::from_slice::<Value>(&body) {
-                    Ok(Value::Array(arr)) => arr,
-                    Ok(obj @ Value::Object(_)) => vec![obj],
-                    _ => {
-                        let _ = req.respond(
-                            Response::from_string("invalid json")
-                                .with_status_code(StatusCode(400)),
-                        );
-                        continue;
-                    }
-                };
-
-                if events.len() > MAX_HTTP_BATCH_EVENTS {
-                    let _ = req.respond(
-                        Response::from_string("too many events").with_status_code(StatusCode(413)),
-                    );
-                    continue;
-                }
-
-                match ingest_events_batch(&db_bg, &events) {
-                    Ok(inserted) => {
-                        if inserted > 0 {
-                            if let Some(ref handle) = handle_bg {
-                                let _ = handle.emit("stats-updated", inserted);
-                            }
-                        }
-                        let _ = req
-                            .respond(Response::from_string("ok").with_status_code(StatusCode(200)));
-                    }
-                    Err(err) => {
-                        let _ = req.respond(
-                            Response::from_string(err).with_status_code(StatusCode(500)),
-                        );
-                    }
-                }
-            }
-        });
-    }
-
     Ok((
         port,
         token.clone(),
         DaemonGuard {
             daemon_path,
             token,
-            stop,
             server,
-            worker_count: HTTP_WORKER_THREADS,
         },
     ))
 }
@@ -1070,7 +1030,7 @@ mod tests {
         );
         // Concurrent writers hammering epoch-1 while clear_history_atomic bumps to epoch 2
         let db_w = db.clone();
-        let writer = thread::spawn(move || {
+        let writer = std::thread::spawn(move || {
             for n in 0..200 {
                 let _ = ingest_events_batch(&db_w, &[sample_key(&format!("race-{}", n), 1)]);
             }
@@ -1218,6 +1178,72 @@ mod tests {
         // Valid request -> 200
         assert_eq!(send_raw("POST", "/ingest", &auth_ok, &payload), 200);
 
+        // Empty Origin header must be rejected with 403
+        assert_eq!(
+            send_raw("POST", "/ingest", &format!("{}Origin:\r\n", auth_ok), &payload),
+            403
+        );
+        // Duplicate Authorization headers (even if identical and valid) must be rejected with 401
+        assert_eq!(
+            send_raw("POST", "/ingest", &format!("{}{}", auth_ok, auth_ok), &payload),
+            401
+        );
+        // Unauthenticated 100 GB Content-Length must return 401 immediately without body drain
+        {
+            let started = std::time::Instant::now();
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let req = "POST /ingest HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100000000000\r\nConnection: close\r\n\r\n";
+            stream.write_all(req.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            let status: u16 = resp
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .and_then(|c| c.parse().ok())
+                .unwrap_or(0);
+            assert_eq!(status, 401);
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "expected instant 401, took {:?}",
+                started.elapsed()
+            );
+        }
+        // Authenticated 100 GB Content-Length must return 413 immediately without OOM or body drain
+        {
+            let started = std::time::Instant::now();
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let req = format!(
+                "POST /ingest HTTP/1.1\r\nHost: 127.0.0.1\r\n{}Content-Length: 100000000000\r\nConnection: close\r\n\r\n",
+                auth_ok
+            );
+            stream.write_all(req.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            let status: u16 = resp
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .nth(1)
+                .and_then(|c| c.parse().ok())
+                .unwrap_or(0);
+            assert_eq!(status, 413);
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "expected instant 413, took {:?}",
+                started.elapsed()
+            );
+        }
+
         let conn = db.lock_conn().unwrap();
         let (count, tok): (i64, Option<String>) = conn
             .query_row(
@@ -1229,6 +1255,60 @@ mod tests {
         drop(conn);
         assert_eq!(count, 1);
         assert_eq!(tok.as_deref(), Some("sample"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn http_server_times_out_stalled_slowloris_clients_without_wedging_workers() {
+        let dir = temp_dir("slowloris");
+        let db = Arc::new(AppDb::open_memory().unwrap());
+        let (port, token, guard) = start_http_server(db, dir.clone(), None).unwrap();
+
+        // Saturate all 4 worker threads with stalled Slowloris clients sending partial headers.
+        let mut stalled = Vec::new();
+        for _ in 0..HTTP_WORKER_THREADS {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .write_all(b"POST /ingest HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+                .unwrap();
+            stream.flush().unwrap();
+            stalled.push(stream);
+        }
+
+        // Wait past the 5s read timeout so stalled workers drop those sockets cleanly,
+        // and confirm a 5th valid request succeeds immediately without waiting forever.
+        std::thread::sleep(Duration::from_millis(200));
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let payload = serde_json::json!([sample_key("after-stall", 0)]).to_string();
+        let req = format!(
+            "POST /ingest HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            token,
+            payload.len(),
+            payload
+        );
+        let started = std::time::Instant::now();
+        client.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        let status: u16 = resp
+            .lines()
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0);
+        assert_eq!(status, 200);
+        assert!(
+            started.elapsed() < Duration::from_secs(7),
+            "5th request waited too long: {:?}",
+            started.elapsed()
+        );
+        drop(stalled);
+        guard.cleanup();
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1332,5 +1412,100 @@ mod tests {
             assert!(parsed.get("id").is_some());
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compact_rejects_offset_greater_than_file_len_and_future_mtime() {
+        let dir = temp_dir("compact-guards");
+        let db = AppDb::open_memory().unwrap();
+        let path = dir.join("events.jsonl");
+
+        let line = "{\"id\":\"c-000000\",\"ts\":1700000000000,\"sessionId\":\"s1\",\"epoch\":0,\"type\":\"keystroke\",\"bankId\":\"en-common\",\"lineId\":\"l1\",\"idx\":0,\"expected\":\"a\",\"actual\":\"a\",\"correct\":true,\"wasCorrected\":false,\"finger\":\"左1\",\"shiftFinger\":null,\"possibleShiftMiss\":false,\"latencyMs\":100}\n";
+        let repeat_count = ((JSONL_COMPACT_THRESHOLD_BYTES as usize) + 64 * 1024) / line.len() + 1;
+        {
+            let mut f = std::io::BufWriter::new(File::create(&path).unwrap());
+            for _ in 0..repeat_count {
+                f.write_all(line.as_bytes()).unwrap();
+            }
+            f.flush().unwrap();
+        }
+        let orig_len = fs::metadata(&path).unwrap().len();
+
+        // offset > file_len must NOT compact (prevents silently discarding unread tail data)
+        db.set_meta("events_offset", &(orig_len + 128).to_string())
+            .unwrap();
+        assert!(!compact_events_jsonl_with_min_idle(&db, &dir, Duration::ZERO).unwrap());
+        assert_eq!(fs::metadata(&path).unwrap().len(), orig_len);
+
+        // Exact offset with future mtime (clock skew) must conservatively defer compaction
+        db.set_meta("events_offset", &orig_len.to_string()).unwrap();
+        let future_time = std::time::SystemTime::now() + Duration::from_secs(3600);
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(future_time)
+            .unwrap();
+        assert!(
+            !compact_events_jsonl_with_min_idle(&db, &dir, Duration::from_secs(10)).unwrap()
+        );
+        assert_eq!(fs::metadata(&path).unwrap().len(), orig_len);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn constant_time_eq_and_epoch_and_float_int_parsing() {
+        assert!(constant_time_eq(b"", b""));
+        assert!(constant_time_eq(b"secret-token", b"secret-token"));
+        assert!(!constant_time_eq(b"secret-token", b"secret-tokeN"));
+        assert!(!constant_time_eq(b"secret", b"secret-token"));
+        assert!(!constant_time_eq(b"secret-token", b"secret"));
+
+        let parsed = serde_json::json!({
+            "int": 42,
+            "float_up": 12.6,
+            "float_neg": -3.2,
+            "str": "10"
+        });
+        assert_eq!(i(&parsed, "int"), 42);
+        assert_eq!(i(&parsed, "float_up"), 13);
+        assert_eq!(i(&parsed, "float_neg"), -3);
+        assert_eq!(i(&parsed, "str"), 0);
+
+        let db = AppDb::open_memory().unwrap();
+        db.set_meta("reset_epoch", "1").unwrap();
+        let batch = vec![
+            sample_key("past", 0),
+            sample_key("exact", 1),
+            sample_key("future", 2),
+            sample_key("huge", u64::MAX),
+            serde_json::json!({
+                "id": "bad-epoch",
+                "ts": 1000,
+                "sessionId": "s1",
+                "epoch": "invalid",
+                "type": "keystroke",
+                "bankId": "en-common",
+                "lineId": "l1",
+                "idx": 0,
+                "expected": "a",
+                "actual": "a",
+                "correct": true,
+                "wasCorrected": false,
+                "finger": "左1"
+            }),
+        ];
+        assert_eq!(ingest_events_batch(&db, &batch).unwrap(), 1);
+        let ids: Vec<String> = db
+            .lock_conn()
+            .unwrap()
+            .prepare("SELECT id FROM keystrokes ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(ids, vec!["exact"]);
     }
 }
