@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { DailyPoint } from '../types';
 import {
   buildSegmentedSmoothPaths,
@@ -17,7 +17,10 @@ interface TrendChartProps {
 
 export function TrendChart({ data, speedUnit }: TrendChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [activeIdx, setActiveIdx] = useState<number>(() => Math.max(0, data.length - 1));
+  const itemRefs = useRef<Array<SVGRectElement | null>>([]);
   const gradId = `cpmGrad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const safeActiveIdx = data.length === 0 ? 0 : Math.min(activeIdx, data.length - 1);
 
   const w = 640;
   const h = 180;
@@ -169,17 +172,43 @@ export function TrendChart({ data, speedUnit }: TrendChartProps) {
                 </text>
               )}
               <rect
+                ref={(el) => {
+                  itemRefs.current[i] = el;
+                }}
                 x={Math.max(padL, x - hitW / 2)}
                 y={padT}
                 width={hitW}
                 height={innerH}
                 fill="transparent"
-                tabIndex={0}
+                tabIndex={i === safeActiveIdx ? 0 : -1}
                 role="button"
                 aria-label={formatHoverSummary(p)}
                 onMouseEnter={() => setHoverIdx(i)}
-                onFocus={() => setHoverIdx(i)}
+                onFocus={() => {
+                  setActiveIdx(i);
+                  setHoverIdx(i);
+                }}
                 onBlur={() => setHoverIdx((curr) => (curr === i ? null : curr))}
+                onKeyDown={(e) => {
+                  let next = i;
+                  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    next = Math.max(0, i - 1);
+                  } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    next = Math.min(data.length - 1, i + 1);
+                  } else if (e.key === 'Home') {
+                    next = 0;
+                  } else if (e.key === 'End') {
+                    next = data.length - 1;
+                  } else {
+                    return;
+                  }
+                  e.preventDefault();
+                  if (next !== i) {
+                    setActiveIdx(next);
+                    setHoverIdx(next);
+                    itemRefs.current[next]?.focus();
+                  }
+                }}
               />
             </g>
           );

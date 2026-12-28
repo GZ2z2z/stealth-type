@@ -11,6 +11,7 @@ import type { CharState, PromptToken, WordbankItem } from '../typing/sessionEngi
 export interface TypingCanvasProps {
   items: WordbankItem[];
   currentIndex: number;
+  lineKey?: string;
   charStates: CharState[];
   /** Optional typed characters so error badges show what wrong key was struck without hiding expected text. */
   typedChars?: string[];
@@ -406,6 +407,7 @@ const MonoLine = memo(function MonoLine({
 export const TypingCanvas = memo(function TypingCanvas({
   items,
   currentIndex,
+  lineKey,
   charStates,
   typedChars,
   cursorIndex,
@@ -427,6 +429,7 @@ export const TypingCanvas = memo(function TypingCanvas({
   const isZh = layout === 'hanzi' || layout === 'mixed';
   const length = item?.targetText.length ?? 0;
   const density = length > 62 ? 'dense' : length <= 24 ? 'short' : 'normal';
+  const resolvedLineKey = lineKey ?? String(currentIndex);
 
   const caretRef = useRef<HTMLSpanElement>(null);
   const paceCaretRef = useRef<HTMLSpanElement>(null);
@@ -536,7 +539,7 @@ export const TypingCanvas = memo(function TypingCanvas({
     measureCharCoords.current = measure;
     placeCursor.current = measure;
     measure();
-  }, [currentIndex, items, item, layout, density, showPinyin, showGloss, dictationMode, fontSize]);
+  }, [resolvedLineKey, currentIndex, items, item, layout, density, showPinyin, showGloss, dictationMode, fontSize]);
 
   useLayoutEffect(() => {
     const caret = caretRef.current;
@@ -607,8 +610,8 @@ export const TypingCanvas = memo(function TypingCanvas({
         <span className="pace-caret" ref={paceCaretRef} hidden aria-hidden="true"/>
         <div className="st-canvas-lines">
           {isZh
-            ? <ZhStackedLine key={currentIndex} {...lineProps} showPinyin={showPinyin}/>
-            : <MonoLine key={currentIndex} {...lineProps} showGloss={showGloss} dictationMode={dictationMode}/>}
+            ? <ZhStackedLine key={resolvedLineKey} {...lineProps} showPinyin={showPinyin}/>
+            : <MonoLine key={resolvedLineKey} {...lineProps} showGloss={showGloss} dictationMode={dictationMode}/>}
         </div>
       </div>
       {next && !dictationMode && <div className="st-next" aria-label="下一题">

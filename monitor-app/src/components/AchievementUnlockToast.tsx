@@ -34,7 +34,7 @@ export const AchievementUnlockToast = memo(function AchievementUnlockToast({
         const iconId = ach.legacyIconId || null;
         const showImg = Boolean(iconId && !failedIcons.has(iconId));
         return (
-          <div key={`${ach.id}-${ach.stage ?? 1}`} className={`ach-toast rarity-${rarity}`}>
+          <div key={`${ach.id}:${ach.stage ?? 1}`} className={`ach-toast rarity-${rarity}`}>
             <Engraving tier={rarity} />
             <Sparks />
             {showImg ? (

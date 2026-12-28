@@ -95,7 +95,7 @@ function calcCpm(chars: number, durationMs: number, lineCount = 1): number {
     return 0;
   }
   const effectiveChars =
-    lineCount > 0 && chars > lineCount ? chars - lineCount : chars <= 1 ? 0 : chars;
+    lineCount > 0 && chars > lineCount ? chars - lineCount : chars;
   if (effectiveChars <= 0) {
     return 0;
   }
@@ -160,6 +160,7 @@ export class SessionEngine {
   private sessionCorrected = 0;
   private sessionUnfixedErrors = 0;
   private sessionCompletedLines = 0;
+  private sessionRawLines = 0;
   private sessionErrorLagSum = 0;
   private sessionErrorLagCount = 0;
   private consistencySamples: Array<{ ts: number; latencyMs: number }> = [];
@@ -262,6 +263,28 @@ export class SessionEngine {
     return this.item;
   }
 
+  public getExpectedChar(): string | null {
+    return this.item && this.cursorIndex < this.item.targetText.length
+      ? this.item.targetText[this.cursorIndex]
+      : null;
+  }
+
+  public getTimingState(): {
+    sessionDurationMs: number;
+    lastKeyTs: number | null;
+    strictExamTiming: boolean;
+  } {
+    const lineAlreadyFlushed = this.lineKeystrokes === 0 && this.lineActiveMs === 0;
+    const sessionDurationMs = lineAlreadyFlushed
+      ? this.sessionDurationMs
+      : this.sessionDurationMs + this.lineActiveMs;
+    return {
+      sessionDurationMs,
+      lastKeyTs: this.lastKeyTs,
+      strictExamTiming: this.strictExamTiming
+    };
+  }
+
   private findTokenText(keyIdx: number): string | undefined {
     if (!this.item) return undefined;
     let offset = 0;
@@ -299,6 +322,9 @@ export class SessionEngine {
       this.inBackspaceStreak = true;
     }
     this.cursorIndex--;
+    if (this.states[this.cursorIndex] === 'error') {
+      this.recordedErrorLagIndices.delete(this.cursorIndex);
+    }
     this.typedChars.pop();
     this.states[this.cursorIndex] = 'pending';
     return this.getSnapshot();
@@ -317,6 +343,9 @@ export class SessionEngine {
     }
 
     const now = this.nowFn();
+    const hadPrevTs = this.lastKeyTs !== null;
+    const rawDelta = hadPrevTs ? Math.max(0, now - this.lastKeyTs!) : 0;
+    const wasUnmeasured = !hadPrevTs || (!this.strictExamTiming && rawDelta > IDLE_PAUSE_THRESHOLD_MS);
     const latencyMs = this.consumeActiveDelta(now);
     this.lastKeyTs = now;
     if (this.strictExamTiming) {
@@ -328,10 +357,12 @@ export class SessionEngine {
 
     const expected = this.item.targetText[this.cursorIndex];
     const prevExpected = this.cursorIndex > 0 ? this.item.targetText[this.cursorIndex - 1] : null;
+    const prevWasError = this.cursorIndex > 0 && this.states[this.cursorIndex - 1] === 'error';
+    const suppressBigram = skipBigram || prevWasError || wasUnmeasured;
     const fingerInfo = getFingerInfo(expected);
-    const bigram = prevExpected !== null && !skipBigram ? `${prevExpected}${expected}` : undefined;
+    const bigram = !suppressBigram && prevExpected !== null ? `${prevExpected}${expected}` : undefined;
     const sameFinger =
-      !skipBigram &&
+      !suppressBigram &&
       prevExpected !== null &&
       prevExpected !== ' ' &&
       expected !== ' ' &&
@@ -339,7 +370,6 @@ export class SessionEngine {
     const idx = this.cursorIndex;
     const tokenText = this.findTokenText(idx);
     this.lineKeystrokes++;
-    this.consistencySamples.push({ ts: now, latencyMs });
 
     // Record actual typed char and advance; user presses Backspace to fix errors.
     this.typedChars.push(ch);
@@ -349,6 +379,7 @@ export class SessionEngine {
       const wasCorrected = this.missedIndices.has(idx);
       this.states[idx] = wasCorrected ? 'corrected' : 'correct';
       if (!wasCorrected) {
+        this.consistencySamples.push({ ts: now, latencyMs });
         this.comboStreak++;
         if (this.comboStreak > this.maxStreak) {
           this.maxStreak = this.comboStreak;
@@ -425,6 +456,7 @@ export class SessionEngine {
         this.sessionErrors += this.lineErrors;
         this.sessionCorrected += correctedCount;
         this.sessionCompletedLines += 1;
+        this.sessionRawLines += 1;
 
         // Clear line accumulators so subsequent getSnapshot() or finishSession() doesn't double-count.
         this.lineKeystrokes = 0;
@@ -517,11 +549,19 @@ export class SessionEngine {
       ? this.sessionDurationMs
       : this.sessionDurationMs + this.lineActiveMs;
     const totalErrors = lineAlreadyFlushed ? this.sessionErrors : this.sessionErrors + this.lineErrors;
+    const partialLineContributes = !lineAlreadyFlushed && currentCorrect > 0;
     const effectiveLineCount = this.strictExamTiming
-      ? this.sessionCompletedLines + (lineAlreadyFlushed ? 0 : 1) > 0
+      ? this.sessionCompletedLines + (partialLineContributes ? 1 : 0) > 0
         ? 1
         : 0
-      : this.sessionCompletedLines + (lineAlreadyFlushed ? 0 : 1);
+      : this.sessionCompletedLines + (partialLineContributes ? 1 : 0);
+    const rawPartialLineContributes =
+      !lineAlreadyFlushed && this.lineKeystrokes + this.lineBackspaces > 0;
+    const rawLineCount = this.strictExamTiming
+      ? this.sessionRawLines + (rawPartialLineContributes ? 1 : 0) > 0
+        ? 1
+        : 0
+      : this.sessionRawLines + (rawPartialLineContributes ? 1 : 0);
 
     let unfixedMissed = 0;
     if (this.item && !lineAlreadyFlushed) {
@@ -534,7 +574,7 @@ export class SessionEngine {
     const totalUnfixed = this.sessionUnfixedErrors + unfixedMissed;
     const attemptedDistinct = totalChars + totalUnfixed;
     const liveCpm = calcCpm(totalChars, totalMs, effectiveLineCount);
-    const rawCpm = calcCpm(totalKeystrokes + totalBackspaces, totalMs, effectiveLineCount);
+    const rawCpm = calcCpm(totalKeystrokes + totalBackspaces, totalMs, rawLineCount);
     const liveWpm = Math.round((liveCpm / 5) * 10) / 10;
     const firstTry = Math.max(0, totalChars - totalCorrected);
     const accuracy =
@@ -615,13 +655,19 @@ export class SessionEngine {
       this.sessionErrors += this.lineErrors;
       this.sessionCorrected += partialCorrected;
       this.sessionUnfixedErrors += unfixedMissed;
-      this.sessionCompletedLines += 1;
+      if (partialCorrect > 0) {
+        this.sessionCompletedLines += 1;
+      }
+      if (this.lineKeystrokes + this.lineBackspaces > 0) {
+        this.sessionRawLines += 1;
+      }
       this.lineKeystrokes = 0;
       this.lineBackspaces = 0;
       this.lineActiveMs = 0;
       this.lineErrors = 0;
       this.missedIndices.clear();
     }
+    this.lineFinalized = true;
 
     const fixedDurationMs =
       typeof options.fixedDurationMs === 'number' &&
@@ -633,12 +679,15 @@ export class SessionEngine {
     const cpmLineCount = this.strictExamTiming && this.sessionCompletedLines > 0
       ? 1
       : this.sessionCompletedLines;
+    const rawLineCount = this.strictExamTiming && this.sessionRawLines > 0
+      ? 1
+      : this.sessionRawLines;
     const avgCpm = fixedDurationMs
       ? calcFixedDurationCpm(this.sessionChars, fixedDurationMs)
       : calcCpm(this.sessionChars, durationMs, cpmLineCount);
     const rawCpm = fixedDurationMs
       ? calcFixedDurationCpm(this.sessionKeystrokes + this.sessionBackspaces, fixedDurationMs)
-      : calcCpm(this.sessionKeystrokes + this.sessionBackspaces, durationMs, cpmLineCount);
+      : calcCpm(this.sessionKeystrokes + this.sessionBackspaces, durationMs, rawLineCount);
     const avgWpm = Math.round((avgCpm / 5) * 10) / 10;
     const { consistency } = computeSessionConsistency(this.consistencySamples);
     const attemptedDistinct = this.sessionChars + this.sessionUnfixedErrors;

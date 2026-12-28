@@ -66,38 +66,38 @@ export const effects = [
 ] as const;
 
 export const sounds = [
-  { id: 'felt', name: '毡垫木槌', description: '软毡吞掉高频，松键只留轻擦声', costCoins: 0, rarity: 'common', seriesTag: 'atelier', sortOrder: 271, a: '#b78258', b: '#f0c7a0' },
-  { id: 'sand', name: '雪地脚步', description: '细碎冰粒在脚下压实，抬脚时松散回落', costCoins: 260, rarity: 'common', seriesTag: 'atelier', sortOrder: 272, a: '#6c92ae', b: '#d3eeff' },
-  { id: 'paper', name: '纸页翻角', description: '短促折纸脆响，松开后纸页沙沙掠过', costCoins: 320, rarity: 'common', seriesTag: 'atelier', sortOrder: 273, a: '#da9b56', b: '#f3cc86' },
-  { id: 'camera_snap', name: '胶片快门', description: '双帘先后落下，回车带有过片棘轮声', costCoins: 450, rarity: 'rare', seriesTag: 'atelier', sortOrder: 274, a: '#304256', b: '#fb6351' },
-  { id: 'soda', name: '汽水开盖', description: '低压爆破接一小段泄气嘶声', costCoins: 500, rarity: 'rare', seriesTag: 'atelier', sortOrder: 275, a: '#1cb9ad', b: '#b5db64' },
-  { id: 'paw_pad', name: '猫爪软糖', description: '肉垫闷扑与橡胶上滑啾声，空格低声弹跳', costCoins: 560, rarity: 'rare', seriesTag: 'atelier', sortOrder: 276, a: '#f68099', b: '#f3b85a' },
-  { id: 'spring', name: '弹簧玩具', description: '俯冲的金属弹簧颤音，松开反向弹起', costCoins: 690, rarity: 'rare', seriesTag: 'atelier', sortOrder: 277, a: '#69bcca', b: '#8891f7' },
-  { id: 'arcade', name: '像素投币', description: '方波逐阶跳升，退格倒放，回车多一级', costCoins: 790, rarity: 'epic', seriesTag: 'atelier', sortOrder: 278, a: '#885be0', b: '#ff6c93' },
-  { id: 'sonar', name: '潜艇声呐', description: '水下敲击和短促延迟回声，空格更深沉', costCoins: 860, rarity: 'epic', seriesTag: 'atelier', sortOrder: 279, a: '#276da2', b: '#4ee1c6' },
-  { id: 'porcelain_tap', name: '茶盏碰瓷', description: '瓷面多重泛音轻撞，带一声短促杯沿回碰', costCoins: 960, rarity: 'epic', seriesTag: 'atelier', sortOrder: 280, a: '#37ab9f', b: '#e0b669' },
-  { id: 'clockwork', name: '怀表擒纵', description: '左右字母区交替滴答，空格上弦，回车落锁', costCoins: 1150, rarity: 'epic', seriesTag: 'atelier', sortOrder: 281, a: '#b5743c', b: '#efcb66' },
-  { id: 'teleport', name: '量子跃迁', description: '双声束交叉扫频，连打时拉开音束间距', costCoins: 1580, rarity: 'legendary', seriesTag: 'atelier', sortOrder: 282, a: '#8755e5', b: '#34ded4' }
+  { id: 'felt', name: '毡垫木槌', description: '软毡吞掉高频，松键只留轻擦声', costCoins: 0, rarity: 'common', seriesTag: 'atelier', sortOrder: 385, a: '#b78258', b: '#f0c7a0' },
+  { id: 'sand', name: '雪地脚步', description: '细碎冰粒在脚下压实，抬脚时松散回落', costCoins: 260, rarity: 'common', seriesTag: 'atelier', sortOrder: 386, a: '#6c92ae', b: '#d3eeff' },
+  { id: 'paper', name: '纸页翻角', description: '短促折纸脆响，松开后纸页沙沙掠过', costCoins: 320, rarity: 'common', seriesTag: 'atelier', sortOrder: 387, a: '#da9b56', b: '#f3cc86' },
+  { id: 'camera_snap', name: '胶片快门', description: '双帘先后落下，回车带有过片棘轮声', costCoins: 450, rarity: 'rare', seriesTag: 'atelier', sortOrder: 388, a: '#304256', b: '#fb6351' },
+  { id: 'soda', name: '汽水开盖', description: '低压爆破接一小段泄气嘶声', costCoins: 500, rarity: 'rare', seriesTag: 'atelier', sortOrder: 389, a: '#1cb9ad', b: '#b5db64' },
+  { id: 'paw_pad', name: '猫爪软糖', description: '肉垫闷扑与橡胶上滑啾声，空格低声弹跳', costCoins: 560, rarity: 'rare', seriesTag: 'atelier', sortOrder: 390, a: '#f68099', b: '#f3b85a' },
+  { id: 'spring', name: '弹簧玩具', description: '俯冲的金属弹簧颤音，松开反向弹起', costCoins: 690, rarity: 'rare', seriesTag: 'atelier', sortOrder: 391, a: '#69bcca', b: '#8891f7' },
+  { id: 'arcade', name: '像素投币', description: '方波逐阶跳升，退格倒放，回车多一级', costCoins: 790, rarity: 'epic', seriesTag: 'atelier', sortOrder: 392, a: '#885be0', b: '#ff6c93' },
+  { id: 'sonar', name: '潜艇声呐', description: '水下敲击和短促延迟回声，空格更深沉', costCoins: 860, rarity: 'epic', seriesTag: 'atelier', sortOrder: 393, a: '#276da2', b: '#4ee1c6' },
+  { id: 'porcelain_tap', name: '茶盏碰瓷', description: '瓷面多重泛音轻撞，带一声短促杯沿回碰', costCoins: 960, rarity: 'epic', seriesTag: 'atelier', sortOrder: 394, a: '#37ab9f', b: '#e0b669' },
+  { id: 'clockwork', name: '怀表擒纵', description: '左右字母区交替滴答，空格上弦，回车落锁', costCoins: 1150, rarity: 'epic', seriesTag: 'atelier', sortOrder: 395, a: '#b5743c', b: '#efcb66' },
+  { id: 'teleport', name: '量子跃迁', description: '双声束交叉扫频，连打时拉开音束间距', costCoins: 1580, rarity: 'legendary', seriesTag: 'atelier', sortOrder: 396, a: '#8755e5', b: '#34ded4' }
 ] as const;
 
 export const hands = [
-  { id: 'linen', name: '斜纹亚麻', description: '双向交织的纤维沿指节铺开，保留柔和漫反射', costCoins: 380, rarity: 'rare', seriesTag: 'atelier', sortOrder: 371, a: '#c7ae8a', b: '#fff0d1' },
-  { id: 'topo', name: '地貌测绘', description: '等高线顺手背起伏，提示指尖亮起橙色', costCoins: 540, rarity: 'rare', seriesTag: 'atelier', sortOrder: 372, a: '#118979', b: '#9af4c0' },
-  { id: 'kintsugi', name: '金缮青瓷', description: '细金裂纹沿不规则瓷片边缘交错', costCoins: 760, rarity: 'epic', seriesTag: 'atelier', sortOrder: 373, a: '#24747b', b: '#ffd067' },
-  { id: 'scan', name: '扫描投影', description: '半透明扫描线与高亮侧缘勾勒出掌骨轮廓', costCoins: 890, rarity: 'epic', seriesTag: 'atelier', sortOrder: 374, a: '#2482c9', b: '#6effff' },
-  { id: 'lapis', name: '星砂琉璃', description: '深色玻璃内部撒入疏密不一的金色矿砂', costCoins: 1150, rarity: 'epic', seriesTag: 'atelier', sortOrder: 375, a: '#42419b', b: '#ffce66' },
-  { id: 'carbon', name: '赛车碳纤', description: '斜向编织的纤维束交替反光，指尖亮起红线', costCoins: 1300, rarity: 'epic', seriesTag: 'atelier', sortOrder: 376, a: '#323948', b: '#f36c46' },
-  { id: 'opal', name: '欧泊偏光', description: '珠母层随手势与法线偏转，从紫蓝流向蜜桃金', costCoins: 1900, rarity: 'legendary', seriesTag: 'atelier', sortOrder: 377, a: '#8864d6', b: '#ffac78' }
+  { id: 'linen', name: '斜纹亚麻', description: '双向交织的纤维沿指节铺开，保留柔和漫反射', costCoins: 380, rarity: 'rare', seriesTag: 'atelier', sortOrder: 171, a: '#c7ae8a', b: '#fff0d1' },
+  { id: 'topo', name: '地貌测绘', description: '等高线顺手背起伏，提示指尖亮起橙色', costCoins: 540, rarity: 'rare', seriesTag: 'atelier', sortOrder: 172, a: '#118979', b: '#9af4c0' },
+  { id: 'kintsugi', name: '金缮青瓷', description: '细金裂纹沿不规则瓷片边缘交错', costCoins: 760, rarity: 'epic', seriesTag: 'atelier', sortOrder: 173, a: '#24747b', b: '#ffd067' },
+  { id: 'scan', name: '扫描投影', description: '半透明扫描线与高亮侧缘勾勒出掌骨轮廓', costCoins: 890, rarity: 'epic', seriesTag: 'atelier', sortOrder: 174, a: '#2482c9', b: '#6effff' },
+  { id: 'lapis', name: '星砂琉璃', description: '深色玻璃内部撒入疏密不一的金色矿砂', costCoins: 1150, rarity: 'epic', seriesTag: 'atelier', sortOrder: 175, a: '#42419b', b: '#ffce66' },
+  { id: 'carbon', name: '赛车碳纤', description: '斜向编织的纤维束交替反光，指尖亮起红线', costCoins: 1300, rarity: 'epic', seriesTag: 'atelier', sortOrder: 176, a: '#323948', b: '#f36c46' },
+  { id: 'opal', name: '欧泊偏光', description: '珠母层随手势与法线偏转，从紫蓝流向蜜桃金', costCoins: 1900, rarity: 'legendary', seriesTag: 'atelier', sortOrder: 177, a: '#8864d6', b: '#ffac78' }
 ] as const;
 
 export const desks = [
-  { id: 'dunes', name: '风积沙丘', description: '风刻等高线沿两侧沙脊蜿蜒', costCoins: 300, rarity: 'common', seriesTag: 'atelier', sortOrder: 482, a: '#b67548', b: '#ffd393' },
-  { id: 'tracks', name: '环形赛道', description: '弯道切入两角，内圈点缀斑马路肩', costCoins: 400, rarity: 'rare', seriesTag: 'atelier', sortOrder: 483, a: '#4b627c', b: '#fc7452' },
-  { id: 'window', name: '雨夜列车', description: '车窗水痕斜落在远处的城市灯影前', costCoins: 560, rarity: 'rare', seriesTag: 'atelier', sortOrder: 484, a: '#496f9a', b: '#45c7da' },
-  { id: 'bamboo_desk', name: '竹影窗棂', description: '竹节与成簇尖叶探入两侧窗格', costCoins: 630, rarity: 'rare', seriesTag: 'atelier', sortOrder: 485, a: '#437358', b: '#97ba67' },
-  { id: 'starmap', name: '南天星图', description: '星轨与星座连线铺开一张夜航图', costCoins: 820, rarity: 'epic', seriesTag: 'atelier', sortOrder: 486, a: '#453c93', b: '#5ab6e0' },
-  { id: 'waves', name: '青海波', description: '靛蓝叠扇如海浪层层相扣', costCoins: 970, rarity: 'epic', seriesTag: 'atelier', sortOrder: 487, a: '#13749f', b: '#50c5c6' },
-  { id: 'mountains', name: '远山日出', description: '霞日穿过重峦，近处松林沿山脊展开', costCoins: 1350, rarity: 'epic', seriesTag: 'atelier', sortOrder: 488, a: '#b362a0', b: '#f5a857' }
+  { id: 'dunes', name: '风积沙丘', description: '风刻等高线沿两侧沙脊蜿蜒', costCoins: 300, rarity: 'common', seriesTag: 'atelier', sortOrder: 271, a: '#b67548', b: '#ffd393' },
+  { id: 'tracks', name: '环形赛道', description: '弯道切入两角，内圈点缀斑马路肩', costCoins: 400, rarity: 'rare', seriesTag: 'atelier', sortOrder: 272, a: '#4b627c', b: '#fc7452' },
+  { id: 'window', name: '雨夜列车', description: '车窗水痕斜落在远处的城市灯影前', costCoins: 560, rarity: 'rare', seriesTag: 'atelier', sortOrder: 273, a: '#496f9a', b: '#45c7da' },
+  { id: 'bamboo_desk', name: '竹影窗棂', description: '竹节与成簇尖叶探入两侧窗格', costCoins: 630, rarity: 'rare', seriesTag: 'atelier', sortOrder: 274, a: '#437358', b: '#97ba67' },
+  { id: 'starmap', name: '南天星图', description: '星轨与星座连线铺开一张夜航图', costCoins: 820, rarity: 'epic', seriesTag: 'atelier', sortOrder: 275, a: '#453c93', b: '#5ab6e0' },
+  { id: 'waves', name: '青海波', description: '靛蓝叠扇如海浪层层相扣', costCoins: 970, rarity: 'epic', seriesTag: 'atelier', sortOrder: 276, a: '#13749f', b: '#50c5c6' },
+  { id: 'mountains', name: '远山日出', description: '霞日穿过重峦，近处松林沿山脊展开', costCoins: 1350, rarity: 'epic', seriesTag: 'atelier', sortOrder: 277, a: '#b362a0', b: '#f5a857' }
 ] as const;
 
 export const frames = [

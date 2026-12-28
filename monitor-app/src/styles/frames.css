@@ -31,6 +31,8 @@
   --bg-segment:#ffffff21; --ink:var(--foil); --green-soft:#35dead22; --amber-soft:#ffb71b25;
   color:var(--text-primary);
 }
+:is(.achv-card,.shopv-item,.ach-toast,.milestone-tile).rarity-epic { --ink-muted:rgba(244, 240, 255, 0.78); }
+:is(.achv-card,.shopv-item,.ach-toast,.milestone-tile).rarity-legendary { --ink-muted:rgba(255, 240, 224, 0.8); }
 [data-theme="dark"] .rarity-common { --frame:url("/frames/common.svg#dark"); }
 [data-theme="dark"] .rarity-rare { --frame:url("/frames/rare.svg#dark"); }
 .relic-frame { background:var(--frame) center/100% 100% no-repeat; width:100%; height:100%; position:absolute; inset:0; z-index:-3; pointer-events:none; }
@@ -103,6 +105,10 @@
 .achv-card .achv-prog-fill,.milestone-tile .prog-fill { background:linear-gradient(90deg,var(--metal),var(--edge)); }
 .milestones-grid .milestone-tile { padding:25px 18px 20px; --metal:var(--edge); }
 .milestones-grid .milestone-tile:is(.rarity-common,.rarity-rare) { --metal:var(--shadow-metal); }
+.milestones-grid .milestone-tile.is-claimable,
+.milestones-grid .milestone-tile.is-claimable:is(.rarity-common,.rarity-rare) { --metal:var(--amber); }
+.milestones-grid .milestone-tile.is-claimed,
+.milestones-grid .milestone-tile.is-claimed:is(.rarity-common,.rarity-rare) { --metal:var(--green); }
 .milestones-grid .milestone-tile.is-claimed .milestone-gauge { color:var(--text-green); }
 .ach-toast-stack .ach-toast { padding:19px 20px 16px; }
 .ach-toast-stack .ach-toast::after { bottom:11%; width:76%; left:12%; background:var(--edge); height:2px; }
@@ -174,6 +180,10 @@
 @keyframes tapBounce { 0% { scale:.84; } 55% { scale:1.06; } 100% { scale:1; } }
 @keyframes slidePanel { from { opacity:0; translate:var(--slide,16px) 0; } }
 @keyframes fadePanel { from { opacity:0; } }
+@keyframes revealNotice {
+  from { opacity:0; transform:translate(-50%, 9px) scale(.985); }
+  to { opacity:1; transform:translate(-50%, 0) scale(1); }
+}
 @keyframes rewardWave { from { opacity:0; translate:0 8px; rotate:-5deg; } }
 @keyframes burstCircle { from {scale:.3; opacity:.8;} to {scale:1.4; opacity:0;} }
 @media (prefers-reduced-motion:no-preference) {
@@ -197,7 +207,8 @@
   :is(.kb-row,.checkin-day,.history tbody tr):nth-child(3) { animation-delay:100ms; }
   :is(.kb-row,.checkin-day,.history tbody tr):nth-child(4) { animation-delay:150ms; }
   :is(.kb-row,.checkin-day,.history tbody tr):nth-child(n+5) { animation-delay:200ms; }
-  .history-detail-cell,.pv-notice,.pv-adaptive-strip,.pv-stage-dismissed-bar,.pv-exam-hud,.shopv-toast,.page-toast { animation:revealSoft .3s var(--ease); }
+  .history-detail-cell,.pv-adaptive-strip,.pv-stage-dismissed-bar,.pv-exam-hud,.shopv-toast,.page-toast { animation:revealSoft .3s var(--ease); }
+  .pv-notice { animation:revealNotice .3s var(--ease); }
   .history-chevron { transition:transform .28s var(--ease); }
   .achv-pill.active,.shopv-tab.active,.segmented button.active,.kb-key.is-selected .kb-key-main,.pv-stage-pill.is-current,.pv-xp-pill,.pv-exam-target-pill.is-passing,.pv-sound-profile-btn { animation:tapBounce .32s ease-out; }
   .pv-combo-flame-icon { transform-origin:bottom; animation:tapBounce .68s ease-out infinite alternate; }
@@ -213,7 +224,7 @@
   .mix-strip:hover button svg,.shopv-item:hover .shopv-swatch svg { animation:tapBounce .38s ease; }
 }
 
-.main-scroll.is-scrolling :is(.gem-flash,.rim-trace,.insignia i,.rank-trim,.rank-trim b),
+.main-scroll.is-scrolling :is(.gem-flash,.rim-trace,.insignia i,.rank-trim,.rank-trim b,.achv-card.is-claimable,.milestone-tile.is-claimable,.quest-item.is-claimable),
 .main-scroll.is-scrolling .achv-pulse-dot::after {
   animation:none !important;
 }

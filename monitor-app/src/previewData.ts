@@ -658,6 +658,7 @@ function recomputePreviewDerived(prog: ProgressionOverview): void {
     prog.dailyQuests.filter((q) => q.completed && !q.claimed).length +
     prog.weeklyQuests.filter((q) => q.completed && !q.claimed).length;
   prog.unclaimedMilestoneCount = prog.milestones.filter((m) => m.unlocked && !m.claimed).length;
+  prog.unclaimedAchievementStageCount = countUnclaimedAchievementStages(prog);
   prog.unclaimedAchievementCount = countUnclaimedAchievements(prog);
   prog.unclaimedCount = countUnclaimedProgression(prog);
 }
@@ -1062,7 +1063,7 @@ function createInitialPreviewProgression(): ProgressionOverview {
   for (const { id, name, description, costCoins, category, rarity, seriesTag, sortOrder } of atelier) {
     prog.rewards.push({
       id, name, description, costCoins, category, rarity, seriesTag, sortOrder,
-      unlocked: costCoins === 0, equipped: false, repeatable: category === 'consumable',
+      unlocked: costCoins === 0, equipped: false, repeatable: category === 'consumable' && !(id in kitContents),
       previewToken: id, badgeText: '新品', isActive: true, isLimited: false
     });
   }
@@ -1193,6 +1194,11 @@ export function claimPreviewReward(claimKey: string): ClaimResult {
     const found = list.find((item) => item.claimKey === claimKey);
     if (found && !found.claimed) {
       found.claimed = true;
+      if ('pendingStageCount' in found) {
+        const claimedStages = Math.max(1, found.pendingStageCount ?? 1);
+        found.pendingStageCount = 0;
+        found.claimedStageCount = (found.claimedStageCount ?? 0) + claimedStages;
+      }
       prog.totalXp += found.xpReward;
       prog.coins += found.coinReward;
       return {
@@ -1237,9 +1243,12 @@ export function claimPreviewAllRewards(scope: 'achievements' | 'growth' | 'all')
   const prog = getOrCreatePreviewProgression();
   let xp = 0;
   let coins = 0;
+  let extraXp = 0;
+  let extraCoins = 0;
   let count = 0;
   if (scope === 'growth' || scope === 'all') {
     if (!prog.checkedInToday) {
+      // claimPreviewDailyCheckin() already credits prog.totalXp and prog.coins.
       const r = claimPreviewDailyCheckin();
       xp += r.xpAwarded;
       coins += r.coinsAwarded;
@@ -1250,6 +1259,8 @@ export function claimPreviewAllRewards(scope: 'achievements' | 'growth' | 'all')
         q.claimed = true;
         xp += q.xpReward;
         coins += q.coinReward;
+        extraXp += q.xpReward;
+        extraCoins += q.coinReward;
         count += 1;
       }
     }
@@ -1258,6 +1269,8 @@ export function claimPreviewAllRewards(scope: 'achievements' | 'growth' | 'all')
         m.claimed = true;
         xp += m.xpReward;
         coins += m.coinReward;
+        extraXp += m.xpReward;
+        extraCoins += m.coinReward;
         count += 1;
       }
     }
@@ -1268,14 +1281,19 @@ export function claimPreviewAllRewards(scope: 'achievements' | 'growth' | 'all')
         const n = Math.max(1, a.pendingStageCount ?? 1);
         a.claimed = true;
         a.pendingStageCount = 0;
-        xp += a.xpReward * n;
-        coins += a.coinReward * n;
+        a.claimedStageCount = (a.claimedStageCount ?? 0) + n;
+        const axp = a.xpReward * n;
+        const acoins = a.coinReward * n;
+        xp += axp;
+        coins += acoins;
+        extraXp += axp;
+        extraCoins += acoins;
         count += n;
       }
     }
   }
-  prog.totalXp += xp;
-  prog.coins += coins;
+  prog.totalXp += extraXp;
+  prog.coins += extraCoins;
   return {
     progression: cloneProgression(prog),
     xpAwarded: xp,

@@ -1,5 +1,5 @@
 import { AudioLines, Play, Volume2, VolumeX } from 'lucide-react';
-import { defaults, updateMix, useMix } from '../typing/mixer';
+import { auditionPack, defaults, updateMix, useMix } from '../typing/mixer';
 import { sharedSoundEngine as fx, SOUND_NAMES, qualityOrder } from '../typing/soundEngine';
 
 const channels = [
@@ -10,7 +10,7 @@ const channels = [
 export function SoundMixer() {
   const mix = useMix();
   const preview = (id: typeof channels[number][0]) => {
-    if (id === 'keys') fx.preview(mix.profile);
+    if (id === 'keys') auditionPack(mix.profile);
     else if (id === 'feedback') fx.playLineComplete();
     else if (id === 'reward') fx.award('epic');
     else fx.page('settings');

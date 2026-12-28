@@ -3,7 +3,7 @@ import { useEffect, type RefObject } from 'react';
 const FOCUSABLE_SELECTOR = [
   'button:not([disabled])',
   '[href]',
-  'input:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])',
   'textarea:not([disabled])',
   '[tabindex]:not([tabindex="-1"])'
@@ -14,7 +14,8 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
     (el) =>
       !el.hasAttribute('disabled') &&
       !el.closest('[hidden], [aria-hidden="true"]') &&
-      el.tabIndex >= 0
+      el.tabIndex >= 0 &&
+      el.getClientRects().length > 0
   );
 }
 
@@ -58,7 +59,7 @@ export function useDialogFocusTrap(
       const last = focusables[focusables.length - 1]!;
       const active = document.activeElement as HTMLElement | null;
       if (event.shiftKey) {
-        if (!active || active === first || !container.contains(active)) {
+        if (!active || active === first || active === container || !container.contains(active)) {
           event.preventDefault();
           last.focus({ preventScroll: true });
         }

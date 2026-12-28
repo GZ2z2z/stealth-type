@@ -323,7 +323,7 @@ export function OverviewView({
               <button
                 type="button"
                 className={`checkin-cta ${progression.checkedInToday ? 'is-done' : ''}`}
-                disabled={progression.checkedInToday || busyKey === 'checkin'}
+                disabled={progression.checkedInToday || Boolean(busyKey)}
                 onClick={onClaimCheckin}
               >
                 {progression.checkedInToday
@@ -405,7 +405,7 @@ export function OverviewView({
                         <button
                           type="button"
                           className="claim-btn is-xs"
-                          disabled={isClaiming}
+                          disabled={Boolean(busyKey)}
                           onClick={() => onClaimReward(q.claimKey)}
                         >
                           {isClaiming ? '…' : `领 +${q.xpReward}`}

@@ -20,7 +20,7 @@
   --hanzi:clamp(21px,2.45cqw,29px);
   --phonetic:clamp(14px,1.6cqw,18px);
   --gutter:clamp(2px,.45cqw,7px);
-  gap:10px var(--gutter); align-items:center; justify-content:center;
+  gap:14px var(--gutter); align-items:center; justify-content:center;
 }
 .st-prompt[data-density="short"] .st-zh-line {
   --hanzi:clamp(24px,3.1cqw,34px); --phonetic:clamp(16px,1.95cqw,20px); --gutter:10px;
@@ -30,7 +30,7 @@
 }
 .st-zh-group {
   display:inline-flex; align-items:center; justify-content:center;
-  flex-wrap:wrap; gap:var(--gutter); max-width:100%;
+  flex-wrap:wrap; row-gap:14px; column-gap:var(--gutter); max-width:100%;
 }
 .st-prompt .st-zh-col {
   max-width:100%; min-width:calc(var(--phonetic) * 2.38);

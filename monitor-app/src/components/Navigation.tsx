@@ -103,8 +103,19 @@ export function Navigation({
         setPopOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setPopOpen(false);
+      }
+    };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, [popOpen]);
 
   const jumpClose = (intent: Omit<JumpIntent, 'nonce'>) => {
@@ -163,6 +174,7 @@ export function Navigation({
                     {onClaimAll && unclaimedTotal > 0 && (
                       <button
                         type="button"
+                        role="menuitem"
                         className="v12-btn-claim-all"
                         style={{ padding: '3px 9px', fontSize: 11 }}
                         onClick={() => {
@@ -175,37 +187,37 @@ export function Navigation({
                     )}
                   </div>
                   {progression && !progression.checkedInToday && (
-                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'checkin' })}>
+                    <button type="button" role="menuitem" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'checkin' })}>
                       <span>今日签到打卡</span>
                       <b>去打卡 <ArrowRight size={11} /></b>
                     </button>
                   )}
                   {readyDaily > 0 && (
-                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'daily-quests' })}>
+                    <button type="button" role="menuitem" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'daily-quests' })}>
                       <span>每日任务已完成</span>
                       <b>{readyDaily} 项 <ArrowRight size={11} /></b>
                     </button>
                   )}
                   {readyWeekly > 0 && (
-                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'weekly-quests' })}>
+                    <button type="button" role="menuitem" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'weekly-quests' })}>
                       <span>每周挑战已完成</span>
                       <b>{readyWeekly} 项 <ArrowRight size={11} /></b>
                     </button>
                   )}
                   {readyMs > 0 && (
-                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'milestones' })}>
+                    <button type="button" role="menuitem" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'milestones' })}>
                       <span>生涯里程碑已达成</span>
                       <b>{readyMs} 项 <ArrowRight size={11} /></b>
                     </button>
                   )}
                   {unclaimedAch > 0 && (
-                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'achievements', filter: 'claimable' })}>
+                    <button type="button" role="menuitem" className="v12-claim-row" onClick={() => jumpClose({ tab: 'achievements', filter: 'claimable' })}>
                       <span>成就勋章待领取</span>
                       <b>{unclaimedAch} 项 / {unclaimedAchStages} 阶 <ArrowRight size={11} /></b>
                     </button>
                   )}
                   {examReady && progression?.nextExam && (
-                    <button type="button" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'rank-exam' })}>
+                    <button type="button" role="menuitem" className="v12-claim-row" onClick={() => jumpClose({ tab: 'progression', section: 'rank-exam' })}>
                       <span><GraduationCap size={12} /> {progression.nextExam.targetTierName}晋级考已就绪</span>
                       <b>去挑战 <ArrowRight size={11} /></b>
                     </button>

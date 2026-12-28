@@ -19,7 +19,7 @@ import {
   Trophy,
   Zap
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RankEmblem } from '../components/RankEmblem';
 import type { JumpIntent, NavTab, ProgressionOverview, QuestItem, RankTierId } from '../types';
 import {
@@ -68,6 +68,21 @@ export function ProgressionView({
   onNavigate
 }: ProgressionViewProps) {
   const [flashSection, setFlashSection] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+  const jumpTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+      if (jumpTimerRef.current !== null) {
+        window.clearTimeout(jumpTimerRef.current);
+        jumpTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const jumpToSection = useCallback((sectionId: string) => {
     setFlashSection(sectionId);
@@ -75,7 +90,11 @@ export function ProgressionView({
       const el = document.getElementById(sectionId);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
-    window.setTimeout(() => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = window.setTimeout(() => {
+      flashTimerRef.current = null;
       setFlashSection((cur) => (cur === sectionId ? null : cur));
     }, 2600);
   }, []);
@@ -83,7 +102,14 @@ export function ProgressionView({
   useEffect(() => {
     if (!jumpIntent || jumpIntent.tab !== 'progression') return;
     if (jumpIntent.section) {
-      window.setTimeout(() => jumpToSection(jumpIntent.section!), 80);
+      const section = jumpIntent.section;
+      if (jumpTimerRef.current !== null) {
+        window.clearTimeout(jumpTimerRef.current);
+      }
+      jumpTimerRef.current = window.setTimeout(() => {
+        jumpTimerRef.current = null;
+        jumpToSection(section);
+      }, 80);
     }
     onConsumeJump?.();
   }, [jumpIntent, onConsumeJump, jumpToSection]);
@@ -156,7 +182,7 @@ export function ProgressionView({
               <button
                 type="button"
                 className="claim-btn"
-                disabled={isClaiming}
+                disabled={Boolean(busyKey)}
                 onClick={() => onClaimReward(q.claimKey)}
               >
                 {isClaiming ? '领取中…' : `领取 +${q.xpReward} XP`}
@@ -487,7 +513,7 @@ export function ProgressionView({
               <button
                 type="button"
                 className={`checkin-cta ${data.checkedInToday ? 'is-done' : ''}`}
-                disabled={data.checkedInToday || busyKey === 'checkin'}
+                disabled={data.checkedInToday || Boolean(busyKey)}
                 onClick={onClaimCheckin}
               >
                 {data.checkedInToday ? '今日已打卡 ✓' : busyKey === 'checkin' ? '打卡中…' : '立即打卡'}
@@ -564,7 +590,7 @@ export function ProgressionView({
                         <button
                           type="button"
                           className="claim-btn is-xs"
-                          disabled={isClaiming}
+                          disabled={Boolean(busyKey)}
                           onClick={() => onClaimReward(m.claimKey)}
                         >
                           {isClaiming ? '…' : `领取 +${m.xpReward} XP · +${m.coinReward} 积分`}

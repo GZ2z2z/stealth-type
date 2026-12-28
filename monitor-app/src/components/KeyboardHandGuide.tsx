@@ -260,6 +260,7 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const effectRef = useRef<KeyEffectCanvasHandle | null>(null);
   const prevHeldKeysRef = useRef<Set<string>>(new Set());
+  const lastProcessedSeqRef = useRef<number | null>(null);
   const keyCoordCacheRef = useRef<{
     centers: Map<string, { x: number; y: number }>;
     shellOffset: { left: number; top: number; width: number; height: number } | null;
@@ -371,7 +372,12 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
 
   // Multi-key independent tap actuation + live 60fps keystroke particle/wave trigger.
   useEffect(() => {
-    if (!lastPressed) return;
+    if (!lastPressed) {
+      lastProcessedSeqRef.current = null;
+      return;
+    }
+    if (lastProcessedSeqRef.current === lastPressed.seq) return;
+    lastProcessedSeqRef.current = lastPressed.seq;
     const keyId = resolvePressedKeyId(lastPressed.key, lastPressed.code);
     if (!keyId) return;
 

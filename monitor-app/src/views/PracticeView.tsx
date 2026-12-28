@@ -47,7 +47,12 @@ import {
   resolvePressedKeyId,
   resolveReleaseKeyIds
 } from '../typing/fingerMap';
-import { SessionEngine, type SessionSnapshot, type SessionSummary } from '../typing/sessionEngine';
+import {
+  IDLE_PAUSE_THRESHOLD_MS,
+  SessionEngine,
+  type SessionSnapshot,
+  type SessionSummary
+} from '../typing/sessionEngine';
 import { soundMixer, useMix, updateMix, playSwitch, warmKeyboardSamples } from '../typing/mixer';
 import { useDialogFocusTrap } from '../utils/useDialogFocusTrap';
 import { ALL_SOUND_PROFILES, SOUND_NAMES, sharedSoundEngine } from '../typing/soundEngine';
@@ -367,8 +372,9 @@ export function PracticeView({
   onConsumeExam,
   onExamFinished,
   instanceEpoch = 0,
-  discardBeforeEpochRef
-}: PracticeViewProps) {
+  discardBeforeEpochRef,
+  onExamActiveChange
+}: PracticeViewProps & { onExamActiveChange?: (active: boolean) => void }) {
   const visuals = useVisuals();
   const [prefs, setPrefs] = useState<PracticePrefs>(() => loadPrefs());
   const [adaptivePlan, setAdaptivePlan] = useState<AdaptiveCoachPlan | null>(null);
@@ -740,8 +746,29 @@ export function PracticeView({
 
       finalizeCurrentEngine();
 
-      const metas = options.metasOverride ?? bankMetasRef.current;
+      const metasOverride = options.metasOverride ?? bankMetasRef.current;
+      let metas = metasOverride;
       const rawRequestId = requestedBankId;
+      const isSpecialBankId =
+        rawRequestId === AUTO_OPTION_VALUE ||
+        rawRequestId === 'weak-drill' ||
+        rawRequestId === 'full-benchmark' ||
+        rawRequestId.startsWith('confusion:');
+      if (!isSpecialBankId && !metas.some((m) => m.id === rawRequestId)) {
+        try {
+          const refreshedMetas = await api.listWordbanks();
+          if (reqId !== loadSeqRef.current || unmountedRef.current) {
+            return;
+          }
+          if (refreshedMetas.length > 0) {
+            metas = refreshedMetas;
+            bankMetasRef.current = refreshedMetas;
+            setBankMetas(refreshedMetas);
+          }
+        } catch {
+          // Keep existing metas if refresh fails
+        }
+      }
       const bankId = resolveAvailableBankId(rawRequestId, metas, options.stageIndex);
 
       // Mode hygiene: full-benchmark always runs in standard mode with 20 lines
@@ -1018,52 +1045,6 @@ export function PracticeView({
     [clearHeldKeys, finalizeCurrentEngine, flushEvents, resetSmartTimer]
   );
 
-  const exitExamToPractice = useCallback(() => {
-    setActiveExam(null);
-    setExamResult(null);
-    setExamSubmitting(false);
-    setExamSubmitError(null);
-    pendingExamSubmissionRef.current = null;
-    const p = prefsRef.current;
-    if (p.autoMode) {
-      coachRef.current.ensureDate();
-      const st = coachRef.current.getCurrentStage();
-      const remaining = Math.max(1, st.targetLines - st.lineInStage);
-      void startBankSession(st.bankId, {
-        isAuto: true,
-        targetLines: remaining,
-        stageIndex: st.stageIndex
-      });
-    } else {
-      void startBankSession(p.selectedBankId, { isAuto: false });
-    }
-  }, [startBankSession]);
-
-  const submitExamPayload = useCallback(
-    async (submission: RankExamSubmission) => {
-      pendingExamSubmissionRef.current = submission;
-      setExamSubmitting(true);
-      setExamSubmitError(null);
-      try {
-        await queue.flush();
-        const result = await api.submitRankExam(submission);
-        if (unmountedRef.current) return;
-        pendingExamSubmissionRef.current = null;
-        setExamResult(result);
-        onExamFinishedRef.current?.(result);
-      } catch (err) {
-        if (unmountedRef.current) return;
-        const reason = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
-        setExamSubmitError(reason.trim() || '提交晋级考核成绩失败，请点击重试');
-      } finally {
-        if (!unmountedRef.current) {
-          setExamSubmitting(false);
-        }
-      }
-    },
-    [queue]
-  );
-
   const startAutoModeRun = useCallback(
     async (metas?: WordbankMeta[], bannerPrefix?: string) => {
       const p = prefsRef.current;
@@ -1111,6 +1092,45 @@ export function PracticeView({
       });
     },
     [showTransientBanner, startBankSession]
+  );
+
+  const exitExamToPractice = useCallback(() => {
+    setActiveExam(null);
+    setExamResult(null);
+    setExamSubmitting(false);
+    setExamSubmitError(null);
+    pendingExamSubmissionRef.current = null;
+    const p = prefsRef.current;
+    if (p.autoMode) {
+      void startAutoModeRun();
+    } else {
+      void startBankSession(p.selectedBankId, { isAuto: false });
+    }
+  }, [startAutoModeRun, startBankSession]);
+
+  const submitExamPayload = useCallback(
+    async (submission: RankExamSubmission) => {
+      pendingExamSubmissionRef.current = submission;
+      setExamSubmitting(true);
+      setExamSubmitError(null);
+      try {
+        await queue.flush();
+        const result = await api.submitRankExam(submission);
+        if (unmountedRef.current) return;
+        pendingExamSubmissionRef.current = null;
+        setExamResult(result);
+        onExamFinishedRef.current?.(result);
+      } catch (err) {
+        if (unmountedRef.current) return;
+        const reason = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+        setExamSubmitError(reason.trim() || '提交晋级考核成绩失败，请点击重试');
+      } finally {
+        if (!unmountedRef.current) {
+          setExamSubmitting(false);
+        }
+      }
+    },
+    [queue]
   );
 
   // Initial load of wordbank list + first active session + initial focus
@@ -1320,6 +1340,17 @@ export function PracticeView({
     };
   }, [cancelIdleNotify, clearSmartTimer, finalizeCurrentEngine, flushEvents, isDiscarded, queue]);
 
+  // Report active Rank Exam state to App shell so tab navigation can confirm before leaving mid-exam
+  useEffect(() => {
+    onExamActiveChange?.(Boolean(activeExam && !examResult));
+  }, [activeExam, examResult, onExamActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      onExamActiveChange?.(false);
+    };
+  }, [onExamActiveChange]);
+
   // Auto-pause on window blur / tab hidden so idle time never corrupts WPM or latency
   useEffect(() => {
     const pauseForBlur = () => {
@@ -1328,9 +1359,15 @@ export function PracticeView({
       clearSmartTimer();
       engineRef.current?.pause();
       void flushEvents();
-      if (activeRef.current && !completedRef.current && !examResultRef.current && engineRef.current) {
+      if (
+        activeRef.current &&
+        !completedRef.current &&
+        !examResultRef.current &&
+        !activeExamRef.current &&
+        engineRef.current
+      ) {
         const snap = engineRef.current.getSnapshot();
-        if (snap.sessionChars > 0 || snap.cursorIndex > 0) {
+        if (snap.sessionChars > 0 || snap.cursorIndex > 0 || sprintStartedRef.current) {
           setPaused(true);
         }
       }
@@ -1431,7 +1468,7 @@ export function PracticeView({
       cancelSpeechSynthesis();
       sprintStartedRef.current = false;
       if (summary) {
-        const earnedXp = estimateSessionXp(summary.totalKeystrokes, sessionLineScaledXpRef.current);
+        const earnedXp = estimateSessionXp(summary.totalChars, sessionLineScaledXpRef.current);
         const modeLabel =
           reason === 'survival'
             ? `3心生存结束（坚持 ${sessionLinesRef.current} 行）`
@@ -1814,26 +1851,43 @@ export function PracticeView({
       if (e.key === 'Escape') {
         if (e.repeat) return;
         e.preventDefault();
+        if (pausedRef.current) {
+          pausedRef.current = false;
+          setPaused(false);
+          sharedSoundEngine.cue('resume');
+          return;
+        }
         if (activeExamRef.current) {
           showTransientBanner('晋级考核进行中，计时无法暂停（可点击「退出考核」）', 'warn');
           return;
         }
-        sharedSoundEngine.cue(pausedRef.current ? 'resume' : 'pause');
-        setPaused((prev) => {
-          const next = !prev;
-          if (next) {
-            pausedAtRef.current = Date.now();
-            engineRef.current?.pause();
-            cancelSpeechSynthesis();
-            clearHeldKeys();
-          }
-          return next;
-        });
+        sharedSoundEngine.cue('pause');
+        pausedAtRef.current = Date.now();
+        engineRef.current?.pause();
+        cancelSpeechSynthesis();
+        clearHeldKeys();
+        setPaused(true);
         return;
       }
 
       if (e.metaKey || e.ctrlKey || e.altKey) {
         return;
+      }
+
+      // Close display/audio popover and release button focus when typing a printable key
+      // so Spacebar is never hijacked by a focused toggle button inside pv-popover.
+      let releasedPopoverFocus = false;
+      if (
+        settingsOpenRef.current &&
+        !e.repeat &&
+        e.key.length === 1 &&
+        e.key.charCodeAt(0) >= 0x20 &&
+        e.key.charCodeAt(0) <= 0x7e
+      ) {
+        settingsOpenRef.current = false;
+        setSettingsOpen(false);
+        releaseControlFocus();
+        releasedPopoverFocus = true;
       }
 
       // Track live Left/Right Shift press for visual feedback & wrong-hand Shift ergonomics coaching
@@ -1847,6 +1901,7 @@ export function PracticeView({
 
       // Only yield Space/Enter to an explicitly focused button INSIDE our toolbar/stage
       if (
+        !releasedPopoverFocus &&
         e.target instanceof HTMLButtonElement &&
         rootRef.current?.contains(e.target) &&
         (e.key === ' ' || e.key === 'Enter')
@@ -1940,8 +1995,7 @@ export function PracticeView({
       setImeWarning(false);
 
       // Check opposite-hand Shift alternation before advancing cursor.
-      const preSnap = engine.getSnapshot();
-      const expectedBefore = preSnap.expectedChar;
+      const expectedBefore = engine.getExpectedChar();
       if (expectedBefore && heldShiftRef.current) {
         const wrongShift = isWrongHandShift(expectedBefore, heldShiftRef.current);
         if (wrongShift.wrong && wrongShift.expectedShiftFinger) {
@@ -2179,7 +2233,7 @@ export function PracticeView({
                   ? `自动循环 · ${nextSt.label}`
                   : `自动 ${nextSt.stageIndex + 1}/${nextSt.totalStages} · ${nextSt.label}`;
               }
-              const earnedXp = estimateSessionXp(summary.totalKeystrokes, sessionLineScaledXpRef.current);
+              const earnedXp = estimateSessionXp(summary.totalChars, sessionLineScaledXpRef.current);
               setModalDismissed(false);
               sharedSoundEngine.cue('complete');
               setCompletedSet({
@@ -2273,6 +2327,7 @@ export function PracticeView({
     handleRestartSet,
     notifySessionProgress,
     refreshAdaptivePlanAfterFlush,
+    releaseControlFocus,
     resetSmartTimer,
     showTransientBanner,
     startBankSession,
@@ -2316,11 +2371,12 @@ export function PracticeView({
     return Number.parseInt(pt, 10) || 0;
   })();
   const isGhostMode = (prefs.paceTarget ?? 'off') === 'ghost';
+  const lineKey = snapshot?.lineId || String(sessionLinesDone);
   const activeGhostEntry = useMemo(
     () => (isGhostMode && activeBank && prompt ? getGhostEntry(activeBank.id, prompt.targetText) : null),
     // Re-read after line advances so newly saved ghost records apply cleanly
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isGhostMode, activeBank?.id, prompt?.targetText, currentIndex]
+    [isGhostMode, activeBank?.id, prompt?.targetText, lineKey]
   );
 
   // Timed sprint countdown (starts on first keystroke, updates UI only on whole-second changes).
@@ -2368,10 +2424,12 @@ export function PracticeView({
     const timer = window.setInterval(() => {
       const eng = engineRef.current;
       if (!eng) return;
-      const snap = eng.getSnapshot();
+      const timing = eng.getTimingState();
+      const rawDelta =
+        timing.lastKeyTs !== null ? Math.max(0, Date.now() - timing.lastKeyTs) : 0;
       const liveDelta =
-        snap.lastKeyTs !== null ? Math.min(5000, Math.max(0, Date.now() - snap.lastKeyTs)) : 0;
-      const lineElapsed = Math.max(0, snap.sessionDurationMs - lineStart + liveDelta);
+        timing.strictExamTiming || rawDelta <= IDLE_PAUSE_THRESHOLD_MS ? rawDelta : 0;
+      const lineElapsed = Math.max(0, timing.sessionDurationMs - lineStart + liveDelta);
       const idx = activeGhost
         ? getGhostCharIndex(activeGhost, lineElapsed)
         : Math.floor((lineElapsed / 60000) * targetPaceCpm);
@@ -2400,16 +2458,23 @@ export function PracticeView({
     const cursor = snapshot?.cursorIndex ?? 0;
     let offset = 0;
     let activeWord = '';
-    for (const tok of prompt.tokens) {
+    let activeTokenIdx = -1;
+    for (let i = 0; i < prompt.tokens.length; i += 1) {
+      const tok = prompt.tokens[i]!;
       const len = tok.keys.length;
       if (cursor >= offset && cursor < offset + len && tok.kind !== 'space' && tok.gloss) {
         activeWord = tok.display.trim();
+        activeTokenIdx = i;
         break;
       }
       offset += len;
     }
-    if (activeWord && activeWord !== lastSpokenWordRef.current && /[A-Za-z]/.test(activeWord)) {
-      lastSpokenWordRef.current = activeWord;
+    const speakKey =
+      activeWord && activeTokenIdx >= 0
+        ? `${snapshot?.lineId ?? ''}:${activeTokenIdx}:${activeWord}`
+        : '';
+    if (speakKey && speakKey !== lastSpokenWordRef.current && /[A-Za-z]/.test(activeWord)) {
+      lastSpokenWordRef.current = speakKey;
       try {
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(activeWord);
@@ -2421,7 +2486,7 @@ export function PracticeView({
         // Gracefully ignore speech synthesis errors
       }
     }
-  }, [prefs.speakWord, active, paused, speechMuted, prompt, hasAnyGlossInPrompt, snapshot?.cursorIndex]);
+  }, [prefs.speakWord, active, paused, speechMuted, prompt, hasAnyGlossInPrompt, snapshot?.cursorIndex, snapshot?.lineId]);
 
   const isDictating = Boolean(prefs.dictationMode);
   const glossRanges = useMemo(() => {
@@ -2440,14 +2505,22 @@ export function PracticeView({
       : null;
 
   const progressRatio = useMemo(() => {
+    if (isSprintMode && sprintDurationLimitMsRef.current && sprintDurationLimitMsRef.current > 0) {
+      const totalSec = sprintDurationLimitMsRef.current / 1000;
+      const left = sprintSecondsLeft ?? totalSec;
+      return Math.min(1, Math.max(0, (totalSec - left) / totalSec));
+    }
+    const targetLen = sessionItems[currentIndex]?.targetText.length || 1;
+    const withinLine = snapshot ? Math.min(1, snapshot.cursorIndex / targetLen) : 0;
+    if (isSurvivalMode) {
+      return withinLine;
+    }
     const totalLines = sessionItems.length || stageTargetRef.current;
     if (totalLines <= 0) {
       return 0;
     }
-    const targetLen = sessionItems[currentIndex]?.targetText.length || 1;
-    const withinLine = snapshot ? Math.min(1, snapshot.cursorIndex / targetLen) : 0;
     return Math.min(1, (currentIndex + withinLine) / totalLines);
-  }, [sessionItems, currentIndex, snapshot]);
+  }, [isSprintMode, isSurvivalMode, sprintSecondsLeft, sessionItems, currentIndex, snapshot]);
 
   const speedValue = snapshot
     ? prefs.speedUnit === 'cpm'
@@ -2459,12 +2532,7 @@ export function PracticeView({
   const accuracyPct = snapshot ? Math.round(snapshot.accuracy * 1000) / 10 : 100;
   const combo = snapshot?.comboStreak ?? 0;
   const flowLevel: 0 | 1 | 2 | 3 = combo >= 100 ? 3 : combo >= 50 ? 2 : combo >= 25 ? 1 : 0;
-  const liveSessionXp = estimateSessionXp(snapshot?.sessionChars ?? 0, sessionLineScaledXp);
-  const partialXpHint =
-    snapshot && snapshot.cursorIndex > 0 && snapshot.sessionChars >= 0 && sessionLinesDone === 0
-      ? estimateSessionXp(snapshot.sessionChars, snapshot.cursorIndex, snapshot.accuracy)
-      : liveSessionXp;
-  const displayedSessionXp = sessionLinesDone > 0 ? liveSessionXp : partialXpHint;
+  const displayedSessionXp = estimateSessionXp(snapshot?.sessionChars ?? 0, sessionLineScaledXp);
 
   // Derive AutoCoach 7-stage ribbon state (recomputed on coachStageTick)
   const coachStage = useMemo(() => {
@@ -2529,6 +2597,10 @@ export function PracticeView({
     (mode: PracticeMode) => {
       setPrefs((p) => ({ ...p, practiceMode: mode }));
       prefsRef.current = { ...prefsRef.current, practiceMode: mode };
+      if (mode === 'standard' && prefsRef.current.autoMode) {
+        void startAutoModeRun();
+        return;
+      }
       const targetBank =
         runConfigRef.current?.requestBankId && runConfigRef.current.requestBankId !== 'full-benchmark'
           ? runConfigRef.current.requestBankId
@@ -2538,11 +2610,11 @@ export function PracticeView({
                 : prefsRef.current.selectedBankId
               : (activeBankRef.current?.id ?? prefsRef.current.selectedBankId));
       void startBankSession(targetBank, {
-        isAuto: mode === 'standard' && prefsRef.current.autoMode,
+        isAuto: false,
         modeOverride: mode
       });
     },
-    [startBankSession]
+    [startAutoModeRun, startBankSession]
   );
 
   const modalPrimaryAction = completedSet
@@ -2737,7 +2809,17 @@ export function PracticeView({
               <span>显示与声音</span>
             </button>
             {settingsOpen && (
-              <div className="pv-popover" role="dialog" aria-label="显示与声音设置">
+              <div
+                className="pv-popover"
+                role="dialog"
+                aria-label="显示与声音设置"
+                onClick={(e) => {
+                  if (e.detail > 0 && e.target instanceof HTMLButtonElement) {
+                    e.target.blur();
+                    releaseControlFocus();
+                  }
+                }}
+              >
                 <div className="pv-popover-row">
                   <span className="pv-popover-label">显示</span>
                   <div className="pv-popover-group">
@@ -3109,12 +3191,19 @@ export function PracticeView({
                     e.currentTarget.blur();
                     releaseControlFocus();
                     const nextEngine = useAdaptiveRibbon ? 'classic' : 'adaptive';
+                    prefsRef.current = { ...prefsRef.current, autoCoachEngine: nextEngine };
                     setPrefs((p) => ({ ...p, autoCoachEngine: nextEngine }));
                     if (nextEngine === 'adaptive') {
                       const st = adaptivePlan.stages[0];
                       setAdaptiveStageIdx(0);
                       adaptiveStageIdxRef.current = 0;
-                      void startBankSession(st.bankId, { isAuto: true, targetLines: st.targetLines });
+                      void startBankSession(st.bankId, {
+                        isAuto: true,
+                        targetLines: st.targetLines,
+                        stageId: st.id,
+                        stageLabel: `智能 1/${adaptivePlan.stages.length} · ${st.label}`,
+                        stageTip: st.tip
+                      });
                     } else {
                       const st = coachRef.current.getCurrentStage();
                       void startBankSession(st.bankId, {
@@ -3251,7 +3340,11 @@ export function PracticeView({
             {isDictating && showGlossToggle && <span className="pv-layout-label">默写中</span>}
             {layout && <span className="pv-layout-label">{layoutNames[layout]}</span>}
             <span className="tabular pv-line-count">
-              {sessionItems.length > 0 ? `${currentIndex + 1} / ${sessionItems.length}` : ''}
+              {isSurvivalMode || isSprintMode
+                ? `第 ${sessionLinesDone + 1} 行`
+                : sessionItems.length > 0
+                  ? `${currentIndex + 1} / ${sessionItems.length}`
+                  : ''}
             </span>
           </span>
         </div>
@@ -3326,6 +3419,7 @@ export function PracticeView({
             <TypingCanvas
               items={sessionItems}
               currentIndex={currentIndex}
+              lineKey={lineKey}
               charStates={snapshot?.charStates ?? []}
               typedChars={snapshot?.typedChars ?? []}
               cursorIndex={snapshot?.cursorIndex ?? 0}

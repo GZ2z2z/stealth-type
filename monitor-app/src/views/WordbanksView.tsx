@@ -150,12 +150,23 @@ export function WordbanksView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const maxImportBytes = 10 * 1024 * 1024;
+    if (file.size > maxImportBytes) {
+      setImportNotice({
+        kind: 'err',
+        text: `文件过大（${(file.size / (1024 * 1024)).toFixed(1)} MB），导入上限为 10 MB`
+      });
+      return;
+    }
     setImporting(true);
     setImportNotice(null);
     try {
       const content = await file.text();
       const baseName = file.name.replace(/\.[^.]+$/, '') || '导入词库';
-      const meta = await api.importCustomWordbank(baseName, content, 'en');
+      const hasZh = /[\u4e00-\u9fff]/.test(content);
+      const hasEn = /[A-Za-z]/.test(content);
+      const inferredMode: 'zh' | 'mixed' | 'en' = hasZh && hasEn ? 'mixed' : hasZh ? 'zh' : 'en';
+      const meta = await api.importCustomWordbank(baseName, content, inferredMode);
       await loadCatalog();
       setLayerFilter('dynamic');
       setImportNotice({

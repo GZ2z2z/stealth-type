@@ -40,6 +40,7 @@ import {
   formatRelativeTime,
   sanitizeSyncConfig
 } from '../utils/dashboard';
+import { useDialogFocusTrap } from '../utils/useDialogFocusTrap';
 import {
   computeUpdateProgress,
   formatBytes,
@@ -119,7 +120,14 @@ export function SettingsView({
   const [testResult, setTestResult] = useState<SyncTestResult | null>(null);
   const [sshStatus, setSshStatus] = useState<SshTunnelStatus | null>(null);
   const [sshDraft, setSshDraft] = useState<SshTunnelConfig>({ ...DEFAULT_SSH_CONFIG });
+  const [sshPortDraft, setSshPortDraft] = useState(String(DEFAULT_SSH_CONFIG.sshPort));
+  const [localPortDraft, setLocalPortDraft] = useState(String(DEFAULT_SSH_CONFIG.localPort));
+  const [remotePortDraft, setRemotePortDraft] = useState(String(DEFAULT_SSH_CONFIG.remotePort));
   const sshSyncedOnceRef = useRef(false);
+  const syncDirtyRef = useRef(false);
+  const lastSyncedConfigKeyRef = useRef<string>(
+    syncStatus?.config ? JSON.stringify(syncStatus.config) : ''
+  );
 
   const charsInputId = useId();
   const minsInputId = useId();
@@ -135,14 +143,33 @@ export function SettingsView({
   const sshRemotePortId = useId();
 
   const timerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const charsDebounceRef = useRef<number | null>(null);
   const minsDebounceRef = useRef<number | null>(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelClearBtnRef = useRef<HTMLButtonElement | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  useDialogFocusTrap(confirmClear, confirmDialogRef, cancelClearBtnRef);
+
+  useEffect(() => {
+    if (!confirmClear) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && busy !== 'clear') {
+        event.preventDefault();
+        event.stopPropagation();
+        setConfirmClear(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [confirmClear, busy]);
 
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       if (charsDebounceRef.current !== null) window.clearTimeout(charsDebounceRef.current);
       if (minsDebounceRef.current !== null) window.clearTimeout(minsDebounceRef.current);
     };
@@ -157,10 +184,19 @@ export function SettingsView({
   }, [settings.dailyGoalMinutes]);
 
   useEffect(() => {
-    if (syncStatus?.config) {
+    if (!syncStatus?.config) return;
+    const nextKey = JSON.stringify(syncStatus.config);
+    if (!syncDirtyRef.current && nextKey !== lastSyncedConfigKeyRef.current) {
+      lastSyncedConfigKeyRef.current = nextKey;
       setSyncDraft(syncStatus.config);
     }
   }, [syncStatus?.config]);
+
+  const parsePortDraft = (raw: string, fallback: number): number => {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(65535, Math.max(1, Math.round(parsed)));
+  };
 
   useEffect(() => {
     if (isPreview) return;
@@ -177,6 +213,9 @@ export function SettingsView({
           if (!sshSyncedOnceRef.current) {
             sshSyncedOnceRef.current = true;
             setSshDraft(st.config);
+            setSshPortDraft(String(st.config.sshPort));
+            setLocalPortDraft(String(st.config.localPort));
+            setRemotePortDraft(String(st.config.remotePort));
           }
         })
         .catch(() => undefined)
@@ -201,13 +240,19 @@ export function SettingsView({
         username: next.username.trim(),
         identityFile: next.identityFile.trim(),
         remoteHost: next.remoteHost.trim() || '127.0.0.1',
-        sshPort: Math.min(65535, Math.max(1, Math.round(next.sshPort || 22))),
-        localPort: Math.min(65535, Math.max(1, Math.round(next.localPort || 37890))),
-        remotePort: Math.min(65535, Math.max(1, Math.round(next.remotePort || 37890)))
+        sshPort: parsePortDraft(sshPortDraft, 22),
+        localPort: parsePortDraft(localPortDraft, 37890),
+        remotePort: parsePortDraft(remotePortDraft, 37890)
       };
+      setSshPortDraft(String(normalized.sshPort));
+      setLocalPortDraft(String(normalized.localPort));
+      setRemotePortDraft(String(normalized.remotePort));
       const st = await api.updateSshTunnelConfig(normalized);
       setSshStatus(st);
       setSshDraft(st.config);
+      setSshPortDraft(String(st.config.sshPort));
+      setLocalPortDraft(String(st.config.localPort));
+      setRemotePortDraft(String(st.config.remotePort));
       if (!silent) {
         flash('ok', st.config.enabled ? '内置 SSH 隧道已保存并启动' : '内置 SSH 隧道已保存并停止');
       }
@@ -280,6 +325,8 @@ export function SettingsView({
     setBusy('sync-save');
     try {
       const saved = await onUpdateSyncConfig(sanitizeSyncConfig(nextDraft));
+      syncDirtyRef.current = false;
+      lastSyncedConfigKeyRef.current = JSON.stringify(saved.config);
       setSyncDraft(saved.config);
       if (!silent) {
         flash('ok', '远程云端同步配置已保存');
@@ -297,7 +344,10 @@ export function SettingsView({
     setTestResult(null);
     try {
       const clean = sanitizeSyncConfig(syncDraft);
-      await onUpdateSyncConfig(clean);
+      const saved = await onUpdateSyncConfig(clean);
+      syncDirtyRef.current = false;
+      lastSyncedConfigKeyRef.current = JSON.stringify(saved.config);
+      setSyncDraft(saved.config);
       const res = await api.testSyncConnection(clean.serverUrl, clean.token);
       setTestResult(res);
       flash(res.ok && res.authenticated ? 'ok' : 'err', res.message);
@@ -312,7 +362,10 @@ export function SettingsView({
   const handleTriggerSync = async () => {
     try {
       const clean = sanitizeSyncConfig(syncDraft);
-      await onUpdateSyncConfig(clean);
+      const saved = await onUpdateSyncConfig(clean);
+      syncDirtyRef.current = false;
+      lastSyncedConfigKeyRef.current = JSON.stringify(saved.config);
+      setSyncDraft(saved.config);
       await onSyncNow();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -325,7 +378,13 @@ export function SettingsView({
     try {
       await navigator.clipboard.writeText(syncDraft.token);
       setCopiedToken(true);
-      window.setTimeout(() => setCopiedToken(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedToken(false);
+      }, 1800);
     } catch {
       flash('err', '复制令牌失败，请手动选中复制');
     }
@@ -514,8 +573,13 @@ export function SettingsView({
               type="text"
               value={syncDraft.serverUrl}
               placeholder="http://127.0.0.1:37890"
-              onChange={(e) => setSyncDraft((prev) => ({ ...prev, serverUrl: e.target.value }))}
-              onBlur={() => void saveSyncDraft(syncDraft, true)}
+              onChange={(e) => {
+                syncDirtyRef.current = true;
+                setSyncDraft((prev) => ({ ...prev, serverUrl: e.target.value }));
+              }}
+              onBlur={() => {
+                if (syncDirtyRef.current) void saveSyncDraft(syncDraft, true);
+              }}
             />
             <span className="sync-field-hint">
               推荐复用 OpenSSH 本地转发 <code>ssh -N -L 37890:127.0.0.1:37890 user@host</code>，无需公网端口或域名
@@ -531,8 +595,13 @@ export function SettingsView({
                 type={showToken ? 'text' : 'password'}
                 value={syncDraft.token}
                 placeholder="来自服务端 data/server-token.txt"
-                onChange={(e) => setSyncDraft((prev) => ({ ...prev, token: e.target.value }))}
-                onBlur={() => void saveSyncDraft(syncDraft, true)}
+                onChange={(e) => {
+                  syncDirtyRef.current = true;
+                  setSyncDraft((prev) => ({ ...prev, token: e.target.value }));
+                }}
+                onBlur={() => {
+                  if (syncDirtyRef.current) void saveSyncDraft(syncDraft, true);
+                }}
               />
               <button
                 type="button"
@@ -562,8 +631,13 @@ export function SettingsView({
               type="text"
               value={syncDraft.deviceName}
               placeholder="公司主力机 · Win11"
-              onChange={(e) => setSyncDraft((prev) => ({ ...prev, deviceName: e.target.value }))}
-              onBlur={() => void saveSyncDraft(syncDraft, true)}
+              onChange={(e) => {
+                syncDirtyRef.current = true;
+                setSyncDraft((prev) => ({ ...prev, deviceName: e.target.value }));
+              }}
+              onBlur={() => {
+                if (syncDirtyRef.current) void saveSyncDraft(syncDraft, true);
+              }}
             />
           </div>
         </div>
@@ -731,11 +805,14 @@ export function SettingsView({
               type="number"
               min={1}
               max={65535}
-              value={sshDraft.sshPort}
+              value={sshPortDraft}
               disabled={isPreview}
-              onChange={(e) =>
-                setSshDraft((p) => ({ ...p, sshPort: Number.parseInt(e.target.value, 10) || 22 }))
-              }
+              onChange={(e) => setSshPortDraft(e.target.value)}
+              onBlur={() => {
+                const port = parsePortDraft(sshPortDraft, 22);
+                setSshPortDraft(String(port));
+                setSshDraft((p) => ({ ...p, sshPort: port }));
+              }}
             />
           </div>
           <div className="sync-field">
@@ -770,11 +847,14 @@ export function SettingsView({
               type="number"
               min={1}
               max={65535}
-              value={sshDraft.localPort}
+              value={localPortDraft}
               disabled={isPreview}
-              onChange={(e) =>
-                setSshDraft((p) => ({ ...p, localPort: Number.parseInt(e.target.value, 10) || 37890 }))
-              }
+              onChange={(e) => setLocalPortDraft(e.target.value)}
+              onBlur={() => {
+                const port = parsePortDraft(localPortDraft, 37890);
+                setLocalPortDraft(String(port));
+                setSshDraft((p) => ({ ...p, localPort: port }));
+              }}
             />
           </div>
           <div className="sync-field">
@@ -796,11 +876,14 @@ export function SettingsView({
               type="number"
               min={1}
               max={65535}
-              value={sshDraft.remotePort}
+              value={remotePortDraft}
               disabled={isPreview}
-              onChange={(e) =>
-                setSshDraft((p) => ({ ...p, remotePort: Number.parseInt(e.target.value, 10) || 37890 }))
-              }
+              onChange={(e) => setRemotePortDraft(e.target.value)}
+              onBlur={() => {
+                const port = parsePortDraft(remotePortDraft, 37890);
+                setRemotePortDraft(String(port));
+                setSshDraft((p) => ({ ...p, remotePort: port }));
+              }}
             />
           </div>
         </div>
@@ -1144,7 +1227,15 @@ export function SettingsView({
               </div>
             </div>
             {confirmClear ? (
-              <div className="inline-alert is-error" role="alertdialog" aria-label="确认清空历史数据" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 10, maxWidth: 440, margin: 0 }}>
+              <div
+                ref={confirmDialogRef}
+                tabIndex={-1}
+                className="inline-alert is-error"
+                role="alertdialog"
+                aria-modal="true"
+                aria-label="确认清空历史数据"
+                style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 10, maxWidth: 440, margin: 0 }}
+              >
                 <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
                   <strong>开启云同步时将同步影响所有已连接设备。</strong>
                   <div>• 将删除：历史记录、会话明细、签到进度、任务进度、段位考试记录、段位分 RP（余额将清零）。</div>
@@ -1162,6 +1253,7 @@ export function SettingsView({
                     先备份数据库
                   </button>
                   <button
+                    ref={cancelClearBtnRef}
                     type="button"
                     className="btn-secondary"
                     disabled={busy === 'clear'}

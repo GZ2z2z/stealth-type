@@ -31,15 +31,15 @@ const CODE_TO_CAP: Readonly<Record<string, CapLabel>> = {
 
 const TAP_HOLD_MS = 135;
 
-function isEditableEventTarget(target: EventTarget | null): boolean {
+function isInteractiveOrEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
   }
-  const tag = target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-    return true;
-  }
-  return target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'));
+  return Boolean(
+    target.closest(
+      'button, a, [role="button"], [role="tab"], [role="menuitem"], input, textarea, select, [contenteditable="true"]'
+    )
+  );
 }
 
 interface KeySculptureProps {
@@ -129,7 +129,7 @@ export const KeySculpture = memo(function KeySculpture({
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || isEditableEventTarget(e.target)) {
+      if (e.ctrlKey || e.metaKey || e.altKey || isInteractiveOrEditableTarget(e.target)) {
         return;
       }
       const label = CODE_TO_CAP[e.code];

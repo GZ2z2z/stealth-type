@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
+declare const require: {
+  (id: string): unknown;
+  resolve(id: string): string;
+  cache: Record<string, unknown>;
+};
 import {
   CANONICAL_BANK_CATALOG,
+  claimPreviewAllRewards,
   claimPreviewDailyCheckin,
   claimPreviewReward,
   equipPreviewRewardItem,
@@ -40,6 +47,7 @@ import {
   countUnclaimedProgression,
   countUnclaimedGrowth,
   countUnclaimedAchievements,
+  countUnclaimedAchievementStages,
   computeKeyDragScore,
   formatRankLabel,
   formatTodayGrowthResetHint,
@@ -321,8 +329,29 @@ test('KeyboardHeatmap ANSI layout rows sum to exact 15u and zero-latency keys st
   );
   // Drag score combines both errorRate and relativeLatencyRatio (matching finger dragScore formula)
   assert.equal(computeKeyDragScore({ errorRate: 0.1, relativeLatencyRatio: 1.5 }), 54);
+  // Empirical Bayes damping prevents a 1/1 error key from dominating high-volume weak keys
+  const oneOffDrag = computeKeyDragScore({ errorRate: 1.0, relativeLatencyRatio: 1.0, count: 1 });
+  const highVolWeakDrag = computeKeyDragScore({ errorRate: 0.15, relativeLatencyRatio: 1.0, count: 100 });
+  assert.equal(oneOffDrag, 17.8);
+  assert.equal(highVolWeakDrag, 21);
+  assert.ok(oneOffDrag < highVolWeakDrag);
+  // Spotless low-sample keys must not be inflated above 0
+  assert.equal(computeKeyDragScore({ errorRate: 0, relativeLatencyRatio: 1.0, count: 1 }), 0);
+  assert.equal(
+    getKeyHeatTier({ count: 1, err: 0, errRate: 0, lat: 140, hasLatency: true, p50: 140, p90: 140, relRatio: 1.0 }, 'drag'),
+    'good'
+  );
+  // Mild shrinkage at count=10 lowers 20% error to 12% (drag 16.8 -> warn), unshrunk at count>=15
   assert.equal(
     getKeyHeatTier({ count: 10, err: 2, errRate: 0.2, lat: 140, hasLatency: true, p50: 140, p90: 180, relRatio: 1.0 }, 'drag'),
+    'warn'
+  );
+  assert.equal(
+    getKeyHeatTier({ count: 15, err: 3, errRate: 0.2, lat: 140, hasLatency: true, p50: 140, p90: 180, relRatio: 1.0 }, 'drag'),
+    'severe'
+  );
+  assert.equal(
+    getKeyHeatTier({ count: 30, err: 6, errRate: 0.2, lat: 140, hasLatency: true, p50: 140, p90: 180, relRatio: 1.0 }, 'drag'),
     'severe'
   );
 });
@@ -399,7 +428,16 @@ test('formatters, source classification, and overview helpers handle edge cases 
       minutes: 5,
       shortcut: 'Alt+R'
     }),
-    undefined
+    '__auto__'
+  );
+  assert.equal(
+    resolvePrescriptionTargetBank({
+      title: '热身归位 · 自动 7 阶段全套强化',
+      detail: 'd',
+      minutes: 3,
+      shortcut: '桌面练习 / Alt+R'
+    }),
+    '__auto__'
   );
 
   const emptyDay: DailyPoint = {
@@ -592,4 +630,91 @@ test('growth reset hint and streak shield bundle work cleanly', () => {
   const after = purchasePreviewRewardItem('streak_shield_bundle');
   assert.equal(after.streakShields, funded.streakShields + 3);
   assert.equal(after.coins, funded.coins - 650);
+});
+
+test('countUnclaimedAchievementStages only falls back when achievements list is empty', () => {
+  const base = getPreviewProgression();
+  const allClaimed = {
+    ...base,
+    unclaimedAchievementStageCount: 5,
+    achievements: base.achievements.map((a) => ({
+      ...a,
+      claimed: true,
+      pendingStageCount: 0
+    }))
+  };
+  assert.equal(countUnclaimedAchievementStages(allClaimed), 0);
+
+  const emptyWithCached = {
+    ...base,
+    unclaimedAchievementStageCount: 4,
+    achievements: []
+  };
+  assert.equal(countUnclaimedAchievementStages(emptyWithCached), 4);
+  assert.equal(countUnclaimedAchievementStages({ ...emptyWithCached, unclaimedAchievementStageCount: undefined }), 0);
+  assert.equal(countUnclaimedAchievementStages(null), 0);
+});
+
+test('preview claiming updates stage counts and avoids double-crediting daily check-in', () => {
+  const before = getPreviewProgression();
+  const ach = before.achievements.find((a) => a.unlocked && !a.claimed);
+  assert.ok(ach);
+  const prevPending = Math.max(1, ach.pendingStageCount ?? 1);
+  const prevClaimed = ach.claimedStageCount ?? 0;
+  const singleRes = claimPreviewReward(ach.claimKey);
+  const updatedAch = singleRes.progression.achievements.find((a) => a.id === ach.id);
+  assert.ok(updatedAch);
+  assert.equal(updatedAch.claimed, true);
+  assert.equal(updatedAch.pendingStageCount, 0);
+  assert.equal(updatedAch.claimedStageCount, prevClaimed + prevPending);
+  assert.equal(
+    singleRes.progression.unclaimedAchievementStageCount,
+    countUnclaimedAchievementStages(singleRes.progression)
+  );
+  assert.equal(singleRes.progression.totalXp, before.totalXp + ach.xpReward);
+  assert.equal(singleRes.progression.coins, before.coins + ach.coinReward);
+
+  // Use a fresh previewData instance to verify claimPreviewAllRewards('all')
+  // does not double-add check-in XP/coins when checkedInToday is false.
+  const modPath = require.resolve('../src/previewData');
+  delete require.cache[modPath];
+  const freshPreview = require('../src/previewData') as typeof import('../src/previewData');
+  const fresh0 = freshPreview.getPreviewProgression();
+  assert.equal(fresh0.checkedInToday, false);
+  const todayItem = fresh0.checkinWeek.find((d) => d.status === 'today');
+  const expectedCheckinXp = todayItem?.xpReward ?? 120;
+  const expectedCheckinCoins = todayItem?.coinReward ?? 40;
+  const expectedQuestXp = [...fresh0.dailyQuests, ...fresh0.weeklyQuests]
+    .filter((q) => q.completed && !q.claimed)
+    .reduce((s, q) => s + q.xpReward, 0);
+  const expectedQuestCoins = [...fresh0.dailyQuests, ...fresh0.weeklyQuests]
+    .filter((q) => q.completed && !q.claimed)
+    .reduce((s, q) => s + q.coinReward, 0);
+  const expectedMsXp = fresh0.milestones
+    .filter((m) => m.unlocked && !m.claimed)
+    .reduce((s, m) => s + m.xpReward, 0);
+  const expectedMsCoins = fresh0.milestones
+    .filter((m) => m.unlocked && !m.claimed)
+    .reduce((s, m) => s + m.coinReward, 0);
+  const expectedAchXp = fresh0.achievements
+    .filter((a) => a.unlocked && !a.claimed)
+    .reduce((s, a) => s + a.xpReward * Math.max(1, a.pendingStageCount ?? 1), 0);
+  const expectedAchCoins = fresh0.achievements
+    .filter((a) => a.unlocked && !a.claimed)
+    .reduce((s, a) => s + a.coinReward * Math.max(1, a.pendingStageCount ?? 1), 0);
+
+  const totalExpectedXp = expectedCheckinXp + expectedQuestXp + expectedMsXp + expectedAchXp;
+  const totalExpectedCoins = expectedCheckinCoins + expectedQuestCoins + expectedMsCoins + expectedAchCoins;
+
+  const bulkRes = freshPreview.claimPreviewAllRewards('all');
+  assert.equal(bulkRes.xpAwarded, totalExpectedXp);
+  assert.equal(bulkRes.coinsAwarded, totalExpectedCoins);
+  assert.equal(bulkRes.progression.totalXp, fresh0.totalXp + totalExpectedXp);
+  assert.equal(bulkRes.progression.coins, fresh0.coins + totalExpectedCoins);
+  assert.equal(bulkRes.progression.unclaimedCount, 0);
+  assert.equal(bulkRes.progression.unclaimedAchievementCount, 0);
+  assert.equal(bulkRes.progression.unclaimedAchievementStageCount, 0);
+
+  // Verify the module-level import still works cleanly
+  assert.ok(claimPreviewAllRewards('all').xpAwarded >= 0);
 });

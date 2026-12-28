@@ -44,10 +44,10 @@ export function KeyboardHeatmap({
       : metric === 'drag'
         ? [
             { tier: 'empty', label: '无基线' },
-            { tier: 'good', label: '≤1.0×' },
-            { tier: 'info', label: '≤1.25×' },
-            { tier: 'warn', label: '≤1.6×' },
-            { tier: 'severe', label: '>1.6×' }
+            { tier: 'good', label: '0 分' },
+            { tier: 'info', label: '≤12 分' },
+            { tier: 'warn', label: '≤25 分' },
+            { tier: 'severe', label: '>25 分' }
           ]
         : [
             { tier: 'empty', label: '无延迟' },

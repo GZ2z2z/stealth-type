@@ -37,6 +37,19 @@ import {
   formatUpdateError,
   type AppUpdateState
 } from './utils/updater';
+import { GHOST_STORAGE_KEY } from './utils/ghostReplay';
+
+function getHighestReachedStage(a: AchievementItem): number {
+  const stages = a.stageProgress ?? [];
+  let highest = 0;
+  for (const s of stages) {
+    if ((s.status === 'claimable' || s.status === 'claimed') && s.stage > highest) {
+      highest = s.stage;
+    }
+  }
+  if (highest > 0) return highest;
+  return a.unlocked ? (a.stage ?? 1) : 0;
+}
 
 const loadPracticeView = () => import('./views/PracticeView').then((m) => ({ default: m.PracticeView }));
 const loadOverviewView = () => import('./views/OverviewView').then((m) => ({ default: m.OverviewView }));
@@ -85,6 +98,38 @@ export function App() {
   const [isZen, setIsZen] = useState(false);
   const [themeError, setThemeError] = useState('');
   const scroll = useRef<HTMLElement>(null);
+  const examActiveRef = useRef(false);
+
+  const canLeaveExam = useCallback((nextTab: NavTab) => {
+    if (nextTab === tabRef.current) return true;
+    if (
+      tabRef.current === 'practice' &&
+      examActiveRef.current &&
+      !window.confirm('晋级考核正在计时中，切换页面不会暂停计时。确定要离开练习页吗？')
+    ) {
+      return false;
+    }
+    return true;
+  }, []);
+
+  const navigateTab = useCallback(
+    (nextTab: NavTab) => {
+      if (nextTab === tabRef.current) return;
+      if (!canLeaveExam(nextTab)) return;
+      setTab(nextTab);
+    },
+    [canLeaveExam]
+  );
+
+  const handleExamActiveChange = useCallback((isActive: boolean) => {
+    examActiveRef.current = isActive;
+  }, []);
+
+  useEffect(() => {
+    if (!themeError) return;
+    const t = window.setTimeout(() => setThemeError(''), 6000);
+    return () => window.clearTimeout(t);
+  }, [themeError]);
 
   useEffect(() => {
     scroll.current?.scrollTo(0, 0);
@@ -125,12 +170,12 @@ export function App() {
       const num = Number.parseInt(e.key, 10);
       if (num >= 1 && num <= primaryTabs.length) {
         e.preventDefault();
-        setTab(primaryTabs[num - 1]);
+        navigateTab(primaryTabs[num - 1]!);
       }
     };
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
-  }, []);
+  }, [navigateTab]);
 
   // Freeze decorative loops during scroll bursts without rerendering cards.
   useEffect(() => {
@@ -300,15 +345,17 @@ export function App() {
   syncStatusRef.current = syncStatus;
   const syncingRef = useRef(false);
   const syncRequestedRef = useRef(false);
+  const syncNotifyRequestedRef = useRef(false);
 
   const dirtyRef = useRef({ overview: true, progression: true, fingers: true, wordbanks: true });
   const overviewReqRef = useRef(0);
   const progressionReqRef = useRef(0);
   const fingerReqRef = useRef(0);
   const wordbankReqRef = useRef(0);
+  const settingsReqRef = useRef(0);
   const statsDebounceTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const seenUnlockedAchRef = useRef<Set<string> | null>(null);
+  const seenUnlockedAchRef = useRef<Map<string, number> | null>(null);
   const achToastTimersRef = useRef<Map<string, number>>(new Map());
   const startupSyncedRef = useRef(false);
   const pendingUpdateRef = useRef<Update | null>(null);
@@ -339,33 +386,45 @@ export function App() {
     };
   }, []);
 
-  // Diff newly unlocked achievements whenever progression updates (silent on first load).
+  // Diff newly reached achievement stages whenever progression updates (silent on first load).
   useEffect(() => {
     if (!progression) return;
-    const unlocked = progression.achievements.filter((a) => a.unlocked);
     if (seenUnlockedAchRef.current === null) {
-      seenUnlockedAchRef.current = new Set(unlocked.map((a) => a.id));
+      const initial = new Map<string, number>();
+      for (const a of progression.achievements) {
+        const reached = getHighestReachedStage(a);
+        if (reached > 0) initial.set(a.id, reached);
+      }
+      seenUnlockedAchRef.current = initial;
       return;
     }
-    const newlyUnlocked = unlocked.filter((a) => !seenUnlockedAchRef.current!.has(a.id));
-    if (newlyUnlocked.length === 0) return;
-    const highest = Math.max(...newlyUnlocked.map(a => qualityOrder.indexOf(normalizeRarity(a.rarity))));
-    fx.award(qualityOrder[highest]);
-    for (const a of newlyUnlocked) {
-      seenUnlockedAchRef.current.add(a.id);
+    const newlyUnlocked: Array<{ ach: AchievementItem; key: string }> = [];
+    for (const a of progression.achievements) {
+      const reached = getHighestReachedStage(a);
+      const prevReached = seenUnlockedAchRef.current.get(a.id) ?? 0;
+      if (reached > prevReached) {
+        seenUnlockedAchRef.current.set(a.id, reached);
+        newlyUnlocked.push({
+          ach: { ...a, stage: reached },
+          key: `${a.id}:${reached}`
+        });
+      }
     }
+    if (newlyUnlocked.length === 0) return;
+    const highest = Math.max(...newlyUnlocked.map(x => qualityOrder.indexOf(normalizeRarity(x.ach.rarity))));
+    fx.award(qualityOrder[highest]);
     setAchToasts((prev) => {
-      const existing = new Set(prev.map((x) => x.id));
-      const additions = newlyUnlocked.filter((x) => !existing.has(x.id));
+      const existing = new Set(prev.map((x) => `${x.id}:${x.stage ?? 1}`));
+      const additions = newlyUnlocked.filter((x) => !existing.has(x.key)).map((x) => x.ach);
       return additions.length > 0 ? [...additions, ...prev].slice(0, 6) : prev;
     });
-    for (const a of newlyUnlocked) {
-      if (achToastTimersRef.current.has(a.id)) continue;
+    for (const entry of newlyUnlocked) {
+      if (achToastTimersRef.current.has(entry.key)) continue;
       const t = window.setTimeout(() => {
-        achToastTimersRef.current.delete(a.id);
-        setAchToasts((prev) => prev.filter((x) => x.id !== a.id));
+        achToastTimersRef.current.delete(entry.key);
+        setAchToasts((prev) => prev.filter((x) => `${x.id}:${x.stage ?? 1}` !== entry.key));
       }, 4200);
-      achToastTimersRef.current.set(a.id, t);
+      achToastTimersRef.current.set(entry.key, t);
     }
   }, [progression]);
 
@@ -512,13 +571,22 @@ export function App() {
       // A purchase can finish after the in-flight request took its snapshot.
       if (syncingRef.current) {
         syncRequestedRef.current = true;
+        if (!silent) {
+          syncNotifyRequestedRef.current = true;
+        }
         return;
       }
       syncingRef.current = true;
       setSyncing(true);
+      let notifyNext = !silent;
+      let lastShouldNotify = !silent;
       try {
         do {
+          const shouldNotify = notifyNext || syncNotifyRequestedRef.current;
+          lastShouldNotify = shouldNotify;
           syncRequestedRef.current = false;
+          syncNotifyRequestedRef.current = false;
+          notifyNext = false;
           const res = await api.syncNow();
           setSyncStatus(res.status);
           if (res.epochRealigned) {
@@ -526,19 +594,24 @@ export function App() {
           } else if (res.pulled > 0 || res.progressionMerged) {
             scheduleStatsRefreshRef.current();
           }
-          if (!silent) {
+          if (shouldNotify) {
             fx.cue(res.ok ? 'sync' : 'error');
             flashProgressionToast(res.ok ? 'ok' : 'err', res.message);
           }
-        } while (syncRequestedRef.current && syncStatusRef.current?.config.enabled);
+        } while (
+          syncRequestedRef.current &&
+          (syncStatusRef.current?.config.enabled || syncNotifyRequestedRef.current)
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         void loadSyncStatus();
-        if (!silent) {
+        if (lastShouldNotify || syncNotifyRequestedRef.current) {
+          syncNotifyRequestedRef.current = false;
           flashProgressionToast('err', `同步失败：${msg}`);
         }
       } finally {
         syncingRef.current = false;
+        syncNotifyRequestedRef.current = false;
         setSyncing(false);
       }
     },
@@ -712,7 +785,10 @@ export function App() {
     ])
       .then(([cfg, dir, sync]) => {
         if (cancelled) return;
-        setSettings(cfg);
+        if (settingsReqRef.current === 0) {
+          settingsRef.current = cfg;
+          setSettings(cfg);
+        }
         setDataDir(dir);
         if (sync) {
           setSyncStatus(sync);
@@ -755,8 +831,10 @@ export function App() {
 
   const scheduleStatsRefresh = useCallback(() => {
     dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
+    if (tabRef.current === 'practice') {
+      return;
+    }
     if (statsDebounceTimerRef.current !== null) return;
-    const delayMs = tabRef.current === 'practice' ? 3500 : 350;
     statsDebounceTimerRef.current = window.setTimeout(() => {
       statsDebounceTimerRef.current = null;
       setStatsVersion((v) => v + 1);
@@ -764,7 +842,7 @@ export function App() {
       if (tabRef.current !== 'practice' && syncStatusRef.current?.config.enabled) {
         void loadSyncStatus();
       }
-    }, delayMs);
+    }, 350);
   }, [refreshVisible, loadSyncStatus]);
 
   const scheduleStatsRefreshRef = useRef(scheduleStatsRefresh);
@@ -806,10 +884,14 @@ export function App() {
 
   const handleUpdateSettings = useCallback(
     async (next: AppSettings) => {
+      const reqId = ++settingsReqRef.current;
       const previous = settingsRef.current;
+      settingsRef.current = next;
       setSettings(next);
       try {
         const saved = await api.updateSettings(next);
+        if (reqId !== settingsReqRef.current) return;
+        settingsRef.current = saved;
         setSettings(saved);
         dirtyRef.current.overview = true;
         dirtyRef.current.progression = true;
@@ -818,7 +900,10 @@ export function App() {
           void loadProgression();
         }
       } catch (err) {
-        setSettings(previous);
+        if (reqId === settingsReqRef.current) {
+          settingsRef.current = previous;
+          setSettings(previous);
+        }
         throw err;
       }
     },
@@ -837,6 +922,11 @@ export function App() {
 
   const handleCleared = useCallback(async () => {
     clearStoredAutoCoach();
+    try {
+      localStorage.removeItem(GHOST_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     seenUnlockedAchRef.current = null;
     for (const timer of achToastTimersRef.current.values()) {
       window.clearTimeout(timer);
@@ -948,10 +1038,14 @@ export function App() {
     [flashProgressionToast, handleSyncNow]
   );
 
-  const handleJump = useCallback((intent: Omit<JumpIntent, 'nonce'>) => {
-    setJumpIntent({ ...intent, nonce: Date.now() });
-    setTab(intent.tab);
-  }, []);
+  const handleJump = useCallback(
+    (intent: Omit<JumpIntent, 'nonce'>) => {
+      if (!canLeaveExam(intent.tab)) return;
+      setJumpIntent({ ...intent, nonce: Date.now() });
+      setTab(intent.tab);
+    },
+    [canLeaveExam]
+  );
 
   const handleConsumeJump = useCallback(() => {
     setJumpIntent(null);
@@ -1034,7 +1128,7 @@ export function App() {
     <div className={`app-shell${isZen && tab === 'practice' ? ' is-zen' : ''}`}>
       <Navigation
         active={tab}
-        onSelect={setTab}
+        onSelect={navigateTab}
         onJump={handleJump}
         onClaimAll={(scope) => void handleClaimAllRewards(scope)}
         theme={resolvedTheme}
@@ -1061,7 +1155,34 @@ export function App() {
       <main ref={scroll} className={`main-scroll ${tab === 'practice' ? 'practice-mode' : ''}`}>
         {themeError && (
           <div role="alert" className="inline-alert is-error">
-            {themeError}
+            <span>{themeError}</span>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '2px 10px', fontSize: 12 }}
+              onClick={() => setThemeError('')}
+            >
+              关闭
+            </button>
+          </div>
+        )}
+        {tab === 'practice' && progressionToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`inline-alert page-toast ${progressionToast.kind === 'err' ? 'is-error' : 'is-celebrate'}`}
+            style={{
+              position: 'fixed',
+              top: 64,
+              right: 20,
+              zIndex: 40,
+              maxWidth: 380,
+              margin: 0,
+              pointerEvents: 'none',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.12)'
+            }}
+          >
+            <span>{progressionToast.text}</span>
           </div>
         )}
         {(practiceMounted || tab === 'practice') && (
@@ -1077,8 +1198,9 @@ export function App() {
                   key={practiceEpoch}
                   instanceEpoch={practiceEpoch}
                   discardBeforeEpochRef={discardPracticeBeforeEpochRef}
-                  onNavigate={setTab}
-                  onNavigateOverview={() => setTab('overview')}
+                  onNavigate={navigateTab}
+                  onNavigateOverview={() => navigateTab('overview')}
+                  onExamActiveChange={handleExamActiveChange}
                   theme={resolvedTheme}
                   initialBankId={practiceLaunch.bankId}
                   initialBankRequestKey={practiceLaunch.key}
@@ -1110,7 +1232,7 @@ export function App() {
           >
             <Suspense fallback={<ViewLoadingFallback />}>
               <div className="page-in" data-view={tab} key={tab}>
-                {(tab === 'achievements' || tab === 'shop') && progressionToast && (
+                {tab !== 'overview' && tab !== 'progression' && progressionToast && (
                   <div
                     role="status"
                     aria-live="polite"

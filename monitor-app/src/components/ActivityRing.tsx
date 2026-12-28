@@ -1,4 +1,15 @@
+import { memo } from 'react';
 import { computeActivityRingProgress, formatFixed, safeFinite } from '../utils/dashboard';
+
+const RING_TICKS = Array.from({ length: 60 }, (_, i) => (
+  <path
+    key={i}
+    d={i % 5 ? 'M84 1v3' : 'M84 0v6'}
+    stroke="var(--text-muted)"
+    strokeOpacity={i % 5 ? 0.38 : 0.8}
+    transform={`rotate(${i * 6} 84 84)`}
+  />
+));
 
 interface ActivityRingProps {
   charsDone: number;
@@ -7,7 +18,12 @@ interface ActivityRingProps {
   minutesGoal: number;
 }
 
-export function ActivityRing({ charsDone, charsGoal, minutesDone, minutesGoal }: ActivityRingProps) {
+export const ActivityRing = memo(function ActivityRing({
+  charsDone,
+  charsGoal,
+  minutesDone,
+  minutesGoal
+}: ActivityRingProps) {
   const { ringCharPct, displayCharPct, ringMinPct } = computeActivityRingProgress(
     charsDone,
     charsGoal,
@@ -32,15 +48,7 @@ export function ActivityRing({ charsDone, charsGoal, minutesDone, minutesGoal }:
         role="img"
         aria-label={`今日击键完成 ${displayCharPct}%，击键 ${safeCharsDone} / ${safeCharsGoal}，时长 ${formatFixed(safeMinutesDone)} / ${safeMinutesGoal} 分钟`}
       >
-        {Array.from({ length: 60 }, (_, i) => (
-          <path
-            key={i}
-            d={i % 5 ? 'M84 1v3' : 'M84 0v6'}
-            stroke="var(--text-muted)"
-            strokeOpacity={i % 5 ? 0.38 : 0.8}
-            transform={`rotate(${i * 6} 84 84)`}
-          />
-        ))}
+        {RING_TICKS}
         <g transform="rotate(-90 84 84)">
           <circle cx={84} cy={84} r={rOuter} fill="none" stroke="var(--accent-soft)" strokeWidth={11} />
           {ringCharPct > 0 && (
@@ -113,4 +121,4 @@ export function ActivityRing({ charsDone, charsGoal, minutesDone, minutesGoal }:
       </div>
     </div>
   );
-}
+});

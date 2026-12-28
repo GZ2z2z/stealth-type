@@ -610,6 +610,69 @@ function solveFingerToSvgTarget(
   }
 }
 
+function calibrateRigHomePose(
+  rig: LoadedHandRig,
+  svgWidth: number,
+  svgHeight: number,
+  keyCrownOffset: number,
+  snapCurrent = false
+): void {
+  const sx = svgWidth / BASE_SVG_W;
+  const sy = svgHeight / BASE_SVG_H;
+  for (const slot of FINGER_SLOTS) {
+    rig.homeTipsSvg[slot] = {
+      x: BASE_HOME_KEYS[rig.side][slot].x * sx,
+      y: BASE_HOME_KEYS[rig.side][slot].y * sy - keyCrownOffset * sy
+    };
+  }
+
+  const base = makeHomeAngles(rig.side);
+  const initialPose: HandPoseState = {
+    rootX: 0,
+    rootY: 0,
+    rootZ: 120 * rig.sFactor,
+    wristX: base.wrist[0],
+    wristY: base.wrist[1],
+    wristZ: base.wrist[2],
+    fingers: {
+      pinky: cloneFingerAngles(base.fingers.pinky),
+      ring: cloneFingerAngles(base.fingers.ring),
+      middle: cloneFingerAngles(base.fingers.middle),
+      index: cloneFingerAngles(base.fingers.index),
+      thumb: cloneFingerAngles(base.fingers.thumb)
+    },
+    glow: { pinky: 0, ring: 0, middle: 0, index: 0, thumb: 0 }
+  };
+
+  rig.homePose = clonePose(initialPose);
+  rig.poseCache.clear();
+
+  // Lock middle fingertip accurately onto its home key (D for left, K for right).
+  applyPoseToRig(rig, initialPose, null);
+  TMP_VEC.setFromMatrixPosition(rig.fingers.middle.tip.matrixWorld);
+  const midTargetWorldX = rig.homeTipsSvg.middle.x;
+  const midTargetWorldY = svgHeight - rig.homeTipsSvg.middle.y;
+  rig.homeRoot.set(
+    midTargetWorldX - TMP_VEC.x,
+    midTargetWorldY - TMP_VEC.y,
+    120 * rig.sFactor
+  );
+  rig.homePose.rootX = rig.homeRoot.x;
+  rig.homePose.rootY = rig.homeRoot.y;
+  rig.homePose.rootZ = rig.homeRoot.z;
+
+  // Fine-tune every resting finger slightly with rotation-only CCD so all 5 rest cleanly over home keys.
+  for (const slot of FINGER_SLOTS) {
+    const ht = rig.homeTipsSvg[slot];
+    solveFingerToSvgTarget(rig, rig.homePose, slot, ht.x, svgHeight - ht.y, svgHeight, 10);
+  }
+  if (snapCurrent) {
+    rig.current = clonePose(rig.homePose);
+  }
+  rig.target = clonePose(rig.homePose);
+  applyPoseToRig(rig, rig.current, null);
+}
+
 function buildHandRig(
   side: HandSide,
   gltfScene: THREE.Group,
@@ -738,16 +801,7 @@ function buildHandRig(
   halo.renderOrder = 2;
   halo.scale.set(52 * sFactor, 52 * sFactor, 1);
 
-  const sx = svgWidth / BASE_SVG_W;
-  const sy = svgHeight / BASE_SVG_H;
   const homeTipsSvg = {} as Record<FingerSlot, { x: number; y: number }>;
-  for (const slot of FINGER_SLOTS) {
-    homeTipsSvg[slot] = {
-      x: BASE_HOME_KEYS[side][slot].x * sx,
-      y: BASE_HOME_KEYS[side][slot].y * sy - keyCrownOffset * sy
-    };
-  }
-
   const base = makeHomeAngles(side);
   const initialPose: HandPoseState = {
     rootX: 0,
@@ -791,28 +845,7 @@ function buildHandRig(
     strike: null
   };
 
-  // Lock middle fingertip accurately onto its home key (D for left, K for right).
-  applyPoseToRig(rig, initialPose, null);
-  TMP_VEC.setFromMatrixPosition(fingers.middle.tip.matrixWorld);
-  const midTargetWorldX = homeTipsSvg.middle.x;
-  const midTargetWorldY = svgHeight - homeTipsSvg.middle.y;
-  rig.homeRoot.set(
-    midTargetWorldX - TMP_VEC.x,
-    midTargetWorldY - TMP_VEC.y,
-    120 * sFactor
-  );
-  rig.homePose.rootX = rig.homeRoot.x;
-  rig.homePose.rootY = rig.homeRoot.y;
-  rig.homePose.rootZ = rig.homeRoot.z;
-
-  // Fine-tune every resting finger slightly with rotation-only CCD so all 5 rest cleanly over home keys.
-  for (const slot of FINGER_SLOTS) {
-    const ht = homeTipsSvg[slot];
-    solveFingerToSvgTarget(rig, rig.homePose, slot, ht.x, svgHeight - ht.y, svgHeight, 10);
-  }
-  rig.current = clonePose(rig.homePose);
-  rig.target = clonePose(rig.homePose);
-  applyPoseToRig(rig, rig.current, null);
+  calibrateRigHomePose(rig, svgWidth, svgHeight, keyCrownOffset, true);
 
   return rig;
 }
@@ -1103,9 +1136,13 @@ export function Hand3DOverlay({
     onUnavailable
   };
 
+  const keyCrownOffsetRef = useRef(keyCrownOffset);
+  keyCrownOffsetRef.current = keyCrownOffset;
+  const lastCrownOffsetRef = useRef(keyCrownOffset);
   const syncTargetsRef = useRef<(() => void) | null>(null);
   const syncThemeRef = useRef<((nextTheme: 'light' | 'dark', nextMat: HandMaterialId | string) => void) | null>(null);
   const syncActiveRef = useRef<((isActive: boolean) => void) | null>(null);
+  const syncCrownOffsetRef = useRef<((nextOffset: number) => void) | null>(null);
   const triggerStrikeRef = useRef<
     ((payload: Strike) => void) | null
   >(null);
@@ -1329,6 +1366,16 @@ export function Hand3DOverlay({
       scheduleFrame();
     };
 
+    const syncCrownOffset = (nextOffset: number) => {
+      const p = propsRef.current;
+      for (const rig of [hands.left, hands.right]) {
+        if (!rig) continue;
+        calibrateRigHomePose(rig, p.svgWidth, p.svgHeight, nextOffset, false);
+      }
+      syncTargets();
+      scheduleFrame();
+    };
+
     document.addEventListener('visibilitychange', onVisibilityChange);
     canvas.addEventListener('webglcontextlost', onContextLost, false);
     canvas.addEventListener('webglcontextrestored', onContextRestored, false);
@@ -1336,6 +1383,7 @@ export function Hand3DOverlay({
     syncTargetsRef.current = syncTargets;
     syncThemeRef.current = syncTheme;
     syncActiveRef.current = syncActive;
+    syncCrownOffsetRef.current = syncCrownOffset;
     triggerStrikeRef.current = triggerStrike;
 
     // Keep the skeleton and cached poses, but stop drawing scrolled-out previews.
@@ -1392,7 +1440,7 @@ export function Hand3DOverlay({
                 propsRef.current.theme,
                 propsRef.current.handMaterial,
                 haloTex,
-                keyCrownOffset
+                keyCrownOffsetRef.current
               );
               if (!rig) {
                 disposeLoadedScene(gltf.scene);
@@ -1422,6 +1470,7 @@ export function Hand3DOverlay({
       syncTargetsRef.current = null;
       syncThemeRef.current = null;
       syncActiveRef.current = null;
+      syncCrownOffsetRef.current = null;
       triggerStrikeRef.current = null;
       cancelPendingFrame();
       visibility.disconnect();
@@ -1458,7 +1507,13 @@ export function Hand3DOverlay({
         container.removeChild(canvas);
       }
     };
-  }, [svgWidth, svgHeight, keyCrownOffset]);
+  }, [svgWidth, svgHeight]);
+
+  useEffect(() => {
+    if (lastCrownOffsetRef.current === keyCrownOffset) return;
+    lastCrownOffsetRef.current = keyCrownOffset;
+    syncCrownOffsetRef.current?.(keyCrownOffset);
+  }, [keyCrownOffset]);
 
   useEffect(() => {
     syncTargetsRef.current?.();

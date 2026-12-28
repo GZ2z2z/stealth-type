@@ -1,15 +1,15 @@
 import { Activity, Gauge, Target } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { KeyboardHeatmap } from '../components/KeyboardHeatmap';
-import type { ConfusionPairStat, FingerKeyStats } from '../types';
+import type { ConfusionPairStat, FingerKeyStats, KeyStat } from '../types';
 import { getFingerInfo } from '../typing/fingerMap';
 import { computeStabilityRatio, formatConsistencyLabel } from '../utils/analytics';
 import {
   type AnsiHeatmapKeyDef,
   type HeatmapMetric,
-  type MergedKeyStat,
   computeKeyDragScore,
   formatPercent,
+  mergeKeyStats,
   safeFinite
 } from '../utils/dashboard';
 
@@ -38,10 +38,21 @@ export function FingersKeysView({
   onStartPractice
 }: FingersKeysViewProps) {
   const [metric, setMetric] = useState<HeatmapMetric>('drag');
-  const [selectedKey, setSelectedKey] = useState<{
-    def: AnsiHeatmapKeyDef;
-    stat: MergedKeyStat;
-  } | null>(null);
+  const [selectedKeyDef, setSelectedKeyDef] = useState<AnsiHeatmapKeyDef | null>(null);
+
+  const byKey = useMemo(() => {
+    const map = new Map<string, KeyStat>();
+    for (const k of data?.keys ?? []) {
+      map.set(k.key, k);
+    }
+    return map;
+  }, [data?.keys]);
+
+  const selectedKey = useMemo(() => {
+    if (!selectedKeyDef) return null;
+    const stat = mergeKeyStats(selectedKeyDef.match ?? [], byKey);
+    return { def: selectedKeyDef, stat };
+  }, [selectedKeyDef, byKey]);
 
   const fingers = data?.fingers ?? [];
   const confusions = data?.confusionPairs ?? [];
@@ -192,7 +203,13 @@ export function FingersKeysView({
         <div className="card finger-kpi-tile">
           <span className="finger-kpi-label">节奏稳定度 (P90/P50)</span>
           <strong>{stabilityRatio !== null ? `${stabilityRatio.toFixed(2)}×` : '--'}</strong>
-          <small>{stabilityRatio !== null && stabilityRatio <= 1.8 ? '分布紧致' : '存在卡顿长尾'}</small>
+          <small>
+            {stabilityRatio === null
+              ? '样本不足'
+              : stabilityRatio <= 1.8
+                ? '分布紧致'
+                : '存在卡顿长尾'}
+          </small>
         </div>
         <div className="card finger-kpi-tile">
           <span className="finger-kpi-label">最拖后腿手指</span>
@@ -211,8 +228,8 @@ export function FingersKeysView({
           <KeyboardHeatmap
             keys={data?.keys ?? []}
             metric={metric}
-            selectedKeyId={selectedKey?.def.id ?? null}
-            onSelectKey={setSelectedKey}
+            selectedKeyId={selectedKeyDef?.id ?? null}
+            onSelectKey={(selection) => setSelectedKeyDef(selection?.def ?? null)}
           />
         </div>
 
@@ -240,7 +257,7 @@ export function FingersKeysView({
                 <button
                   type="button"
                   className="btn-secondary is-compact"
-                  onClick={() => setSelectedKey(null)}
+                  onClick={() => setSelectedKeyDef(null)}
                 >
                   返回排行
                 </button>
@@ -346,7 +363,9 @@ export function FingersKeysView({
                         className="btn-secondary is-compact"
                         onClick={() => {
                           if (c.category === '漏按 Shift' || c.category === '误按 Shift/大写') {
-                            const sf = getFingerInfo(c.expected).shiftFinger;
+                            const sf =
+                              getFingerInfo(c.expected).shiftFinger ??
+                              getFingerInfo(c.actual).shiftFinger;
                             onStartPractice(sf === '左1' ? 'left-shift' : 'right-shift');
                           } else {
                             onStartPractice(

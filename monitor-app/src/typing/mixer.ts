@@ -57,6 +57,9 @@ export function adoptPack(id: string, force = false) {
   const profile = normalizeSoundProfile(id);
   if (force || state.equipped !== profile) {
     updateMix({ profile, equipped: profile, keysOn: force || state.keysOn });
+    if (force && !state.muted && state.master > 0 && state.keys > 0) {
+      void prepareKeyboard();
+    }
   }
 }
 export function playSwitch(code = 'KeyA', hold = false, flowLevel = 0) {
@@ -68,22 +71,64 @@ export function playSwitch(code = 'KeyA', hold = false, flowLevel = 0) {
 
 // Decode the bundled PCM on demand, without opening an output device on startup.
 let samples: Promise<void> | undefined;
-function prepareKeyboard() {
+let samplesReady = false;
+let auditionSeq = 0;
+function prepareKeyboard(): Promise<void> {
   samples ??= fetch('/keys.wav')
     .then(response => {
       if (!response.ok) throw new Error(String(response.status));
       return response.arrayBuffer();
     })
     .then(bytes => new OfflineAudioContext(1, 1, 32000).decodeAudioData(bytes))
-    .then(buffer => fx.setKeyboardSamples(buffer))
+    .then(buffer => {
+      fx.setKeyboardSamples(buffer);
+      samplesReady = true;
+    })
     .catch(error => {
       samples = undefined;
+      samplesReady = false;
       console.warn('Keyboard samples unavailable', error);
     });
+  return samples;
+}
+export function prepareKeyboardForAudition(): Promise<void> {
+  if (state.muted || !state.master || !state.keys) return Promise.resolve();
+  if (!fx.isEnabled()) fx.setEnabled(true);
+  return prepareKeyboard();
+}
+export function auditionPack(packId?: string): void {
+  if (state.muted || !state.master || !state.keys) return;
+  const profile = normalizeSoundProfile(packId ?? state.profile);
+  const seq = ++auditionSeq;
+  if (!fx.isEnabled()) fx.setEnabled(true);
+  if (samplesReady) {
+    fx.preview(profile);
+    return;
+  }
+  void prepareKeyboard().then(() => {
+    if (seq === auditionSeq && samplesReady && !state.muted && state.master > 0 && state.keys > 0) {
+      fx.preview(profile);
+    }
+  });
+}
+export function auditionSwitch(packId: string, code: string): void {
+  if (state.muted || !state.master || !state.keys) return;
+  const profile = normalizeSoundProfile(packId);
+  if (!fx.isEnabled()) fx.setEnabled(true);
+  if (samplesReady) {
+    fx.trySwitch(profile, code);
+    return;
+  }
+  const seq = ++auditionSeq;
+  void prepareKeyboard().then(() => {
+    if (seq === auditionSeq && samplesReady && !state.muted && state.master > 0 && state.keys > 0) {
+      fx.trySwitch(profile, code);
+    }
+  });
 }
 export function warmKeyboardSamples() {
-  if (state.muted || !state.master || !state.keysOn || !state.keys) return;
-  prepareKeyboard();
+  if (state.muted || !state.master || !state.keys) return;
+  void prepareKeyboard();
 }
 function subscribe(fn: () => void) {
   observers.add(fn);

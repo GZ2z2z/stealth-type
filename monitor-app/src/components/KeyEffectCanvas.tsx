@@ -163,7 +163,14 @@ export const KeyEffectCanvas = forwardRef<KeyEffectCanvasHandle, KeyEffectCanvas
               ? Math.max(1, Math.ceil(spawned.length * intensityRef.current))
               : spawned.length;
           const pool = particlesRef.current;
-          pool.push(...spawned.slice(0, keepCount));
+          if (keepCount >= spawned.length) {
+            pool.push(...spawned);
+          } else {
+            const step = spawned.length / keepCount;
+            for (let i = 0; i < keepCount; i++) {
+              pool.push(spawned[Math.min(spawned.length - 1, Math.floor(i * step))]!);
+            }
+          }
           if (pool.length > MAX_PARTICLES) {
             pool.splice(0, pool.length - MAX_PARTICLES);
           }
@@ -184,8 +191,7 @@ export const KeyEffectCanvas = forwardRef<KeyEffectCanvasHandle, KeyEffectCanvas
           width: '100%',
           height: '100%',
           pointerEvents: 'none',
-          zIndex: 6,
-          opacity: Math.min(0.88, Math.max(0.28, intensity))
+          zIndex: 6
         }}
       />
     );

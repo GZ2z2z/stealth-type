@@ -355,6 +355,202 @@ describe('SessionEngine', () => {
     assert.equal(summary.avgCpm, 257.1);
     assert.ok(summary.rawCpm > summary.avgCpm);
   });
+
+  it('excludes errors and corrected retries from consistencySamples (Rust parity)', () => {
+    let now = 1000;
+    const engine = new SessionEngine('en-common', '英文高频', { nowFn: () => now });
+    // Type 12 clean chars at exact 200ms spacing, interspersed with errors + backspaced corrections at wild latencies.
+    engine.startLine(makeItem('abcdefghijkl'), 'line-cons');
+    engine.handleInput('a');
+    for (let i = 1; i < 12; i += 1) {
+      const target = 'abcdefghijkl'[i]!;
+      if (i % 3 === 0) {
+        now += 950;
+        engine.handleInput('z'); // wrong key must NOT pollute consistencySamples
+        now += 400;
+        engine.handleBackspace();
+        now += 900;
+        const corrected = engine.handleInput(target); // wasCorrected must NOT pollute consistencySamples
+        assert.equal(corrected.event?.wasCorrected, true);
+      } else {
+        now += 200;
+        engine.handleInput(target);
+      }
+    }
+    const { summary } = engine.finishSession();
+    // All first-try clean intervals were exact 200ms => 100% consistency (8 clean intervals < 10 so null here).
+    assert.equal(summary.consistency, null);
+
+    // Repeat with 16 clean chars (12+ clean first-try intervals at 200ms) + errors/corrections at 950ms
+    now = 50000;
+    const eng2 = new SessionEngine('en-common', '英文高频', { nowFn: () => now });
+    const line = 'abcdefghijklmnop';
+    eng2.startLine(makeItem(line), 'line-cons-2');
+    eng2.handleInput(line[0]!);
+    for (let i = 1; i < line.length; i += 1) {
+      if (i === 5 || i === 10) {
+        now += 1100;
+        eng2.handleInput('x');
+        now += 350;
+        eng2.handleBackspace();
+        now += 1200;
+        eng2.handleInput(line[i]!);
+      } else {
+        now += 200;
+        eng2.handleInput(line[i]!);
+      }
+    }
+    assert.equal(eng2.finishSession().summary.consistency, 100);
+  });
+
+  it('does not penalize prior lines CPM on a single wrong key on a new line, and exposes fast getters', () => {
+    let now = 1000;
+    const engine = new SessionEngine('en-common', '英文高频', { nowFn: () => now });
+    engine.startLine(makeItem('abcd'), 'l1');
+    assert.equal(engine.getExpectedChar(), 'a');
+    assert.deepEqual(engine.getTimingState(), {
+      sessionDurationMs: 0,
+      lastKeyTs: null,
+      strictExamTiming: false
+    });
+
+    engine.handleInput('a');
+    now += 250;
+    engine.handleInput('b');
+    now += 250;
+    engine.handleInput('c');
+    now += 250;
+    const done1 = engine.handleInput('d');
+    assert.equal(done1.snapshot.liveCpm, 240);
+    assert.equal(engine.getExpectedChar(), null);
+    assert.deepEqual(engine.getTimingState(), {
+      sessionDurationMs: 750,
+      lastKeyTs: 1750,
+      strictExamTiming: false
+    });
+
+    // Start line 2 and type a single wrong key: prior line CPM must remain 240 (not drop to (4-2)=2 intervals = 160 CPM).
+    now += 1000;
+    engine.startLine(makeItem('wxyz'), 'l2');
+    assert.equal(engine.getExpectedChar(), 'w');
+    const wrong = engine.handleInput('q');
+    assert.equal(wrong.accepted, false);
+    assert.equal(wrong.snapshot.liveCpm, 240);
+    const { summary } = engine.finishSession();
+    assert.equal(summary.avgCpm, 240);
+    assert.equal(summary.errorCount, 1);
+
+    // Contract parity: chars === 1, lineCount === 1 with durationMs >= 200 uses effectiveChars = 1
+    let t = 0;
+    const oneChar = new SessionEngine('en-common', '英文高频', { nowFn: () => t });
+    oneChar.startLine(makeItem('ab'), 'l-one');
+    oneChar.handleInput('x');
+    t += 300;
+    const hit = oneChar.handleInput('b');
+    assert.equal(hit.snapshot.liveCpm, 200);
+  });
+
+  it('suppresses bigram/sameFinger across unfixed errors and pauses, re-records error lag after backspace, locks finishSession, and gates rawCpm divisor', () => {
+    let now = 1000;
+    const engine = new SessionEngine('en-common', '英文高频', { nowFn: () => now });
+    engine.startLine(makeItem('frfr'), 'l-bigram');
+
+    const k0 = engine.handleInput('f');
+    assert.equal(k0.event?.bigram, undefined);
+    assert.equal(k0.event?.sameFinger, false);
+
+    // Wrong key at idx 1 still has valid preceding char 'f' -> emits bigram 'fr' and sameFinger true
+    now += 150;
+    const err1 = engine.handleInput('e');
+    assert.equal(err1.event?.bigram, 'fr');
+    assert.equal(err1.event?.sameFinger, true);
+
+    // Key after an unfixed error at idx 1 must suppress bigram/sameFinger
+    now += 150;
+    const afterErr = engine.handleInput('f');
+    assert.equal(afterErr.event?.bigram, undefined);
+    assert.equal(afterErr.event?.sameFinger, false);
+
+    // Backspace idx 2 then idx 1, pause, then retype idx 1 -> suppressed
+    now += 100;
+    engine.handleBackspace();
+    now += 100;
+    engine.handleBackspace();
+    engine.pause();
+    now += 200;
+    const afterPause = engine.handleInput('r');
+    assert.equal(afterPause.event?.bigram, undefined);
+    assert.equal(afterPause.event?.sameFinger, false);
+
+    // Idle > IDLE_PAUSE_THRESHOLD_MS suppresses bigram/sameFinger
+    now += IDLE_PAUSE_THRESHOLD_MS + 1;
+    const afterIdle = engine.handleInput('f');
+    assert.equal(afterIdle.event?.bigram, undefined);
+    assert.equal(afterIdle.event?.sameFinger, false);
+
+    // Under strictExamTiming, pauses > threshold remain timed so bigram/sameFinger are preserved
+    const exam = new SessionEngine('exam-gold', '晋级考', { nowFn: () => now, strictExamTiming: true });
+    exam.startLine(makeItem('fr'), 'l-exam-bigram');
+    exam.handleInput('f');
+    now += IDLE_PAUSE_THRESHOLD_MS + 500;
+    const examNext = exam.handleInput('r');
+    assert.equal(examNext.event?.bigram, 'fr');
+    assert.equal(examNext.event?.sameFinger, true);
+
+    // Error-lag repeat mistake parity: backspacing over an error clears recordedErrorLagIndices for that idx
+    const lagEng = new SessionEngine('en-common', '英文高频', { nowFn: () => now });
+    lagEng.startLine(makeItem('abcd'), 'l-relag');
+    lagEng.handleInput('a');
+    now += 100;
+    lagEng.handleInput('x'); // error at idx 1
+    now += 100;
+    lagEng.handleBackspace(); // immediate fix -> lag 0 recorded for idx 1, then cleared on erase
+    now += 100;
+    lagEng.handleInput('y'); // repeat error at idx 1
+    now += 100;
+    lagEng.handleInput('z'); // idx 2
+    now += 100;
+    lagEng.handleInput('w'); // idx 3 (cursor = 4)
+    now += 100;
+    const bsRepeat = lagEng.handleBackspace(); // lag = 4 - 1 - 1 = 2 recorded for idx 1
+    assert.equal(bsRepeat?.avgErrorLagChars, 1); // average of [0, 2]
+
+    // finishSession() locks the line even when untouched (0 keystrokes)
+    const emptyFin = new SessionEngine('en-common', '英文高频', { nowFn: () => now });
+    emptyFin.startLine(makeItem('abc'), 'l-empty-fin');
+    emptyFin.finishSession();
+    assert.equal(emptyFin.handleInput('a').ignored, true);
+    assert.equal(emptyFin.handleBackspace(), null);
+
+    // finishSession() also locks partial lines
+    lagEng.finishSession();
+    assert.equal(lagEng.handleInput('b').ignored, true);
+    assert.equal(lagEng.handleBackspace(), null);
+
+    // rawCpm gates current-line unmeasured subtraction on lineKeystrokes + lineBackspaces > 0
+    let rt = 0;
+    const rawEng = new SessionEngine('en-common', '英文高频', { nowFn: () => rt });
+    rawEng.startLine(makeItem('abcd'), 'l-raw-1');
+    rawEng.handleInput('x');
+    rt += 250;
+    const wrong2 = rawEng.handleInput('y');
+    assert.equal(wrong2.snapshot.liveCpm, 0);
+    // 2 wrong keystrokes over 250ms on line 1 => (2 - 1) * 60000 / 250 = 240 CPM (not 480)
+    assert.equal(wrong2.snapshot.rawCpm, 240);
+
+    // Completed line 1 (4 chars / 750ms = 240 CPM) + 1 wrong key on line 2 (0ms)
+    const rawEng2 = new SessionEngine('en-common', '英文高频', { nowFn: () => rt });
+    rawEng2.startLine(makeItem('abcd'), 'l-raw-2a');
+    for (let i = 0; i < 4; i += 1) {
+      if (i > 0) rt += 250;
+      rawEng2.handleInput('abcd'[i]!);
+    }
+    rawEng2.startLine(makeItem('wxyz'), 'l-raw-2b');
+    const line2Wrong = rawEng2.handleInput('q');
+    assert.equal(line2Wrong.snapshot.liveCpm, 240);
+    // (4 + 1 - 2) * 60000 / 750 = 240 CPM (not 320)
+    assert.equal(line2Wrong.snapshot.rawCpm, 240);
+  });
 });
 
 describe('AutoCoach', () => {
@@ -522,7 +718,9 @@ describe('SoundEngine', () => {
     let closeCalls = 0;
     let oscStarts = 0;
     const offsets: number[] = [];
+    const playbackRates: number[] = [];
     let ctxState: AudioContextState = 'suspended';
+    let mockCtxTime = 1.0;
 
     const makeParam = () => ({
       setValueAtTime() {},
@@ -533,7 +731,9 @@ describe('SoundEngine', () => {
 
     class MockAudioContext {
       public sampleRate = 44100;
-      public currentTime = 1.0;
+      public get currentTime() {
+        return mockCtxTime;
+      }
       public destination = {};
       public get state(): AudioContextState {
         return ctxState;
@@ -557,9 +757,13 @@ describe('SoundEngine', () => {
         return { getChannelData: () => arr };
       }
       public createBufferSource() {
-        return { buffer: null, playbackRate: { value: 1 }, connect() {}, stop() {},
+        const rate = { value: 1 };
+        return { buffer: null, playbackRate: rate, connect() {}, stop() {},
           start(_at: number, offset?: number) {
-            if (offset !== undefined) offsets.push(Math.round(offset * 10));
+            if (offset !== undefined) {
+              offsets.push(Math.round(offset * 10));
+              playbackRates.push(rate.value);
+            }
           } };
       }
       public createBiquadFilter() {
@@ -672,8 +876,31 @@ describe('SoundEngine', () => {
       mockEngine.setEnabled(false);
       assert.equal(suspendCalls, 1);
 
+      // Simulate high currentTime on old context, then dispose and recreate at low currentTime (0.05s):
+      // stale lastReward and lastBeam must NOT suppress cues or falsely accelerate first stroke.
+      mockCtxTime = 50.0;
+      mockEngine.setMix({ keys: 1, ui: 0.3, feedback: 0.5, reward: 0.6 });
+      mockEngine.setVolume(0.8);
+      mockEngine.setEnabled(true);
+      ctxState = 'running';
+      mockEngine.cue('claim');
+      mockEngine.setProfile('teleport');
+      mockEngine.playKeyClick('KeyA');
       mockEngine.dispose();
       assert.equal(closeCalls, 1);
+
+      mockCtxTime = 0.05;
+      const beforeClaim = oscStarts;
+      playbackRates.length = 0;
+      mockEngine.setKeyboardSamples({ duration: 38.4 } as AudioBuffer);
+      mockEngine.setEnabled(true);
+      ctxState = 'running';
+      mockEngine.cue('claim');
+      assert.ok(oscStarts > beforeClaim, 'Expected claim cue to fire immediately after dispose/recreate');
+      mockEngine.playKeyClick('KeyA');
+      assert.ok(playbackRates.length >= 1 && playbackRates[0]! < 1.1, `Expected fresh teleport rate near 1.0, got ${playbackRates[0]}`);
+      mockEngine.dispose();
+      assert.equal(closeCalls, 2);
     } finally {
       if (prevWindow === undefined) {
         delete (globalThis as unknown as { window?: unknown }).window;
@@ -840,5 +1067,27 @@ describe('cross-engine golden-session parity fixture', () => {
     assert.equal(summary.avgWpm, fixture.expectedSession.avgWpm);
     assert.ok(Math.abs(summary.accuracy - fixture.expectedSession.accuracy) < 1e-12);
     assert.ok(Math.abs(summary.keystrokeAccuracy - fixture.expectedSession.keystrokeAccuracy) < 1e-12);
+  });
+
+  it('keeps rawCpm consistent between getSnapshot and finishSession when ending on an all-error line', () => {
+    let now = 1_000;
+    const engine = new SessionEngine('en-common', '英文常用', { nowFn: () => now });
+    engine.startLine(makeItem('abcd'), 'l1');
+    engine.handleInput('x');
+    now += 300;
+    engine.handleInput('y');
+    now += 300;
+    engine.handleBackspace();
+    now += 300;
+    engine.handleInput('z');
+
+    const beforeFinish = engine.getSnapshot();
+    const firstFinish = engine.finishSession();
+    const secondFinish = engine.finishSession();
+
+    assert.equal(beforeFinish.liveCpm, 0);
+    assert.equal(firstFinish.summary.avgCpm, 0);
+    assert.equal(firstFinish.summary.rawCpm, beforeFinish.rawCpm);
+    assert.equal(secondFinish.summary.rawCpm, firstFinish.summary.rawCpm);
   });
 });

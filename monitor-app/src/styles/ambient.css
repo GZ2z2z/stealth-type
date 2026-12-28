@@ -73,7 +73,8 @@
   .steel-trace { animation:var(--steel,none); }
   .frame-orbit { animation:var(--orbit,none); transform-origin:50px 54px; }
   .coal { animation:var(--spark,none); }
-  .ice-wheel { animation:var(--wheel,none); transform-origin:50px 49px; }
+  .ice-wheel { animation:var(--wheel,none); transform-origin:50px 50px; }
+  .frame-frost_halo .ice-wheel { transform-origin:50px 49px; }
   .ice-stars { animation:var(--stars,none); transform-origin:50px 50px; }
   .prism-pulse { animation:var(--prism,none); transform-origin:50px 50px; }
   .facet-flash { animation:var(--facet,none); }

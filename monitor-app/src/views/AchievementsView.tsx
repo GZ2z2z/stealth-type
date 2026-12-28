@@ -263,9 +263,12 @@ export function AchievementsView({
     setMountWindow({ key: filterKey, count: 24 });
   }
   const mountedCount = mountWindow.key === filterKey ? mountWindow.count : 24;
-  const filterKeyRef = useRef(filterKey);
-  filterKeyRef.current = filterKey;
+  const pinClaimableRef = useRef(pinClaimable);
+  pinClaimableRef.current = pinClaimable;
   const focusTimerRef = useRef<number | null>(null);
+  const scrollTimerRef = useRef<number | null>(null);
+  const locateTimerRef = useRef<number | null>(null);
+  const jumpTimerRef = useRef<number | null>(null);
   const locateIdxRef = useRef(0);
 
   useEffect(() => {
@@ -273,6 +276,18 @@ export function AchievementsView({
       if (focusTimerRef.current !== null) {
         window.clearTimeout(focusTimerRef.current);
         focusTimerRef.current = null;
+      }
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+      if (locateTimerRef.current !== null) {
+        window.clearTimeout(locateTimerRef.current);
+        locateTimerRef.current = null;
+      }
+      if (jumpTimerRef.current !== null) {
+        window.clearTimeout(jumpTimerRef.current);
+        jumpTimerRef.current = null;
       }
     };
   }, []);
@@ -322,12 +337,20 @@ export function AchievementsView({
   );
 
   const scrollFocusCard = useCallback((id: string) => {
-    setMountWindow({ key: filterKeyRef.current, count: Number.MAX_SAFE_INTEGER });
+    const targetFilterKey = `all|all|0|${pinClaimableRef.current ? 1 : 0}`;
+    setCategoryFilter('all');
+    setRarityFilter('all');
+    setOnlyClaimable(false);
+    setMountWindow({ key: targetFilterKey, count: Number.MAX_SAFE_INTEGER });
     setFocusedId(id);
-    window.requestAnimationFrame(() => {
+    if (scrollTimerRef.current !== null) {
+      window.clearTimeout(scrollTimerRef.current);
+    }
+    scrollTimerRef.current = window.setTimeout(() => {
+      scrollTimerRef.current = null;
       const el = document.getElementById(`ach-card-${id}`);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
+    }, 40);
     if (focusTimerRef.current !== null) {
       window.clearTimeout(focusTimerRef.current);
     }
@@ -345,21 +368,35 @@ export function AchievementsView({
       setOnlyClaimable(true);
     }
     if (jumpIntent.targetId) {
+      const targetId = jumpIntent.targetId;
       setCategoryFilter('all');
       setRarityFilter('all');
       setOnlyClaimable(false);
-      window.setTimeout(() => scrollFocusCard(jumpIntent.targetId!), 80);
+      if (jumpTimerRef.current !== null) {
+        window.clearTimeout(jumpTimerRef.current);
+      }
+      jumpTimerRef.current = window.setTimeout(() => {
+        jumpTimerRef.current = null;
+        scrollFocusCard(targetId);
+      }, 80);
     }
     onConsumeJump?.();
   }, [jumpIntent, onConsumeJump, scrollFocusCard]);
 
   const handleLocateNext = () => {
     if (claimableList.length === 0) return;
-    setCategoryFilter('all');
-    setRarityFilter('all');
     const target = claimableList[locateIdxRef.current % claimableList.length]!;
     locateIdxRef.current = (locateIdxRef.current + 1) % claimableList.length;
-    window.setTimeout(() => scrollFocusCard(target.id), 40);
+    setCategoryFilter('all');
+    setRarityFilter('all');
+    setOnlyClaimable(false);
+    if (locateTimerRef.current !== null) {
+      window.clearTimeout(locateTimerRef.current);
+    }
+    locateTimerRef.current = window.setTimeout(() => {
+      locateTimerRef.current = null;
+      scrollFocusCard(target.id);
+    }, 40);
   };
 
   const categoryCounts = useMemo(() => {
@@ -406,8 +443,12 @@ export function AchievementsView({
 
   const tierGroups = useMemo(() => {
     if (pinClaimable && onlyClaimable) {
+      const filteredPendingStages = filtered.reduce(
+        (sum, a) => sum + (a.pendingStageCount ?? (a.unlocked && !a.claimed ? 1 : 0)),
+        0
+      );
       return filtered.length > 0
-        ? [{ tier: 'legendary' as RarityTierKey, meta: { ...RARITY_META.legendary, label: '待领取奖励', colorName: `${totalPendingStages} 阶` }, items: filtered }]
+        ? [{ tier: 'legendary' as RarityTierKey, meta: { ...RARITY_META.legendary, label: '待领取奖励', colorName: `${filteredPendingStages} 阶` }, items: filtered }]
         : [];
     }
     const order: readonly RarityTierKey[] = rarityFilter === 'all' ? RARITY_ORDER : [rarityFilter];
@@ -418,7 +459,7 @@ export function AchievementsView({
         items: filtered.filter((a) => normalizeRarity(a.rarity) === tier)
       }))
       .filter((g) => g.items.length > 0);
-  }, [filtered, rarityFilter, pinClaimable, onlyClaimable, totalPendingStages]);
+  }, [filtered, rarityFilter, pinClaimable, onlyClaimable]);
 
   const totalFilteredCount = filtered.length;
   useEffect(() => {
@@ -606,40 +647,45 @@ export function AchievementsView({
 
       <section className="achv-filters" aria-label="成就筛选">
         <div className="achv-filter-row">
-          <div className="achv-pill-group" role="tablist" aria-label="成就分类">
-            <button
-              type="button"
-              className={`achv-pill is-claimable-filter ${onlyClaimable ? 'active' : ''}`}
-              onClick={() => setOnlyClaimable((v) => !v)}
-            >
-              <Gift size={12} aria-hidden="true" />
-              <span>待领取</span>
-              <span className="achv-pill-count tabular">{claimableList.length}</span>
-            </button>
-            {CATEGORY_OPTIONS.map((cat) => {
-              const stats =
-                cat.id === 'all'
-                  ? { unlocked: unlockedCount, total: totalCount }
-                  : (categoryCounts[cat.id] ?? { unlocked: 0, total: 0 });
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={categoryFilter === cat.id && !onlyClaimable}
-                  className={`achv-pill ${categoryFilter === cat.id && !onlyClaimable ? 'active' : ''}`}
-                  onClick={() => {
-                    setOnlyClaimable(false);
-                    setCategoryFilter(cat.id);
-                  }}
-                >
-                  <span>{cat.label}</span>
-                  <span className="achv-pill-count tabular">
-                    {stats.unlocked}/{stats.total}
-                  </span>
-                </button>
-              );
-            })}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div role="group" aria-label="快捷筛选">
+              <button
+                type="button"
+                aria-pressed={onlyClaimable}
+                className={`achv-pill is-claimable-filter ${onlyClaimable ? 'active' : ''}`}
+                onClick={() => setOnlyClaimable((v) => !v)}
+              >
+                <Gift size={12} aria-hidden="true" />
+                <span>待领取</span>
+                <span className="achv-pill-count tabular">{claimableList.length}</span>
+              </button>
+            </div>
+            <div className="achv-pill-group" role="tablist" aria-label="成就分类">
+              {CATEGORY_OPTIONS.map((cat) => {
+                const stats =
+                  cat.id === 'all'
+                    ? { unlocked: unlockedCount, total: totalCount }
+                    : (categoryCounts[cat.id] ?? { unlocked: 0, total: 0 });
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={categoryFilter === cat.id && !onlyClaimable}
+                    className={`achv-pill ${categoryFilter === cat.id && !onlyClaimable ? 'active' : ''}`}
+                    onClick={() => {
+                      setOnlyClaimable(false);
+                      setCategoryFilter(cat.id);
+                    }}
+                  >
+                    <span>{cat.label}</span>
+                    <span className="achv-pill-count tabular">
+                      {stats.unlocked}/{stats.total}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button

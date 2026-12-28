@@ -73,6 +73,50 @@ test('computeSessionConsistency returns null for short samples (< 10)', () => {
   assert.equal(res.ikiP50Ms, 250);
 });
 
+test('computeSessionConsistency matches Rust stats.rs rolling 5-key IKI windows and trimming', () => {
+  // Reject <15ms key bounces and >2000ms pauses from both quantiles and consistency
+  const bounceSamples = [
+    ...Array.from({ length: 10 }, (_, i) => ({ ts: i * 200, latencyMs: 200 })),
+    { ts: 3000, latencyMs: 10 },
+    { ts: 3010, latencyMs: 14 },
+    { ts: 6000, latencyMs: 2500 }
+  ];
+  const cleanRes = computeSessionConsistency(bounceSamples);
+  assert.equal(cleanRes.consistency, 100);
+  assert.equal(cleanRes.ikiP50Ms, 200);
+  assert.equal(cleanRes.ikiP90Ms, 200);
+
+  // At n >= 20, outer 5% tails are trimmed while keeping chronological order
+  const withOutliers = [
+    { ts: 0, latencyMs: 18 },
+    ...Array.from({ length: 20 }, (_, i) => ({ ts: (i + 1) * 200, latencyMs: 200 })),
+    { ts: 5000, latencyMs: 1950 }
+  ];
+  const trimmedRes = computeSessionConsistency(withOutliers);
+  assert.equal(trimmedRes.consistency, 100);
+  assert.equal(trimmedRes.ikiP50Ms, 200);
+
+  // Bursty erratic alternating 5-key blocks score low consistency
+  const erraticSamples = Array.from({ length: 30 }, (_, i) => ({
+    ts: i * 300,
+    latencyMs: Math.floor(i / 5) % 2 === 0 ? 85 : 520
+  }));
+  const erraticRes = computeSessionConsistency(erraticSamples);
+  assert.ok(erraticRes.consistency !== null && erraticRes.consistency < 40);
+
+  // Unsorted timestamps are sorted chronologically before rolling windows
+  const scrambled = [
+    ...Array.from({ length: 12 }, (_, i) => ({ ts: (11 - i) * 220, latencyMs: 220 }))
+  ];
+  assert.equal(computeSessionConsistency(scrambled).consistency, 100);
+
+  // Only <15ms / >2000ms samples return null / 0 quantiles
+  assert.deepEqual(
+    computeSessionConsistency([{ ts: 100, latencyMs: 5 }, { ts: 4000, latencyMs: 4000 }]),
+    { consistency: null, ikiP50Ms: 0, ikiP90Ms: 0 }
+  );
+});
+
 test('fixed-clock sprint CPM and smooth XP formula match Rust contract', () => {
   assert.equal(calcFixedDurationCpm(6, 15_000), 24);
   assert.equal(calcFixedDurationCpm(0, 15_000), 0);

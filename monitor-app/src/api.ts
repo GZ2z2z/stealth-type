@@ -42,7 +42,10 @@ const DESKTOP_ONLY_ERROR = '仅在 StealthType 桌面端可用';
 let previewModulePromise: Promise<typeof import('./previewData')> | null = null;
 function loadPreviewModule(): Promise<typeof import('./previewData')> {
   if (!previewModulePromise) {
-    previewModulePromise = import('./previewData');
+    previewModulePromise = import('./previewData').catch((err) => {
+      previewModulePromise = null;
+      throw err;
+    });
   }
   return previewModulePromise;
 }
@@ -220,6 +223,9 @@ export const api = {
       return;
     }
     const sanitized = sanitizeLocalEvents(events);
+    if (sanitized.length === 0) {
+      return;
+    }
     return invoke<void>('ingest_local_events', { events: sanitized });
   },
   // v0.6.0 Gamification / Progression IPC

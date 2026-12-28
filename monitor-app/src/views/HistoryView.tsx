@@ -307,7 +307,9 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
         ) : filteredSessions.length === 0 ? (
           <div className="empty-state">
             <History size={32}/>
-            {sessions.length === 0 ? '还没有练习记录，完成练习后在这里查看明细' : '当前筛选条件下暂无匹配会话'}
+            {sourceFilter === 'all' && bankFilter === 'all'
+              ? '还没有练习记录，完成练习后在这里查看明细'
+              : '当前筛选条件下暂无匹配会话'}
             {hasMore && <button className="btn-secondary" disabled={loadingMore} onClick={()=>void handleLoadMore()}>继续搜索更早的记录</button>}
           </div>
         ) : (

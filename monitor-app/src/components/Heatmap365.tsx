@@ -17,7 +17,9 @@ const LEVEL_VARS = [
 
 export function Heatmap365({ data }: Heatmap365Props) {
   const [hover, setHover] = useState<DailyPoint | null>(null);
+  const [activeDate, setActiveDate] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const cellRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   const maxVal = useMemo(
     () => Math.max(1, ...data.map((d) => safeFinite(d.keystrokes, 0))),
@@ -33,6 +35,31 @@ export function Heatmap365({ data }: Heatmap365Props) {
     }
     return map;
   }, [monthLabels]);
+
+  const { flatDays, indexByDate } = useMemo(() => {
+    const list: Array<{ date: string; ci: number; ri: number; flatIdx: number }> = [];
+    const map = new Map<string, number>();
+    for (let ci = 0; ci < columns.length; ci += 1) {
+      const col = columns[ci]!;
+      for (let ri = 0; ri < col.length; ri += 1) {
+        const day = col[ri];
+        if (!day) continue;
+        map.set(day.date, list.length);
+        list.push({ date: day.date, ci, ri, flatIdx: list.length });
+      }
+    }
+    return { flatDays: list, indexByDate: map };
+  }, [columns]);
+
+  const effectiveActiveDate =
+    activeDate && indexByDate.has(activeDate)
+      ? activeDate
+      : (flatDays[flatDays.length - 1]?.date ?? null);
+
+  const focusDay = (date: string) => {
+    setActiveDate(date);
+    cellRefs.current.get(date)?.focus();
+  };
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -82,15 +109,51 @@ export function Heatmap365({ data }: Heatmap365Props) {
                     return (
                       <button
                         key={day.date}
+                        ref={(el) => {
+                          if (el) {
+                            cellRefs.current.set(day.date, el);
+                          } else {
+                            cellRefs.current.delete(day.date);
+                          }
+                        }}
                         type="button"
+                        tabIndex={day.date === effectiveActiveDate ? 0 : -1}
                         className="hm-cell"
                         style={{ background: LEVEL_VARS[level] }}
                         aria-label={detail}
                         title={detail}
                         onMouseEnter={() => setHover(day)}
                         onMouseLeave={() => setHover((curr) => (curr?.date === day.date ? null : curr))}
-                        onFocus={() => setHover(day)}
+                        onFocus={() => {
+                          setActiveDate(day.date);
+                          setHover(day);
+                        }}
                         onBlur={() => setHover((curr) => (curr?.date === day.date ? null : curr))}
+                        onKeyDown={(e) => {
+                          const currIdx = indexByDate.get(day.date);
+                          if (currIdx === undefined) return;
+                          let nextIdx = currIdx;
+                          if (e.key === 'ArrowLeft') {
+                            nextIdx = Math.max(0, currIdx - 7);
+                          } else if (e.key === 'ArrowRight') {
+                            nextIdx = Math.min(flatDays.length - 1, currIdx + 7);
+                          } else if (e.key === 'ArrowUp') {
+                            nextIdx = Math.max(0, currIdx - 1);
+                          } else if (e.key === 'ArrowDown') {
+                            nextIdx = Math.min(flatDays.length - 1, currIdx + 1);
+                          } else if (e.key === 'Home') {
+                            nextIdx = 0;
+                          } else if (e.key === 'End') {
+                            nextIdx = flatDays.length - 1;
+                          } else {
+                            return;
+                          }
+                          e.preventDefault();
+                          const target = flatDays[nextIdx];
+                          if (target && target.date !== day.date) {
+                            focusDay(target.date);
+                          }
+                        }}
                       />
                     );
                   })}

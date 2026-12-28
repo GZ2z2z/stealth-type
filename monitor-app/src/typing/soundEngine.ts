@@ -142,6 +142,8 @@ export class SoundEngine {
         this.masterGain = null;
         this.limiter = null;
         this.noiseBuffer = null;
+        this.lastReward = -Infinity;
+        this.lastBeam = -Infinity;
         try {
           this.ctx = new AudioCtx({ latencyHint: 'interactive' });
         } catch {
@@ -508,6 +510,8 @@ export class SoundEngine {
     }
     this.channelNodes.clear();
     this.noiseBuffer = null;
+    this.lastReward = -Infinity;
+    this.lastBeam = -Infinity;
     this.resuming = false;
   }
 }

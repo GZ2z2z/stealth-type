@@ -12,7 +12,7 @@ import {
   KEYBOARD_STYLES,
   resolveKeyboardStyle
 } from '../keyboard/styles';
-import { playSwitch, warmKeyboardSamples } from '../typing/mixer';
+import { auditionSwitch, playSwitch, warmKeyboardSamples } from '../typing/mixer';
 import { sharedSoundEngine as fx } from '../typing/soundEngine';
 import {
   Check,
@@ -28,7 +28,8 @@ import {
   Sparkles,
   Store,
   Sun,
-  Volume2
+  Volume2,
+  X
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -304,11 +305,32 @@ export function ShopView({
   const keyRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const effectCanvasRef = useRef<KeyEffectCanvasHandle | null>(null);
   const holdTimersRef = useRef(new Set<number>());
+  const toastTimerRef = useRef<number | null>(null);
+  const busyRef = useRef<string | null>(null);
   const syncedInitialRef = useRef(false);
   const onPurchaseRef = useRef(onPurchase);
   const onEquipRef = useRef(onEquip);
   onPurchaseRef.current = onPurchase;
   onEquipRef.current = onEquip;
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback((kind: 'ok' | 'err', text: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ kind, text });
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, 4200);
+  }, []);
 
   const [gridMetrics, setGridMetrics] = useState<{ cols: number; isWide: boolean }>({
     cols: 3,
@@ -362,6 +384,10 @@ export function ShopView({
 
   useEffect(() => {
     return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       for (const id of holdTimersRef.current) {
         window.clearTimeout(id);
       }
@@ -472,11 +498,13 @@ export function ShopView({
   );
 
   const handlePurchase = useCallback(async (item: RewardItem) => {
-    setToast(null);
+    if (busyRef.current !== null) return;
+    busyRef.current = item.id;
+    dismissToast();
     setBusyId(item.id);
     try {
       await onPurchaseRef.current(item.id);
-      setToast({ kind: 'ok', text: `已兑换「${item.name}」` });
+      showToast('ok', `已兑换「${item.name}」`);
       if (item.category === 'key_effect') {
         handleSelectPreview(item.id as KeyEffectId);
       }
@@ -485,19 +513,22 @@ export function ShopView({
       }
     } catch (err) {
       fx.cue('error');
-      setToast({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+      showToast('err', err instanceof Error ? err.message : String(err));
     } finally {
+      busyRef.current = null;
       setBusyId(null);
     }
-  }, [handleSelectPreview]);
+  }, [dismissToast, handleSelectPreview, showToast]);
 
   const handleEquip = useCallback(async (item: RewardItem) => {
-    setToast(null);
+    if (busyRef.current !== null) return;
+    busyRef.current = item.id;
+    dismissToast();
     setBusyId(item.id);
     try {
       await onEquipRef.current(item.id);
       if (item.category === 'hand_material') setVisuals({hands:'equipped'});
-      setToast({ kind: 'ok', text: `已装备「${item.name}」` });
+      showToast('ok', `已装备「${item.name}」`);
       if (item.category === 'key_effect') {
         handleSelectPreview(item.id as KeyEffectId);
       }
@@ -506,11 +537,12 @@ export function ShopView({
       }
     } catch (err) {
       fx.cue('error');
-      setToast({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+      showToast('err', err instanceof Error ? err.message : String(err));
     } finally {
+      busyRef.current = null;
       setBusyId(null);
     }
-  }, [handleSelectPreview]);
+  }, [dismissToast, handleSelectPreview, showToast]);
 
   const handleCardKeyEffect = useCallback((id: KeyEffectId) => {
     arenaRef.current?.scrollIntoView({ block: 'nearest' });
@@ -519,6 +551,11 @@ export function ShopView({
 
   const handleCardKeyboard = useCallback((id: KeyboardStyleId) => {
     setPreviewKeyboard(id);
+    setKbdFamily((curr) => {
+      if (curr === 'all') return 'all';
+      const spec = KBD_STYLE_MAP.get(id);
+      return spec && spec.family === curr ? curr : 'all';
+    });
     setActiveCategory((curr) => (curr === 'keyboard_style' ? curr : 'keyboard_style'));
     window.requestAnimationFrame(() => {
       workshopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -714,6 +751,7 @@ export function ShopView({
     <ShopActionControl
       item={item}
       isBusy={busyId === item.id}
+      anyBusy={busyId !== null}
       canAfford={progression.coins >= item.costCoins}
       currentTierId={progression.rank.tierId}
       kitStatus={getKitStatus(item)}
@@ -740,6 +778,14 @@ export function ShopView({
           aria-live="polite"
         >
           <span>{toast.text}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="关闭提示"
+            onClick={dismissToast}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
         </div>
       )}
 
@@ -951,6 +997,8 @@ export function ShopView({
           <div className="kbd-family-pills" role="tablist" aria-label="键盘样式类别筛选">
             <button
               type="button"
+              role="tab"
+              aria-selected={kbdFamily === 'all'}
               className={`achv-pill ${kbdFamily === 'all' ? 'active' : ''}`}
               onClick={() => setKbdFamily('all')}
             >
@@ -960,6 +1008,8 @@ export function ShopView({
               <button
                 key={fam}
                 type="button"
+                role="tab"
+                aria-selected={kbdFamily === fam}
                 className={`achv-pill ${kbdFamily === fam ? 'active' : ''}`}
                 onClick={() => setKbdFamily(fam)}
               >
@@ -1119,6 +1169,7 @@ export function ShopView({
                       theme={theme}
                       isPreviewing={isPreviewing}
                       isBusy={busyId === item.id}
+                      anyBusy={busyId !== null}
                       canAfford={progression.coins >= item.costCoins}
                       currentTierId={progression.rank.tierId}
                       selectedTier={item.category === 'rank_frame' ? selectedTier : ''}
@@ -1152,6 +1203,7 @@ export function ShopView({
 interface ShopActionControlProps {
   item: RewardItem;
   isBusy: boolean;
+  anyBusy: boolean;
   canAfford: boolean;
   currentTierId: string;
   kitStatus: 'none' | 'complete' | 'partial';
@@ -1162,6 +1214,7 @@ interface ShopActionControlProps {
 function ShopActionControl({
   item,
   isBusy,
+  anyBusy,
   canAfford,
   currentTierId,
   kitStatus,
@@ -1180,7 +1233,7 @@ function ShopActionControl({
       <button
         type="button"
         className="shopv-btn-buy"
-        disabled={isBusy || !canAfford}
+        disabled={anyBusy || isBusy || !canAfford}
         title={canAfford ? `消耗 ${item.costCoins} 积分兑换` : '键力积分不足'}
         onClick={(e) => {
           e.stopPropagation();
@@ -1206,7 +1259,7 @@ function ShopActionControl({
       <button
         type="button"
         className="shopv-btn-equip"
-        disabled={isBusy}
+        disabled={anyBusy || isBusy}
         onClick={(e) => {
           e.stopPropagation();
           onEquip(item);
@@ -1225,7 +1278,7 @@ function ShopActionControl({
     <button
       type="button"
       className="shopv-btn-buy"
-      disabled={isBusy || !canAfford || blockedByReq}
+      disabled={anyBusy || isBusy || !canAfford || blockedByReq}
       title={
         blockedByReq
           ? (reqLabel ?? '暂未满足解锁条件')
@@ -1248,6 +1301,7 @@ interface ShopItemCardProps {
   theme: 'light' | 'dark';
   isPreviewing: boolean;
   isBusy: boolean;
+  anyBusy: boolean;
   canAfford: boolean;
   currentTierId: string;
   selectedTier: string;
@@ -1266,6 +1320,7 @@ const ShopItemCard = memo(function ShopItemCard({
   theme,
   isPreviewing,
   isBusy,
+  anyBusy,
   canAfford,
   currentTierId,
   selectedTier,
@@ -1392,6 +1447,7 @@ const ShopItemCard = memo(function ShopItemCard({
         <ShopActionControl
           item={item}
           isBusy={isBusy}
+          anyBusy={anyBusy}
           canAfford={canAfford}
           currentTierId={currentTierId}
           kitStatus={kitStatus}
@@ -1407,8 +1463,8 @@ const ShopItemCard = memo(function ShopItemCard({
 // the catalog on every keydown.
 function KeyboardBench({trySound,...props}: React.ComponentProps<typeof KeyboardHandGuide> & {trySound?: string}) {
   const [workshopPressed, setWorkshopPressed] = useState<{ key: string; code?: string; correct: boolean; seq: number } | null>(null);
+  const seqRef = useRef(0);
   useEffect(() => {
-    let seq = 0;
     const press = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
       if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true]')) return;
@@ -1420,9 +1476,9 @@ function KeyboardBench({trySound,...props}: React.ComponentProps<typeof Keyboard
         return;
       }
       if (e.key === ' ') e.preventDefault();
-      if (trySound) fx.trySwitch(trySound, e.code || e.key);
+      if (trySound) auditionSwitch(trySound, e.code || e.key);
       else playSwitch(e.code || e.key, true);
-      setWorkshopPressed({ key: e.key, code: e.code, correct: true, seq: ++seq });
+      setWorkshopPressed({ key: e.key, code: e.code, correct: true, seq: ++seqRef.current });
     };
     window.addEventListener('keydown', press);
     return () => window.removeEventListener('keydown', press);

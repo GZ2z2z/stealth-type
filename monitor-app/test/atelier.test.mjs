@@ -14,7 +14,11 @@ test('desktop and preview expose the same 94 new products and prices', () => {
   assert.equal(atelier.length, 94);
   for (const item of atelier) {
     const { id, category, name, description, rarity, costCoins } = item;
-    const prefix = category==='consumable' ? 'consumable("'+id+'", ' : 'item("'+id+'", "'+category+'", ';
+    const prefix = id in kitContents
+      ? 'kit("' + id + '", '
+      : category === 'consumable'
+        ? 'consumable("' + id + '", '
+        : 'item("' + id + '", "' + category + '", ';
     assert.ok(rust.includes(prefix+JSON.stringify(rarity)+', '+JSON.stringify(name)+', '+JSON.stringify(description)+', '+costCoins+','), id);
     const reward = rewards.find(r=>r.id === id);
     assert.equal(reward.category,category);

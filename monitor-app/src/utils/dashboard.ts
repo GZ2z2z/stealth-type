@@ -167,12 +167,13 @@ export function countUnclaimedAchievementStages(prog: ProgressionOverview | null
   if (!prog) {
     return 0;
   }
-  const live = prog.achievements.reduce(
+  if (prog.achievements.length === 0) {
+    return prog.unclaimedAchievementStageCount ?? 0;
+  }
+  return prog.achievements.reduce(
     (sum, a) => sum + (a.pendingStageCount ?? (a.unlocked && !a.claimed ? 1 : 0)),
     0
   );
-  if (live > 0) return live;
-  return prog.unclaimedAchievementStageCount ?? 0;
 }
 
 export function countUnclaimedGrowth(prog: ProgressionOverview | null | undefined): number {
@@ -449,6 +450,9 @@ export function resolvePrescriptionTargetBank(step: PrescriptionStep): string | 
     return step.targetBankId.trim();
   }
   const sc = step.shortcut.trim().toLowerCase();
+  if (sc.includes('alt+r')) {
+    return '__auto__';
+  }
   if (sc === 'alt+w') {
     return 'weak-drill';
   }
@@ -766,8 +770,16 @@ export type HeatmapMetric = 'errorRate' | 'latency' | 'drag';
 export function computeKeyDragScore(stat: {
   errorRate: number;
   relativeLatencyRatio?: number;
+  count?: number;
 }): number {
-  const errRate = Math.max(0, safeFinite(stat.errorRate, 0));
+  const rawErrRate = Math.max(0, safeFinite(stat.errorRate, 0));
+  const count = stat.count;
+  const EB_PRIOR = 0.04;
+  const EB_ALPHA = 10;
+  const errRate =
+    count !== undefined && Number.isFinite(count) && count > 0 && count < 15 && rawErrRate > EB_PRIOR
+      ? (rawErrRate * count + EB_PRIOR * EB_ALPHA) / (count + EB_ALPHA)
+      : rawErrRate;
   const ratio = Math.max(0, safeFinite(stat.relativeLatencyRatio ?? 0, 0));
   return Math.round((140 * errRate + 80 * Math.max(0, ratio - 1)) * 10) / 10;
 }
@@ -789,7 +801,8 @@ export function getKeyHeatTier(
     if (!stat.hasLatency && stat.errRate <= 0) return 'empty';
     const score = computeKeyDragScore({
       errorRate: stat.errRate,
-      relativeLatencyRatio: stat.relRatio
+      relativeLatencyRatio: stat.relRatio,
+      count: stat.count
     });
     if (score <= 0) return 'good';
     if (score <= 12) return 'info';

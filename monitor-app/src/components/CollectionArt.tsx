@@ -1,8 +1,8 @@
 import { memo, useRef, type PointerEvent } from 'react';
 import { RelicFrame } from './RelicFrame';
 import { Play } from 'lucide-react';
-import { sharedSoundEngine as fx, qualityOrder, type Quality } from '../typing/soundEngine';
-import { useMix } from '../typing/mixer';
+import { qualityOrder, type Quality } from '../typing/soundEngine';
+import { auditionPack, useMix } from '../typing/mixer';
 
 export const Engraving = memo(function Engraving({tier}: {tier: Quality}) {
   return <><RelicFrame tier={tier}/><span aria-hidden="true" className="engraving"/></>;
@@ -21,7 +21,7 @@ export function Audition({id,name}: {id:string;name:string}) {
   return <button type="button" data-audio="" className="audition" disabled={silent}
       aria-label={'试听'+name} title={silent?'请先在设置中开启总音量和键盘音量':'试听普通键、空格、退格与回车'}
       onClick={() => {
-        fx.preview(id);
+        auditionPack(id);
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
         Array.from(bars.current?.children ?? []).forEach((bar,i) => {
           bar.getAnimations().forEach(a=>a.cancel());
