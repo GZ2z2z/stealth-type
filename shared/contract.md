@@ -1,9 +1,9 @@
-# StealthType Cross-Process & Cloud Sync Contract (v1.4.0)
+# StealthType Cross-Process & Cloud Sync Contract (v1.4.1)
 
 StealthType consists of three cooperating components sharing a unified telemetry event schema, progression/gamification model, and 16 built-in curated wordbanks (7,080 items, plus 25 compressed desktop expansion pools totaling 125,902 items):
-1. **VS Code Extension (`vscode-ext/`, v0.6.2)** — zero-edit comment-disguised typing trainer.
-2. **Windows Desktop Studio & Monitor (`monitor-app/`, v1.4.0)** — standalone Practice Studio (Zen mode, global shortcuts, timed sprint, 3-heart survival, PB ghost/pacing cursor, English TTS & dictation, AutoCoach 2.0), analytics & gamification hub, local SQLite store, built-in SSH encrypted tunnel (with Windows Job Object lifecycle cleanup), and remote sync client.
-3. **Windows-Native Remote Cloud Sync Server (`sync-server/`, v1.4.0)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
+1. **VS Code Extension (`vscode-ext/`, v0.6.3)** — zero-edit comment-disguised typing trainer.
+2. **Windows Desktop Studio & Monitor (`monitor-app/`, v1.4.1)** — standalone Practice Studio (Zen mode, global shortcuts, timed sprint, 3-heart survival, PB ghost/pacing cursor, English TTS & dictation, AutoCoach 2.0), analytics & gamification hub, local SQLite store, built-in SSH encrypted tunnel (with Windows Job Object lifecycle cleanup), and remote sync client.
+3. **Windows-Native Remote Cloud Sync Server (`sync-server/`, v1.4.1)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
 
 ---
 
