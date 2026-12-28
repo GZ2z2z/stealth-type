@@ -1,5 +1,6 @@
 use crate::merge::{
-    merge_progression_in_tx, read_progression, DeviceInfo, ProgressionSyncState,
+    merge_progression_in_tx, read_consumable_spent, read_progression, DeviceInfo,
+    ProgressionSyncState,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -299,10 +300,14 @@ impl SyncDb {
                         |row| row.get(0),
                     )
                     .map_err(|e| e.to_string())?;
+                let consumable_spent = read_consumable_spent(&tx)?;
+                let settled_credit = unlocked_spent
+                    .max(0)
+                    .saturating_add(consumable_spent.max(0));
                 tx.execute(
                     "INSERT OR REPLACE INTO progression_meta (key, value_json, updated_at)
                      VALUES ('growth', ?1, ?2)",
-                    params![unlocked_spent.max(0).to_string(), min_new_started],
+                    params![settled_credit.to_string(), min_new_started],
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -493,6 +498,12 @@ impl SyncDb {
     pub fn list_devices(&self) -> Result<Vec<DeviceInfo>, String> {
         let conn = self.lock_conn()?;
         list_devices_on_conn(&conn)
+    }
+
+    pub fn checkpoint_wal(&self) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(|e| e.to_string())
     }
 
     pub fn reset_all(&self) -> Result<u64, String> {
@@ -739,6 +750,7 @@ mod tests {
         let initial_prog = ProgressionSyncState {
             growth_started_at: 0,
             growth_coin_credit: 0,
+            consumable_spent: 180,
             checkins: vec![CheckinSync {
                 date: "2026-12-27".to_string(),
                 claimed_at: 1_000,
@@ -778,10 +790,11 @@ mod tests {
             PushOutcome::Accepted(_)
         ));
 
-        // Device A clears locally (epoch 1, growth_started_at = 5000, settled credit = 160)
+        // Device A clears locally (epoch 1, growth_started_at = 5000, settled credit = 160 + 180)
         let cleared_prog = ProgressionSyncState {
             growth_started_at: 5_000,
-            growth_coin_credit: 160,
+            growth_coin_credit: 340,
+            consumable_spent: 180,
             checkins: vec![],
             claimed_rewards: vec![],
             unlocked_items: initial_prog.unlocked_items.clone(),
@@ -808,7 +821,8 @@ mod tests {
         assert_eq!(pulled.reset_epoch, 1);
         assert!(pulled.events.is_empty());
         assert_eq!(pulled.progression.growth_started_at, 5_000);
-        assert_eq!(pulled.progression.growth_coin_credit, 160);
+        assert_eq!(pulled.progression.growth_coin_credit, 340);
+        assert_eq!(pulled.progression.consumable_spent, 180);
         assert!(pulled.progression.checkins.is_empty());
         assert!(pulled.progression.claimed_rewards.is_empty());
         assert!(pulled.progression.passed_exams.is_empty());
@@ -856,7 +870,8 @@ mod tests {
         let pulled3 = db.pull_sync(0, 100).unwrap();
         assert_eq!(pulled3.reset_epoch, 2);
         assert_eq!(pulled3.progression.growth_started_at, 7_000);
-        assert_eq!(pulled3.progression.growth_coin_credit, 160);
+        assert_eq!(pulled3.progression.growth_coin_credit, 340);
+        assert_eq!(pulled3.progression.consumable_spent, 180);
         assert_eq!(pulled3.progression.unlocked_items.len(), 1);
     }
 

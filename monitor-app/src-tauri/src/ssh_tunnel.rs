@@ -4,17 +4,112 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::net::{SocketAddr, TcpStream};
 #[cfg(target_os = "windows")]
+use std::os::windows::io::AsRawHandle;
+#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const SSH_META_KEY: &str = "ssh_tunnel_config";
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(target_os = "windows")]
+mod win_job {
+    use super::*;
+    use std::ffi::c_void;
+    use std::mem::{size_of, zeroed};
+    use std::ptr::null_mut;
+
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    #[repr(C)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    pub(crate) struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    extern "system" {
+        fn CreateJobObjectW(lp_job_attributes: *mut c_void, lp_name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(
+            h_job: *mut c_void,
+            job_object_information_class: u32,
+            lp_job_object_information: *const c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+    }
+
+    pub(crate) fn shared_kill_job() -> Option<usize> {
+        static JOB: OnceLock<Option<usize>> = OnceLock::new();
+        *JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(null_mut(), null_mut());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JobObjectExtendedLimitInformation = zeroed();
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                (&info as *const JobObjectExtendedLimitInformation).cast::<c_void>(),
+                size_of::<JobObjectExtendedLimitInformation>() as u32,
+            );
+            if ok == 0 {
+                let _ = CloseHandle(job);
+                return None;
+            }
+            Some(job as usize)
+        })
+    }
+
+    pub(crate) fn attach_child(child: &Child) {
+        if let Some(job) = shared_kill_job() {
+            unsafe {
+                let _ = AssignProcessToJobObject(job as *mut c_void, child.as_raw_handle());
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_job {
+    use super::Child;
+    pub(crate) fn attach_child(_child: &Child) {}
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -92,9 +187,40 @@ struct RuntimeState {
 
 pub struct SshTunnelManager {
     runtime: Arc<Mutex<RuntimeState>>,
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<(u64, Child)>>>,
     generation: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
+}
+
+fn insert_child_if_current(
+    child_slot: &Mutex<Option<(u64, Child)>>,
+    generation: &AtomicU64,
+    shutdown: &AtomicBool,
+    gen: u64,
+    mut spawned: Child,
+) -> bool {
+    let mut guard = child_slot.lock().unwrap_or_else(|e| e.into_inner());
+    if shutdown.load(Ordering::SeqCst) || generation.load(Ordering::SeqCst) != gen {
+        drop(guard);
+        let _ = spawned.kill();
+        let _ = spawned.wait();
+        return false;
+    }
+    if let Some((_, mut prev)) = guard.replace((gen, spawned)) {
+        let _ = prev.kill();
+        let _ = prev.wait();
+    }
+    true
+}
+
+fn kill_child_if_generation(child_slot: &Mutex<Option<(u64, Child)>>, gen: u64) {
+    let mut guard = child_slot.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_ref().is_some_and(|(slot_gen, _)| *slot_gen == gen) {
+        if let Some((_, mut c)) = guard.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
 }
 
 pub fn normalize_config(cfg: &SshTunnelConfig) -> SshTunnelConfig {
@@ -314,7 +440,7 @@ impl SshTunnelManager {
 
     fn kill_current_child(&self) {
         if let Ok(mut guard) = self.child.lock() {
-            if let Some(mut c) = guard.take() {
+            if let Some((_, mut c)) = guard.take() {
                 let _ = c.kill();
                 let _ = c.wait();
             }
@@ -427,6 +553,7 @@ impl SshTunnelManager {
                 };
 
                 let pid = spawned.id();
+                win_job::attach_child(&spawned);
                 let last_stderr = Arc::new(Mutex::new(None::<String>));
                 if let Some(stderr) = spawned.stderr.take() {
                     let slot = last_stderr.clone();
@@ -443,16 +570,14 @@ impl SshTunnelManager {
                     });
                 }
 
-                {
-                    if let Ok(mut guard) = child_slot.lock() {
-                        *guard = Some(spawned);
-                    }
-                    if let Ok(mut rt) = runtime.lock() {
-                        if generation.load(Ordering::SeqCst) == gen {
-                            rt.pid = Some(pid);
-                            rt.state = "starting".to_string();
-                            rt.message = format!("正在连接 {}@{}…", clean.username, clean.host);
-                        }
+                if !insert_child_if_current(&child_slot, &generation, &shutdown, gen, spawned) {
+                    break;
+                }
+                if let Ok(mut rt) = runtime.lock() {
+                    if generation.load(Ordering::SeqCst) == gen {
+                        rt.pid = Some(pid);
+                        rt.state = "starting".to_string();
+                        rt.message = format!("正在连接 {}@{}…", clean.username, clean.host);
                     }
                 }
 
@@ -463,18 +588,22 @@ impl SshTunnelManager {
                 while !shutdown.load(Ordering::SeqCst) && generation.load(Ordering::SeqCst) == gen {
                     let exited = {
                         let mut guard = child_slot.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(ref mut c) = *guard {
-                            match c.try_wait() {
-                                Ok(Some(status)) => {
-                                    guard.take();
-                                    Some(format!("退出码 {:?}", status.code()))
-                                }
-                                Ok(None) => None,
-                                Err(e) => {
-                                    let _ = c.kill();
-                                    let _ = c.wait();
-                                    guard.take();
-                                    Some(e.to_string())
+                        if let Some((slot_gen, ref mut c)) = *guard {
+                            if slot_gen != gen {
+                                Some("隧道已切换".to_string())
+                            } else {
+                                match c.try_wait() {
+                                    Ok(Some(status)) => {
+                                        guard.take();
+                                        Some(format!("退出码 {:?}", status.code()))
+                                    }
+                                    Ok(None) => None,
+                                    Err(e) => {
+                                        let _ = c.kill();
+                                        let _ = c.wait();
+                                        guard.take();
+                                        Some(e.to_string())
+                                    }
                                 }
                             }
                         } else {
@@ -511,12 +640,7 @@ impl SshTunnelManager {
                 }
 
                 if shutdown.load(Ordering::SeqCst) || generation.load(Ordering::SeqCst) != gen {
-                    if let Ok(mut guard) = child_slot.lock() {
-                        if let Some(mut c) = guard.take() {
-                            let _ = c.kill();
-                            let _ = c.wait();
-                        }
-                    }
+                    kill_child_if_generation(&child_slot, gen);
                     break;
                 }
 
@@ -603,5 +727,66 @@ mod tests {
         save_config(&db, &cfg).unwrap();
         let loaded = load_config(&db);
         assert_eq!(loaded, cfg);
+    }
+
+    #[test]
+    fn stale_generation_cannot_overwrite_or_kill_newer_child_slot() {
+        let slot: Mutex<Option<(u64, Child)>> = Mutex::new(None);
+        let generation = AtomicU64::new(2);
+        let shutdown = AtomicBool::new(false);
+
+        #[cfg(target_os = "windows")]
+        let spawn_dummy = || {
+            let mut cmd = Command::new("cmd.exe");
+            cmd.args(["/C", "exit", "0"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd.spawn().unwrap()
+        };
+        #[cfg(not(target_os = "windows"))]
+        let spawn_dummy = || Command::new("true").spawn().unwrap();
+
+        let current_child = spawn_dummy();
+        let current_pid = current_child.id();
+        assert!(insert_child_if_current(
+            &slot,
+            &generation,
+            &shutdown,
+            2,
+            current_child
+        ));
+
+        // Stale generation 1 must fail insertion and must not replace generation 2's child.
+        let stale_child = spawn_dummy();
+        assert!(!insert_child_if_current(
+            &slot,
+            &generation,
+            &shutdown,
+            1,
+            stale_child
+        ));
+        assert_eq!(
+            slot.lock().unwrap().as_ref().map(|(g, c)| (*g, c.id())),
+            Some((2, current_pid))
+        );
+
+        // Stale cleanup must not remove generation 2's child.
+        kill_child_if_generation(&slot, 1);
+        assert!(slot.lock().unwrap().is_some());
+
+        // Matching generation cleanup removes it cleanly.
+        kill_child_if_generation(&slot, 2);
+        assert!(slot.lock().unwrap().is_none());
+
+        #[cfg(all(target_os = "windows", target_pointer_width = "64"))]
+        {
+            assert_eq!(
+                std::mem::size_of::<win_job::JobObjectExtendedLimitInformation>(),
+                144
+            );
+            assert!(win_job::shared_kill_job().is_some());
+        }
     }
 }

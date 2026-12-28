@@ -2,9 +2,9 @@ use crate::db::{PushOutcome, PushRequest, SyncDb};
 use crate::DailyLogger;
 use chrono::Utc;
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -19,17 +19,17 @@ pub const DEFAULT_PULL_LIMIT: usize = 2_000;
 pub const MIN_PULL_LIMIT: usize = 1;
 pub const MAX_PULL_LIMIT: usize = 5_000;
 const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(60);
-const AUTH_FAIL_BACKOFF_THRESHOLD: usize = 10;
 const AUTH_FAIL_LIMIT: usize = 20;
+const AUTH_MAX_TRACKED_IPS: usize = 1_024;
 
 struct AuthRateLimiter {
-    failures: Mutex<VecDeque<Instant>>,
+    failures: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
 }
 
 impl AuthRateLimiter {
     fn new() -> Self {
         Self {
-            failures: Mutex::new(VecDeque::new()),
+            failures: Mutex::new(HashMap::new()),
         }
     }
 
@@ -43,14 +43,24 @@ impl AuthRateLimiter {
         }
     }
 
-    fn is_limited(&self) -> Option<u64> {
+    fn is_limited(&self, ip: IpAddr) -> Option<u64> {
         let now = Instant::now();
-        let mut queue = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-        Self::prune(&mut queue, now);
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        let queue = map.get_mut(&ip)?;
+        Self::prune(queue, now);
+        if queue.is_empty() {
+            map.remove(&ip);
+            return None;
+        }
         if queue.len() >= AUTH_FAIL_LIMIT {
             let retry_after = queue
                 .front()
-                .map(|&oldest| AUTH_FAIL_WINDOW.saturating_sub(now.duration_since(oldest)).as_secs().max(1))
+                .map(|&oldest| {
+                    AUTH_FAIL_WINDOW
+                        .saturating_sub(now.duration_since(oldest))
+                        .as_secs()
+                        .max(1)
+                })
                 .unwrap_or(1);
             Some(retry_after)
         } else {
@@ -58,35 +68,54 @@ impl AuthRateLimiter {
         }
     }
 
-    fn record_failure(&self) -> (usize, Option<u64>) {
+    fn record_failure(&self, ip: IpAddr) -> (usize, Option<u64>) {
         let now = Instant::now();
-        let (count, retry_after) = {
-            let mut queue = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-            Self::prune(&mut queue, now);
-            queue.push_back(now);
-            let len = queue.len();
-            let retry = if len >= AUTH_FAIL_LIMIT {
-                queue
-                    .front()
-                    .map(|&oldest| AUTH_FAIL_WINDOW.saturating_sub(now.duration_since(oldest)).as_secs().max(1))
-                    .or(Some(1))
-            } else {
-                None
-            };
-            (len, retry)
-        };
-        if count > AUTH_FAIL_BACKOFF_THRESHOLD && retry_after.is_none() {
-            let excess = (count - AUTH_FAIL_BACKOFF_THRESHOLD) as u64;
-            let delay_ms = (excess * 50).min(500);
-            thread::sleep(Duration::from_millis(delay_ms));
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        if !map.contains_key(&ip) && map.len() >= AUTH_MAX_TRACKED_IPS {
+            map.retain(|_, q| {
+                Self::prune(q, now);
+                !q.is_empty()
+            });
+            if map.len() >= AUTH_MAX_TRACKED_IPS {
+                if let Some(evict_ip) = map
+                    .iter()
+                    .min_by_key(|(_, q)| q.back().copied().unwrap_or(now))
+                    .map(|(&k, _)| k)
+                {
+                    map.remove(&evict_ip);
+                }
+            }
         }
-        (count, retry_after)
+        let queue = map.entry(ip).or_default();
+        Self::prune(queue, now);
+        queue.push_back(now);
+        let len = queue.len();
+        let retry = if len >= AUTH_FAIL_LIMIT {
+            queue
+                .front()
+                .map(|&oldest| {
+                    AUTH_FAIL_WINDOW
+                        .saturating_sub(now.duration_since(oldest))
+                        .as_secs()
+                        .max(1)
+                })
+                .or(Some(1))
+        } else {
+            None
+        };
+        (len, retry)
     }
 
-    fn reset(&self) {
-        let mut queue = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-        queue.clear();
+    fn reset(&self, ip: IpAddr) {
+        let mut map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&ip);
     }
+}
+
+fn client_ip(req: &Request) -> IpAddr {
+    req.remote_addr()
+        .map(|addr| addr.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
 }
 
 pub struct ServerHandle {
@@ -101,11 +130,15 @@ impl ServerHandle {
         self.addr
     }
 
-    pub fn stop(&self) {
+    pub fn signal_stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         for _ in 0..HTTP_WORKER_THREADS {
             self.server.unblock();
         }
+    }
+
+    pub fn stop(&self) {
+        self.signal_stop();
         let handles: Vec<JoinHandle<()>> = {
             let mut guard = self.workers.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *guard)
@@ -187,21 +220,22 @@ fn authorize_or_respond(
     logger: &DailyLogger,
     route_label: &str,
 ) -> Option<Request> {
-    if let Some(retry_after) = auth_limiter.is_limited() {
-        logger.warn(&format!("429 rate limited on {}", route_label));
+    let ip = client_ip(&req);
+    if let Some(retry_after) = auth_limiter.is_limited(ip) {
+        logger.warn(&format!("429 rate limited ({}) on {}", ip, route_label));
         respond_too_many_attempts(req, retry_after);
         return None;
     }
     if !check_bearer(req.headers(), expected_token) {
-        let (count, retry_after) = auth_limiter.record_failure();
+        let (count, retry_after) = auth_limiter.record_failure(ip);
         if let Some(retry_after) = retry_after {
             logger.warn(&format!(
-                "429 auth failure limit ({}) on {}",
-                count, route_label
+                "429 auth failure limit ({} from {}) on {}",
+                count, ip, route_label
             ));
             respond_too_many_attempts(req, retry_after);
         } else {
-            logger.warn(&format!("401 unauthorized on {}", route_label));
+            logger.warn(&format!("401 unauthorized ({}) on {}", ip, route_label));
             let _ = req.respond(json_response(
                 401,
                 &json!({ "ok": false, "error": "unauthorized" }),
@@ -209,7 +243,7 @@ fn authorize_or_respond(
         }
         return None;
     }
-    auth_limiter.reset();
+    auth_limiter.reset(ip);
     Some(req)
 }
 
@@ -386,14 +420,15 @@ fn handle_request(
                 return;
             }
             let has_auth = has_authorization_header(req.headers());
+            let ip = client_ip(&req);
             let authenticated = if has_auth {
-                if auth_limiter.is_limited().is_some() {
+                if auth_limiter.is_limited(ip).is_some() {
                     false
                 } else if check_bearer(req.headers(), expected_token) {
-                    auth_limiter.reset();
+                    auth_limiter.reset(ip);
                     true
                 } else {
-                    let _ = auth_limiter.record_failure();
+                    let _ = auth_limiter.record_failure(ip);
                     false
                 }
             } else {
@@ -1472,5 +1507,24 @@ mod tests {
             assert_eq!(st, 401);
         }
         assert!(saw_429, "expected brute-force 401s to trigger 429 rate limit");
+    }
+
+    #[test]
+    fn auth_rate_limiter_isolates_per_ip_without_blocking_other_clients() {
+        let limiter = AuthRateLimiter::new();
+        let ip_bad: IpAddr = "192.168.1.10".parse().unwrap();
+        let ip_good: IpAddr = "192.168.1.20".parse().unwrap();
+
+        let started = Instant::now();
+        for _ in 0..AUTH_FAIL_LIMIT {
+            let _ = limiter.record_failure(ip_bad);
+        }
+        // No blocking thread::sleep inside worker threads.
+        assert!(started.elapsed() < Duration::from_millis(200));
+        assert!(limiter.is_limited(ip_bad).is_some());
+        assert_eq!(limiter.is_limited(ip_good), None);
+
+        limiter.reset(ip_bad);
+        assert_eq!(limiter.is_limited(ip_bad), None);
     }
 }

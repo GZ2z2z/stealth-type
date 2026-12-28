@@ -2930,4 +2930,119 @@ mod tests {
         assert_eq!(normal.total_keystrokes, 8);
         assert_eq!(normal.lines_count, 0);
     }
+
+    #[test]
+    fn golden_session_fixture_matches_rust_overview_aggregation_exactly() {
+        let raw = include_str!("../../../shared/fixtures/golden-session.json");
+        let fixture: serde_json::Value = serde_json::from_str(raw).unwrap();
+        // Anchor the golden session inside the active overview window while keeping all
+        // relative gaps and line durations identical to shared/fixtures/golden-session.json.
+        let base_ts = Local::now().timestamp_millis() - 60_000;
+        let bank_id = fixture["bankId"].as_str().unwrap();
+        let bank_name = fixture["bankName"].as_str().unwrap();
+        let lines = fixture["lines"].as_array().unwrap();
+        let expected_sess = &fixture["expectedSession"];
+
+        let db = AppDb::open_memory().unwrap();
+        let mut events = vec![serde_json::json!({
+            "id": "gold-ss",
+            "ts": base_ts,
+            "sessionId": "gold-session",
+            "epoch": 0,
+            "type": "session_start",
+            "bankId": bank_id,
+            "bankName": bank_name,
+            "languageId": "stealthtype-studio"
+        })];
+
+        let mut cursor_ts = base_ts;
+        for (i, line) in lines.iter().enumerate() {
+            cursor_ts += line["gapBeforeMs"].as_i64().unwrap();
+            let exp = &line["expected"];
+            let dur = exp["durationMs"].as_i64().unwrap();
+            cursor_ts += dur;
+            events.push(serde_json::json!({
+                "id": format!("gold-lc-{}", i),
+                "ts": cursor_ts,
+                "sessionId": "gold-session",
+                "epoch": 0,
+                "type": "line_complete",
+                "bankId": bank_id,
+                "lineId": line["lineId"].as_str().unwrap(),
+                "promptText": line["targetText"].as_str().unwrap(),
+                "targetText": line["targetText"].as_str().unwrap(),
+                "charCount": exp["charCount"].as_i64().unwrap(),
+                "hanziCount": 0,
+                "totalKeystrokes": exp["totalKeystrokes"].as_i64().unwrap(),
+                "errorCount": exp["errorCount"].as_i64().unwrap(),
+                "correctedCount": exp["correctedCount"].as_i64().unwrap(),
+                "durationMs": dur,
+                "cpm": exp["cpm"].as_f64().unwrap(),
+                "wpm": exp["wpm"].as_f64().unwrap(),
+                "accuracy": exp["accuracy"].as_f64().unwrap(),
+                "keystrokeAccuracy": exp["keystrokeAccuracy"].as_f64().unwrap(),
+                "avgErrorLagChars": exp["avgErrorLagChars"].as_f64().unwrap()
+            }));
+        }
+
+        events.push(serde_json::json!({
+            "id": "gold-se",
+            "ts": cursor_ts + 100,
+            "sessionId": "gold-session",
+            "epoch": 0,
+            "type": "session_end",
+            "durationMs": expected_sess["durationMs"].as_i64().unwrap(),
+            "totalChars": expected_sess["totalChars"].as_i64().unwrap(),
+            "totalKeystrokes": expected_sess["totalKeystrokes"].as_i64().unwrap(),
+            "errorCount": expected_sess["errorCount"].as_i64().unwrap(),
+            "correctedCount": expected_sess["correctedCount"].as_i64().unwrap(),
+            "avgCpm": expected_sess["avgCpm"].as_f64().unwrap(),
+            "avgWpm": expected_sess["avgWpm"].as_f64().unwrap(),
+            "accuracy": expected_sess["accuracy"].as_f64().unwrap(),
+            "keystrokeAccuracy": expected_sess["keystrokeAccuracy"].as_f64().unwrap()
+        }));
+
+        ingest_events_batch(&db, &events).unwrap();
+
+        let ov = get_overview(&db, 0).unwrap();
+        assert!(
+            (ov.avg_cpm - expected_sess["avgCpm"].as_f64().unwrap()).abs() < 0.05,
+            "overview avg_cpm {} != expected {}",
+            ov.avg_cpm,
+            expected_sess["avgCpm"]
+        );
+        assert!(
+            (ov.avg_wpm - expected_sess["avgWpm"].as_f64().unwrap()).abs() < 0.05,
+            "overview avg_wpm {} != expected {}",
+            ov.avg_wpm,
+            expected_sess["avgWpm"]
+        );
+        assert!(
+            (ov.accuracy - expected_sess["accuracy"].as_f64().unwrap()).abs() < 1e-6,
+            "overview accuracy {} != expected {}",
+            ov.accuracy,
+            expected_sess["accuracy"]
+        );
+
+        let sessions = get_sessions(&db, 10, 0, None, None).unwrap();
+        assert_eq!(sessions.len(), 1);
+        let sess = &sessions[0];
+        assert_eq!(sess.total_chars, expected_sess["totalChars"].as_i64().unwrap());
+        assert_eq!(
+            sess.total_keystrokes,
+            expected_sess["totalKeystrokes"].as_i64().unwrap()
+        );
+        assert_eq!(sess.lines_count, lines.len() as i64);
+        assert_eq!(
+            sess.duration_ms,
+            expected_sess["durationMs"].as_i64().unwrap()
+        );
+        assert!((sess.avg_cpm - expected_sess["avgCpm"].as_f64().unwrap()).abs() < 0.05);
+        assert!((sess.avg_wpm - expected_sess["avgWpm"].as_f64().unwrap()).abs() < 0.05);
+        assert!((sess.accuracy - expected_sess["accuracy"].as_f64().unwrap()).abs() < 1e-6);
+        assert!(
+            (sess.keystroke_accuracy - expected_sess["keystrokeAccuracy"].as_f64().unwrap()).abs()
+                < 1e-6
+        );
+    }
 }

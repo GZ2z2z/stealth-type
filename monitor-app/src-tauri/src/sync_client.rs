@@ -83,6 +83,7 @@ pub struct SyncRunResult {
     pub pulled: usize,
     pub duplicates: usize,
     pub progression_merged: bool,
+    pub epoch_realigned: bool,
     pub reset_epoch: u64,
     pub status: SyncStatus,
     pub message: String,
@@ -857,6 +858,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 pulled: 0,
                 duplicates: 0,
                 progression_merged: false,
+                epoch_realigned: false,
                 reset_epoch: db.get_reset_epoch().unwrap_or(0),
                 status,
                 message: msg,
@@ -872,6 +874,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
             pulled: 0,
             duplicates: 0,
             progression_merged: false,
+            epoch_realigned: false,
             reset_epoch: db.get_reset_epoch().unwrap_or(0),
             status,
             message: msg,
@@ -927,6 +930,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     pulled: 0,
                     duplicates: total_duplicates,
                     progression_merged: false,
+                    epoch_realigned,
                     reset_epoch: local_epoch,
                     status,
                     message: msg,
@@ -978,6 +982,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                         pulled: 0,
                         duplicates: total_duplicates,
                         progression_merged: false,
+                        epoch_realigned,
                         reset_epoch: local_epoch,
                         status,
                         message: msg,
@@ -1021,6 +1026,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     pulled: 0,
                     duplicates: total_duplicates,
                     progression_merged: false,
+                    epoch_realigned,
                     reset_epoch: local_epoch,
                     status,
                     message: msg,
@@ -1060,6 +1066,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     pulled: 0,
                     duplicates: total_duplicates,
                     progression_merged: false,
+                    epoch_realigned,
                     reset_epoch: local_epoch,
                     status,
                     message: msg,
@@ -1074,6 +1081,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     pulled: 0,
                     duplicates: total_duplicates,
                     progression_merged: false,
+                    epoch_realigned,
                     reset_epoch: local_epoch,
                     status,
                     message: msg,
@@ -1088,6 +1096,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     pulled: 0,
                     duplicates: total_duplicates,
                     progression_merged: false,
+                    epoch_realigned,
                     reset_epoch: local_epoch,
                     status,
                     message: msg,
@@ -1097,10 +1106,13 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
     }
 
     // 2. Pull incremental events + merged progression state from server
-    for _ in 0..MAX_PULL_PAGES_PER_RUN {
+    let mut pulled_pages = 0usize;
+    let mut realign_restarts = 0usize;
+    while pulled_pages < MAX_PULL_PAGES_PER_RUN {
+        let requested_since = last_pulled_seq;
         let pull_url = format!(
             "{}/api/v1/sync/pull?since={}&limit={}",
-            base, last_pulled_seq, PULL_PAGE_LIMIT
+            base, requested_since, PULL_PAGE_LIMIT
         );
         let resp = agent
             .get(&pull_url)
@@ -1127,6 +1139,16 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     }
                     last_pulled_seq = 0;
                     epoch_realigned = true;
+                    // If this request used a non-zero cursor from the old epoch, discard the
+                    // partial response and restart cleanly from since=0 so we never skip
+                    // new-epoch events with seq <= requested_since or overwrite the cursor back.
+                    if requested_since > 0 {
+                        realign_restarts += 1;
+                        if realign_restarts > 2 {
+                            break;
+                        }
+                        continue;
+                    }
                 }
 
                 if !parsed.events.is_empty() {
@@ -1170,6 +1192,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     db.set_meta("sync_last_pulled_seq", &last_pulled_seq.to_string())?;
                 }
 
+                pulled_pages += 1;
                 if !parsed.has_more || parsed.next_seq <= prev_seq {
                     break;
                 }
@@ -1183,6 +1206,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     pulled: total_pulled,
                     duplicates: total_duplicates,
                     progression_merged,
+                    epoch_realigned,
                     reset_epoch: local_epoch,
                     status,
                     message: msg,
@@ -1197,6 +1221,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     pulled: total_pulled,
                     duplicates: total_duplicates,
                     progression_merged,
+                    epoch_realigned,
                     reset_epoch: local_epoch,
                     status,
                     message: msg,
@@ -1211,6 +1236,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     pulled: total_pulled,
                     duplicates: total_duplicates,
                     progression_merged,
+                    epoch_realigned,
                     reset_epoch: local_epoch,
                     status,
                     message: msg,
@@ -1260,6 +1286,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
         pulled: total_pulled,
         duplicates: total_duplicates,
         progression_merged,
+        epoch_realigned,
         reset_epoch: local_epoch,
         status,
         message,
@@ -2687,5 +2714,201 @@ mod tests {
         let _ = handle.join();
         let _ = fs::remove_dir_all(&dir_a);
         let _ = fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn pull_epoch_realignment_restarts_from_seq_zero_without_corrupting_cursor() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc, Mutex,
+        };
+        use tiny_http::{Header, Method, Response, Server};
+
+        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
+        let addr = server.server_addr().to_ip().unwrap();
+        let base_url = format!("http://{}", addr);
+        let stop = Arc::new(AtomicBool::new(false));
+        let pull_sinces = Arc::new(Mutex::new(Vec::<String>::new()));
+
+        let srv_clone = server.clone();
+        let stop_clone = stop.clone();
+        let sinces_clone = pull_sinces.clone();
+
+        let handle = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::SeqCst) {
+                let Ok(Some(mut req)) = srv_clone.recv_timeout(std::time::Duration::from_millis(50))
+                else {
+                    continue;
+                };
+                let url = req.url().to_string();
+                let method = req.method().clone();
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+
+                let (status, payload) = if method == Method::Get && url == "/api/v1/health" {
+                    (
+                        200,
+                        serde_json::json!({
+                            "ok": true,
+                            "version": "1.4.0",
+                            "authenticated": true,
+                            "totalEvents": 2,
+                            "devicesCount": 1
+                        }),
+                    )
+                } else if method == Method::Post && url == "/api/v1/sync/push" {
+                    (
+                        200,
+                        serde_json::json!({
+                            "ok": true,
+                            "accepted": 0,
+                            "duplicates": 0,
+                            "serverSeq": 500,
+                            "resetEpoch": 0,
+                            "devices": []
+                        }),
+                    )
+                } else if method == Method::Get && url.starts_with("/api/v1/sync/pull") {
+                    let since = url
+                        .split("since=")
+                        .nth(1)
+                        .and_then(|s| s.split('&').next())
+                        .unwrap_or("0")
+                        .to_string();
+                    sinces_clone.lock().unwrap().push(since.clone());
+                    if since == "500" {
+                        // Server reset to epoch 1 between push and pull; nextSeq echoes requested since=500.
+                        (
+                            200,
+                            serde_json::json!({
+                                "ok": true,
+                                "events": [],
+                                "nextSeq": 500,
+                                "hasMore": false,
+                                "resetEpoch": 1,
+                                "progression": {
+                                    "growthStartedAt": 1_700_000_999_000i64,
+                                    "growthCoinCredit": 0,
+                                    "consumableSpent": 0,
+                                    "checkins": [],
+                                    "claimedRewards": [],
+                                    "unlockedItems": [],
+                                    "equippedItems": {},
+                                    "streakShields": { "count": 1, "updatedAt": 1000 },
+                                    "passedExams": []
+                                },
+                                "devices": []
+                            }),
+                        )
+                    } else {
+                        // Clean restart from since=0 returns new-epoch events at seq 1..2.
+                        (
+                            200,
+                            serde_json::json!({
+                                "ok": true,
+                                "events": [
+                                    {
+                                        "id": "ep1-ss-1",
+                                        "ts": 1_700_001_000_000i64,
+                                        "sessionId": "ep1-s1",
+                                        "epoch": 1,
+                                        "type": "session_start",
+                                        "bankId": "en-common",
+                                        "bankName": "英文常用",
+                                        "languageId": "stealthtype-studio"
+                                    },
+                                    {
+                                        "id": "ep1-ks-1",
+                                        "ts": 1_700_001_000_200i64,
+                                        "sessionId": "ep1-s1",
+                                        "epoch": 1,
+                                        "type": "keystroke",
+                                        "bankId": "en-common",
+                                        "lineId": "ep1-l1",
+                                        "idx": 0,
+                                        "expected": "a",
+                                        "actual": "a",
+                                        "correct": true,
+                                        "wasCorrected": false,
+                                        "finger": "左1",
+                                        "shiftFinger": null,
+                                        "possibleShiftMiss": false,
+                                        "latencyMs": 0
+                                    }
+                                ],
+                                "nextSeq": 2,
+                                "hasMore": false,
+                                "resetEpoch": 1,
+                                "progression": {
+                                    "growthStartedAt": 1_700_000_999_000i64,
+                                    "growthCoinCredit": 0,
+                                    "consumableSpent": 0,
+                                    "checkins": [],
+                                    "claimedRewards": [],
+                                    "unlockedItems": [],
+                                    "equippedItems": {},
+                                    "streakShields": { "count": 1, "updatedAt": 1000 },
+                                    "passedExams": []
+                                },
+                                "devices": []
+                            }),
+                        )
+                    }
+                } else {
+                    (404, serde_json::json!({ "ok": false }))
+                };
+
+                let resp = Response::from_string(payload.to_string())
+                    .with_status_code(status)
+                    .with_header(
+                        Header::from_bytes("Content-Type", "application/json").unwrap(),
+                    );
+                let _ = req.respond(resp);
+            }
+        });
+
+        let dir = temp_dir("pull-realign-cursor");
+        let db = AppDb::open_memory().unwrap();
+        update_sync_config(
+            &db,
+            SyncConfig {
+                enabled: true,
+                server_url: base_url,
+                token: "test-token".to_string(),
+                device_id: "dev-realign".to_string(),
+                device_name: "PC-B".to_string(),
+                auto_sync_on_complete: false,
+                auto_sync_on_startup: false,
+            },
+        )
+        .unwrap();
+        db.set_meta("sync_last_pulled_seq", "500").unwrap();
+        db.set_meta("sync_backfilled_v1", "1").unwrap();
+
+        let res = sync_now(&db, &dir).unwrap();
+        assert!(res.ok, "sync should succeed: {}", res.message);
+        assert!(res.epoch_realigned);
+        assert_eq!(res.reset_epoch, 1);
+        assert_eq!(res.pulled, 2);
+        assert_eq!(
+            db.get_meta("sync_last_pulled_seq").unwrap().as_deref(),
+            Some("2"),
+            "pull cursor must reflect fresh epoch seq=2, NOT stale old-epoch seq=500"
+        );
+        assert_eq!(*pull_sinces.lock().unwrap(), vec!["500", "0"]);
+
+        let ks_count: i64 = db
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM keystrokes WHERE id = 'ep1-ks-1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(ks_count, 1);
+
+        stop.store(true, Ordering::SeqCst);
+        server.unblock();
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

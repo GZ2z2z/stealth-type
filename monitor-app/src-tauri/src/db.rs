@@ -1,3 +1,4 @@
+use crate::progression::CachedProgression;
 use crate::wordbanks::CachedWeakDrill;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::fs;
@@ -23,7 +24,9 @@ pub struct AppDb {
     pub sync_lock: Mutex<()>,
     pub db_path: PathBuf,
     data_version: AtomicU64,
+    progression_version: AtomicU64,
     pub(crate) weak_drill_cache: Mutex<Option<CachedWeakDrill>>,
+    pub(crate) progression_cache: Mutex<Option<CachedProgression>>,
 }
 
 fn ensure_column(
@@ -70,7 +73,9 @@ impl AppDb {
             sync_lock: Mutex::new(()),
             db_path,
             data_version: AtomicU64::new(0),
+            progression_version: AtomicU64::new(0),
             weak_drill_cache: Mutex::new(None),
+            progression_cache: Mutex::new(None),
         };
         db.init_schema().map_err(|e| e.to_string())?;
         Ok(db)
@@ -91,7 +96,9 @@ impl AppDb {
             sync_lock: Mutex::new(()),
             db_path: PathBuf::from(":memory:"),
             data_version: AtomicU64::new(0),
+            progression_version: AtomicU64::new(0),
             weak_drill_cache: Mutex::new(None),
+            progression_cache: Mutex::new(None),
         };
         db.init_schema()?;
         Ok(db)
@@ -119,8 +126,21 @@ impl AppDb {
         self.data_version.load(Ordering::Acquire)
     }
 
+    pub fn progression_version(&self) -> u64 {
+        self.progression_version.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn invalidate_progression_cache(&self) {
+        self.progression_version.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut guard) = self.progression_cache.lock() {
+            *guard = None;
+        }
+    }
+
     pub fn bump_data_version(&self) -> u64 {
-        self.data_version.fetch_add(1, Ordering::AcqRel) + 1
+        let next = self.data_version.fetch_add(1, Ordering::AcqRel) + 1;
+        self.invalidate_progression_cache();
+        next
     }
 
     pub fn wal_checkpoint(&self) -> Result<(), String> {
@@ -321,6 +341,8 @@ impl AppDb {
             params![key, value],
         )
         .map_err(|e| e.to_string())?;
+        drop(conn);
+        self.invalidate_progression_cache();
         Ok(())
     }
 
@@ -433,10 +455,25 @@ impl AppDb {
     }
 
     pub fn backup_to_path(&self, dest: &Path) -> Result<(), String> {
-        let conn = self.lock_conn()?;
-        let dest_str = dest.to_string_lossy().to_string();
-        conn.execute("VACUUM INTO ?1", params![dest_str])
-            .map_err(|e| e.to_string())?;
+        {
+            let conn = self.lock_conn()?;
+            let dest_str = dest.to_string_lossy().to_string();
+            conn.execute("VACUUM INTO ?1", params![dest_str])
+                .map_err(|e| e.to_string())?;
+        }
+        // Scrub bearer sync token from exported/pre-realign backup files with
+        // secure_delete enabled so raw token bytes are zeroed out of SQLite freeblocks.
+        let scrub_res = Connection::open(dest)
+            .and_then(|backup_conn| {
+                backup_conn.execute_batch(
+                    "PRAGMA secure_delete = ON; DELETE FROM meta WHERE key = 'sync_token';",
+                )
+            })
+            .map_err(|e| format!("failed to scrub sync_token from backup: {}", e));
+        if let Err(err) = scrub_res {
+            let _ = fs::remove_file(dest);
+            return Err(err);
+        }
         Ok(())
     }
 
@@ -515,7 +552,9 @@ mod tests {
             sync_lock: Mutex::new(()),
             db_path: PathBuf::from(":memory:"),
             data_version: AtomicU64::new(0),
+            progression_version: AtomicU64::new(0),
             weak_drill_cache: Mutex::new(None),
+            progression_cache: Mutex::new(None),
         };
         db.init_schema().unwrap();
         db.init_schema().unwrap(); // idempotent
@@ -736,6 +775,8 @@ mod tests {
             assert_eq!(mode.to_lowercase(), "wal");
         }
         db.set_meta("theme", "dark").unwrap();
+        db.set_meta("sync_token", "secret-bearer-token-do-not-backup")
+            .unwrap();
 
         let backup_dest = dir.join("backup's-snapshot.db");
         db.backup_to_path(&backup_dest).unwrap();
@@ -748,7 +789,29 @@ mod tests {
             })
             .unwrap();
         assert_eq!(theme, "dark");
+        let leaked_token: Option<String> = check_conn
+            .query_row("SELECT value FROM meta WHERE key = 'sync_token'", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .unwrap();
+        assert_eq!(
+            leaked_token, None,
+            "backup_to_path must scrub sync_token from snapshot DBs"
+        );
         drop(check_conn);
+        // Raw file bytes must also have zero remnants of the deleted bearer token.
+        let raw_backup = fs::read(&backup_dest).unwrap();
+        let needle = b"secret-bearer-token-do-not-backup";
+        assert!(
+            !raw_backup.windows(needle.len()).any(|w| w == needle),
+            "raw backup file must not retain deleted sync_token bytes"
+        );
+        // Live database still retains its sync_token
+        assert_eq!(
+            db.get_meta("sync_token").unwrap().as_deref(),
+            Some("secret-bearer-token-do-not-backup")
+        );
         drop(db);
         let _ = fs::remove_dir_all(&dir);
     }

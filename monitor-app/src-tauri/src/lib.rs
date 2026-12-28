@@ -530,7 +530,7 @@ async fn sync_now(
     let result = tauri::async_runtime::spawn_blocking(move || sync_client::sync_now(&db, &data_dir))
         .await
         .map_err(|e| e.to_string())??;
-    if result.pulled > 0 || result.progression_merged {
+    if result.pulled > 0 || result.progression_merged || result.epoch_realigned {
         let _ = app.emit("stats-updated", result.pulled.max(1));
     }
     Ok(result)

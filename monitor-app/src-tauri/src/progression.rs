@@ -627,6 +627,8 @@ pub struct ProgressionSyncState {
     #[serde(default)]
     pub growth_coin_credit: i64,
     #[serde(default)]
+    pub consumable_spent: i64,
+    #[serde(default)]
     pub checkins: Vec<CheckinSyncRecord>,
     #[serde(default)]
     pub claimed_rewards: Vec<ClaimedRewardSyncRecord>,
@@ -2237,10 +2239,56 @@ pub fn reset_growth(db: &AppDb) -> Result<ProgressionOverview, String> {
     Ok(after)
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CachedProgression {
+    pub progression_version: u64,
+    pub total_changes: i64,
+    pub local_date: String,
+    pub daily_goal_chars: i64,
+    pub overview: ProgressionOverview,
+}
+
 pub fn get_progression(db: &AppDb) -> Result<ProgressionOverview, String> {
     let settings = get_settings(db);
+    let progression_version = db.progression_version();
+    let now = Local::now();
+    let local_date = now.format("%Y-%m-%d").to_string();
+
     let conn = db.lock_conn()?;
-    let ctx = evaluate_progression_in_conn(&conn, settings.daily_goal_chars, Local::now())?;
+    let total_changes: i64 = conn
+        .query_row("SELECT total_changes()", [], |r| r.get(0))
+        .unwrap_or(-1);
+
+    if let Ok(guard) = db.progression_cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.progression_version == progression_version
+                && cached.total_changes == total_changes
+                && cached.local_date == local_date
+                && cached.daily_goal_chars == settings.daily_goal_chars
+            {
+                return Ok(cached.overview.clone());
+            }
+        }
+    }
+
+    let ctx = evaluate_progression_in_conn(&conn, settings.daily_goal_chars, now)?;
+    let post_changes: i64 = conn
+        .query_row("SELECT total_changes()", [], |r| r.get(0))
+        .unwrap_or(-1);
+    drop(conn);
+
+    if let Ok(mut guard) = db.progression_cache.lock() {
+        // Only cache if no concurrent mutation bumped progression_version during evaluation.
+        if db.progression_version() == progression_version {
+            *guard = Some(CachedProgression {
+                progression_version,
+                total_changes: post_changes,
+                local_date,
+                daily_goal_chars: settings.daily_goal_chars,
+                overview: ctx.overview.clone(),
+            });
+        }
+    }
     Ok(ctx.overview)
 }
 
@@ -3714,6 +3762,7 @@ pub fn export_progression_sync_state(db: &AppDb) -> Result<ProgressionSyncState,
     Ok(ProgressionSyncState {
         growth_started_at: read_meta_i64(&conn, "growth_started_at", 0),
         growth_coin_credit: read_meta_i64(&conn, "growth_coin_credit", 0),
+        consumable_spent: read_meta_i64(&conn, "coins_spent", 0).max(0),
         checkins,
         claimed_rewards,
         unlocked_items,
@@ -3843,6 +3892,18 @@ pub fn merge_progression_sync_state(
                     params![tid, ex.passed_at.max(0), best_cpm, best_acc],
                 )
                 .map_err(|e| e.to_string())?;
+        }
+
+        let local_consumable_spent = read_meta_i64(&tx, "coins_spent", 0).max(0);
+        let remote_consumable_spent = remote.consumable_spent.max(0);
+        if remote_consumable_spent > local_consumable_spent {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES ('coins_spent', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![remote_consumable_spent.to_string()],
+            )
+            .map_err(|e| e.to_string())?;
+            total_changes += 1;
         }
 
         let local_shield_updated: i64 = tx
@@ -5452,5 +5513,38 @@ mod tests {
         assert!((res_pass.actual_cpm - 103.4).abs() < 0.01);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn consumable_spent_roundtrips_via_sync_and_progression_cache_invalidates_cleanly() {
+        let db_a = AppDb::open_memory().unwrap();
+        let db_b = AppDb::open_memory().unwrap();
+        // Give both PCs identical opening coin credit.
+        db_a.set_meta("growth_coin_credit", "500").unwrap();
+        db_b.set_meta("growth_coin_credit", "500").unwrap();
+
+        // Populate progression cache on PC-B before sync.
+        let before_b = get_progression(&db_b).unwrap();
+        assert_eq!(before_b.coins, 500);
+        assert!(db_b.progression_cache.lock().unwrap().is_some());
+
+        // PC-A buys a consumable streak_shield (cost 240 coins).
+        let after_a = purchase_reward_item(&db_a, "streak_shield").unwrap();
+        assert_eq!(after_a.coins, 260);
+
+        let exported = export_progression_sync_state(&db_a).unwrap();
+        assert_eq!(exported.consumable_spent, 240);
+
+        // Merge onto PC-B -> cache must invalidate and coin balance must match PC-A (260).
+        merge_progression_sync_state(&db_b, &exported).unwrap();
+        assert!(db_b.progression_cache.lock().unwrap().is_none());
+        let after_b = get_progression(&db_b).unwrap();
+        assert_eq!(after_b.coins, 260);
+
+        // Re-merging a smaller consumable_spent (stale PC) must not roll back coins_spent.
+        let mut stale = exported.clone();
+        stale.consumable_spent = 0;
+        merge_progression_sync_state(&db_b, &stale).unwrap();
+        assert_eq!(get_progression(&db_b).unwrap().coins, 260);
     }
 }

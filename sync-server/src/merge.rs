@@ -83,6 +83,8 @@ pub struct ProgressionSyncState {
     #[serde(default)]
     pub growth_coin_credit: i64,
     #[serde(default)]
+    pub consumable_spent: i64,
+    #[serde(default)]
     pub checkins: Vec<CheckinSync>,
     #[serde(default)]
     pub claimed_rewards: Vec<ClaimedRewardSync>,
@@ -272,6 +274,20 @@ pub fn merge_progression_in_tx(
         }
     }
 
+    let incoming_consumable_spent = incoming.consumable_spent.max(0);
+    if incoming_consumable_spent > 0 {
+        let existing_consumable_spent = read_consumable_spent(tx)?;
+        if incoming_consumable_spent > existing_consumable_spent {
+            tx.execute(
+                "INSERT INTO progression_meta (key, value_json, updated_at)
+                 VALUES ('consumable_spent', ?1, 0)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                params![incoming_consumable_spent.to_string()],
+            )
+            .map_err(|e| format!("merge consumable_spent failed: {}", e))?;
+        }
+    }
+
     for exam in incoming.passed_exams.iter().filter(|_| current_period) {
         let tier_id = exam.target_tier_id.trim();
         if tier_id.is_empty() {
@@ -320,6 +336,17 @@ fn growth_period(conn: &Connection) -> Result<(i64, i64), String> {
     conn.query_row("SELECT updated_at, CAST(value_json AS INTEGER) FROM progression_meta WHERE key='growth'",
         [], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional().map(|p| p.unwrap_or_default()).map_err(|e| e.to_string())
+}
+
+pub(crate) fn read_consumable_spent(conn: &Connection) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT CAST(value_json AS INTEGER) FROM progression_meta WHERE key = 'consumable_spent'",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .optional()
+    .map(|v| v.unwrap_or(0).max(0))
+    .map_err(|e| e.to_string())
 }
 
 /// Read the complete canonical `ProgressionSyncState` from SQLite.
@@ -467,9 +494,11 @@ pub fn read_progression(conn: &Connection) -> Result<ProgressionSyncState, Strin
     }
 
     let (growth_started_at, growth_coin_credit) = growth_period(conn)?;
+    let consumable_spent = read_consumable_spent(conn)?;
     Ok(ProgressionSyncState {
         growth_started_at,
         growth_coin_credit,
+        consumable_spent,
         checkins,
         claimed_rewards,
         unlocked_items,
@@ -510,6 +539,7 @@ mod tests {
         ProgressionSyncState {
             growth_started_at: 0,
             growth_coin_credit: 0,
+            consumable_spent: 180,
             checkins: vec![
                 CheckinSync {
                     date: "2026-12-25".to_string(),
@@ -589,6 +619,7 @@ mod tests {
         ProgressionSyncState {
             growth_started_at: 0,
             growth_coin_credit: 0,
+            consumable_spent: 480,
             checkins: vec![
                 CheckinSync {
                     date: "2026-12-25".to_string(),
@@ -721,6 +752,7 @@ mod tests {
         let res2 = read_progression(&db2.lock_conn().unwrap()).unwrap();
         assert_eq!(res1, res2, "CRDT merge must be order-independent");
 
+        assert_eq!(res1.consumable_spent, 480);
         assert_eq!(res1.checkins.len(), 3);
         assert_eq!(res1.checkins[0].date, "2026-12-25");
         assert_eq!(res1.checkins[0].claimed_at, 500);

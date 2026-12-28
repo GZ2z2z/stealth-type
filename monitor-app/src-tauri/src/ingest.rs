@@ -18,6 +18,7 @@ const JSONL_CHUNK_BYTES: usize = 512 * 1024;
 const JSONL_MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
 const JSONL_COMPACT_THRESHOLD_BYTES: u64 = 8 * 1024 * 1024;
 const JSONL_COMPACT_KEEP_BYTES: u64 = 1024 * 1024;
+const JSONL_COMPACT_IDLE_SECS: u64 = 10;
 const HTTP_WORKER_THREADS: usize = 4;
 
 pub fn write_reset_epoch(data_dir: &Path, epoch: u64) -> std::io::Result<()> {
@@ -427,15 +428,30 @@ fn append_events_jsonl(data_dir: &Path, events: &[Value], indices: &[usize]) -> 
 }
 
 fn compact_events_jsonl_if_needed(db: &AppDb, data_dir: &Path) -> Result<bool, String> {
+    compact_events_jsonl_with_min_idle(db, data_dir, Duration::from_secs(JSONL_COMPACT_IDLE_SECS))
+}
+
+fn compact_events_jsonl_with_min_idle(
+    db: &AppDb,
+    data_dir: &Path,
+    min_idle: Duration,
+) -> Result<bool, String> {
     let events_path = data_dir.join("events.jsonl");
     if !events_path.exists() {
         return Ok(false);
     }
-    let file_len = fs::metadata(&events_path)
-        .map_err(|e| e.to_string())?
-        .len();
+    let meta = fs::metadata(&events_path).map_err(|e| e.to_string())?;
+    let file_len = meta.len();
     if file_len <= JSONL_COMPACT_THRESHOLD_BYTES {
         return Ok(false);
+    }
+    let file_mtime = meta.modified().ok();
+    if !min_idle.is_zero() {
+        if let Some(elapsed) = file_mtime.and_then(|m| m.elapsed().ok()) {
+            if elapsed < min_idle {
+                return Ok(false);
+            }
+        }
     }
 
     let offset = db
@@ -448,13 +464,17 @@ fn compact_events_jsonl_if_needed(db: &AppDb, data_dir: &Path) -> Result<bool, S
 
     // Keep the most recent ~1 MiB starting strictly on a clean line boundary
     // so VS Code's weakness.ts tail reader retains recent context without unbounded growth.
+    // Bound the read strictly to file_len so concurrent cross-process appends are never
+    // silently absorbed into the retained tail and marked ingested.
     let seek_pos = file_len.saturating_sub(JSONL_COMPACT_KEEP_BYTES);
+    let read_len = file_len - seek_pos;
     let mut file = File::open(&events_path).map_err(|e| e.to_string())?;
     file.seek(SeekFrom::Start(seek_pos))
         .map_err(|e| e.to_string())?;
-    let mut tail = Vec::with_capacity((file_len - seek_pos) as usize);
-    file.read_to_end(&mut tail).map_err(|e| e.to_string())?;
-    drop(file);
+    let mut tail = Vec::with_capacity(read_len as usize);
+    file.take(read_len)
+        .read_to_end(&mut tail)
+        .map_err(|e| e.to_string())?;
 
     let retained: &[u8] = if seek_pos == 0 {
         &tail
@@ -469,6 +489,14 @@ fn compact_events_jsonl_if_needed(db: &AppDb, data_dir: &Path) -> Result<bool, S
         let mut tmp = File::create(&tmp_path).map_err(|e| e.to_string())?;
         tmp.write_all(retained).map_err(|e| e.to_string())?;
         tmp.sync_all().map_err(|e| e.to_string())?;
+    }
+
+    // Re-check file size & mtime immediately before atomic swap so a concurrent VS Code
+    // append is never overwritten by the compacted snapshot.
+    let post_meta = fs::metadata(&events_path).map_err(|e| e.to_string())?;
+    if post_meta.len() != file_len || post_meta.modified().ok() != file_mtime {
+        let _ = fs::remove_file(&tmp_path);
+        return Ok(false);
     }
 
     if fs::rename(&tmp_path, &events_path).is_err() {
@@ -1270,12 +1298,19 @@ mod tests {
         assert!(orig_len > JSONL_COMPACT_THRESHOLD_BYTES);
 
         // If offset < file_len, compaction must NOT run
-        assert!(!compact_events_jsonl_if_needed(&db, &dir).unwrap());
+        assert!(!compact_events_jsonl_with_min_idle(&db, &dir, Duration::ZERO).unwrap());
         assert_eq!(fs::metadata(&path).unwrap().len(), orig_len);
 
         // Simulate all lines already persisted in SQLite
         db.set_meta("events_offset", &orig_len.to_string()).unwrap();
+
+        // Freshly written file (< 10s idle) must defer compaction during poll_jsonl so
+        // concurrent cross-process VS Code appends are never raced.
         assert_eq!(poll_jsonl(&db, &dir).unwrap(), 0);
+        assert_eq!(fs::metadata(&path).unwrap().len(), orig_len);
+
+        // Once quiescent (min_idle = 0 in test), compaction trims cleanly on a line boundary.
+        assert!(compact_events_jsonl_with_min_idle(&db, &dir, Duration::ZERO).unwrap());
 
         let new_len = fs::metadata(&path).unwrap().len();
         assert!(new_len <= JSONL_COMPACT_KEEP_BYTES);
