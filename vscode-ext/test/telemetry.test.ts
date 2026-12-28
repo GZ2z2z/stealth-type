@@ -214,3 +214,51 @@ test('transient appendFile failure retains buffered events and succeeds on subse
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('flushes >1000 buffered events in <=500-event batches preserving strict order with zero loss', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-tel-batch500-'));
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'daemon.json'),
+      JSON.stringify({ port: 45681, token: 'batch-tok' }),
+      'utf8'
+    );
+    const totalEvents = 1250;
+    const expectedIds = Array.from({ length: totalEvents }, (_, i) => `seq-${String(i).padStart(4, '0')}`);
+    const batchSizes: number[] = [];
+    const httpIds: string[] = [];
+
+    const client = new TelemetryClient({
+      dataDir: dir,
+      batchSize: 2000,
+      maxBufferSize: 5000,
+      flushIntervalMs: 60_000,
+      fetchImpl: async (_url, init) => {
+        const payload = JSON.parse(String(init?.body)) as TelemetryEvent[];
+        batchSizes.push(payload.length);
+        for (const ev of payload) {
+          httpIds.push(ev.id);
+        }
+        return new Response('ok', { status: 200 });
+      }
+    });
+
+    const epoch = client.getCurrentEpoch();
+    for (const id of expectedIds) {
+      client.enqueue(makeEvent(id, epoch));
+    }
+    await client.flush();
+
+    const diskLines = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n');
+    const diskIds = diskLines.map((line) => (JSON.parse(line) as TelemetryEvent).id);
+
+    assert.equal(diskIds.length, totalEvents);
+    assert.deepEqual(diskIds, expectedIds);
+    assert.deepEqual(batchSizes, [500, 500, 250]);
+    assert.deepEqual(httpIds, expectedIds);
+
+    await client.dispose();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

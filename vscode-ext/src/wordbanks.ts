@@ -183,28 +183,60 @@ export function isValidItem(item: WordbankItem): boolean {
   );
 }
 
+interface CachedBankEntry {
+  mtimeMs: number;
+  size: number;
+  isUserDir: boolean;
+  bank: Wordbank;
+}
+
+const bankFileCache = new Map<string, CachedBankEntry>();
+
+function normalizeCacheKey(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function cloneWordbank(bank: Wordbank): Wordbank {
+  return { ...bank, items: bank.items.slice() };
+}
+
 function readBankFile(
   filePath: string,
   isUserDir: boolean,
   onWarning?: (msg: string) => void
 ): Wordbank | null {
+  const cacheKey = normalizeCacheKey(filePath);
   try {
     const stat = fs.statSync(filePath);
     if (!stat.isFile()) {
+      bankFileCache.delete(cacheKey);
       return null;
     }
     if (stat.size > MAX_BANK_FILE_BYTES) {
+      bankFileCache.delete(cacheKey);
       onWarning?.(`Skipped oversized wordbank ${path.basename(filePath)} (${stat.size} bytes)`);
       return null;
+    }
+    const cached = bankFileCache.get(cacheKey);
+    if (
+      cached &&
+      cached.isUserDir === isUserDir &&
+      cached.size === stat.size &&
+      cached.mtimeMs === stat.mtimeMs
+    ) {
+      return cloneWordbank(cached.bank);
     }
     const rawText = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(rawText) as RawWordbank;
     if (!parsed || typeof parsed.id !== 'string' || !parsed.id.trim()) {
+      bankFileCache.delete(cacheKey);
       onWarning?.(`Skipped wordbank without id: ${path.basename(filePath)}`);
       return null;
     }
     const id = parsed.id.trim();
     if (isUserDir && RESERVED_USER_BANK_IDS.has(id)) {
+      bankFileCache.delete(cacheKey);
       onWarning?.(`Skipped user wordbank with reserved id "${id}": ${path.basename(filePath)}`);
       return null;
     }
@@ -218,16 +250,25 @@ function readBankFile(
       .map((it) => normalizeItem(it, mode))
       .filter(isValidItem);
     if (items.length === 0) {
+      bankFileCache.delete(cacheKey);
       onWarning?.(`Skipped empty/invalid wordbank: ${path.basename(filePath)}`);
       return null;
     }
-    return {
+    const bank: Wordbank = {
       id,
       name,
       mode,
       items
     };
+    bankFileCache.set(cacheKey, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      isUserDir,
+      bank
+    });
+    return cloneWordbank(bank);
   } catch (err) {
+    bankFileCache.delete(cacheKey);
     onWarning?.(`Failed to parse wordbank ${path.basename(filePath)}: ${String(err)}`);
     return null;
   }
@@ -249,11 +290,21 @@ function loadDirBanks(
   } catch {
     return [];
   }
+  const seenKeys = new Set<string>();
   const banks: Wordbank[] = [];
   for (const name of entries) {
-    const bank = readBankFile(path.join(dirPath, name), isUserDir, onWarning);
+    const fullPath = path.join(dirPath, name);
+    seenKeys.add(normalizeCacheKey(fullPath));
+    const bank = readBankFile(fullPath, isUserDir, onWarning);
     if (bank) {
       banks.push(bank);
+    }
+  }
+  const normDir = normalizeCacheKey(dirPath);
+  const dirPrefix = normDir.endsWith(path.sep) ? normDir : normDir + path.sep;
+  for (const key of bankFileCache.keys()) {
+    if (key.startsWith(dirPrefix) && !seenKeys.has(key)) {
+      bankFileCache.delete(key);
     }
   }
   return banks;

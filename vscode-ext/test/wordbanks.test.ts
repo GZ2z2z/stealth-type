@@ -309,3 +309,62 @@ test('loadWordbanks rejects reserved user bank ids, directories, control chars, 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('loadWordbanks caches unchanged files, invalidates on edit, evicts on delete, and isolates caller mutations', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'st-banks-cache-'));
+  try {
+    const filePath = path.join(tmp, 'cached.json');
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        id: 'user-cached',
+        name: 'Cache V1',
+        mode: 'en',
+        items: [{ text: 'first version' }]
+      }),
+      'utf8'
+    );
+
+    const first = loadWordbanks(BUILTIN_DIR, tmp).find((b) => b.id === 'user-cached');
+    assert.ok(first);
+    assert.equal(first.items.length, 1);
+    assert.equal(first.items[0].targetText, 'first version');
+
+    // Mutating returned items array must not corrupt the module cache.
+    first.items.push(normalizeItem({ text: 'mutated' }, 'en'));
+
+    // Reloading via a different path representation (relative/case) still hits cache cleanly without mutation leak.
+    const altDir = process.platform === 'win32' ? tmp.toUpperCase() : path.join(tmp, '.');
+    const second = loadWordbanks(BUILTIN_DIR, altDir).find((b) => b.id === 'user-cached');
+    assert.ok(second);
+    assert.equal(second.items.length, 1);
+    assert.equal(second.items[0].targetText, 'first version');
+
+    // Editing file content/mtime invalidates the cache immediately.
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        id: 'user-cached',
+        name: 'Cache V2',
+        mode: 'en',
+        items: [{ text: 'second version updated' }, { text: 'extra line' }]
+      }),
+      'utf8'
+    );
+    const future = new Date(Date.now() + 5000);
+    fs.utimesSync(filePath, future, future);
+
+    const third = loadWordbanks(BUILTIN_DIR, tmp).find((b) => b.id === 'user-cached');
+    assert.ok(third);
+    assert.equal(third.name, 'Cache V2');
+    assert.equal(third.items.length, 2);
+    assert.equal(third.items[0].targetText, 'second version updated');
+
+    // Deleting the file evicts it from the cache even across case/path variants.
+    fs.unlinkSync(filePath);
+    const fourth = loadWordbanks(BUILTIN_DIR, altDir).find((b) => b.id === 'user-cached');
+    assert.equal(fourth, undefined);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

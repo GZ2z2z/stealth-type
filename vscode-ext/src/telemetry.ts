@@ -240,8 +240,13 @@ export class TelemetryClient {
       return false;
     }
 
-    const batch = this.buffer.filter((e) => e.epoch >= this.currentEpoch);
-    this.buffer = [];
+    const MAX_FLUSH_BATCH_EVENTS = 500;
+    const slice = this.buffer.slice(0, MAX_FLUSH_BATCH_EVENTS);
+    const remainder = this.buffer.length > MAX_FLUSH_BATCH_EVENTS
+      ? this.buffer.slice(MAX_FLUSH_BATCH_EVENTS)
+      : [];
+    const batch = slice.filter((e) => e.epoch >= this.currentEpoch);
+    this.buffer = remainder;
     if (batch.length === 0) {
       return false;
     }
