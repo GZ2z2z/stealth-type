@@ -31,9 +31,23 @@ export interface LineView {
   targetLength: number;
 }
 
+function isZeroWidthCodePoint(code: number): boolean {
+  return (
+    (code >= 0x0300 && code <= 0x036f) ||
+    (code >= 0x1ab0 && code <= 0x1aff) ||
+    (code >= 0x1dc0 && code <= 0x1dff) ||
+    (code >= 0x20d0 && code <= 0x20ff) ||
+    (code >= 0xfe00 && code <= 0xfe0f) ||
+    (code >= 0xfe20 && code <= 0xfe2f) ||
+    (code >= 0x200b && code <= 0x200d) ||
+    code === 0xfeff
+  );
+}
+
 function isFullwidthCodePoint(code: number): boolean {
   return (
     (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2600 && code <= 0x27bf) ||
     (code >= 0x2e80 && code <= 0xa4cf) ||
     (code >= 0xac00 && code <= 0xd7a3) ||
     (code >= 0xf900 && code <= 0xfaff) ||
@@ -41,6 +55,7 @@ function isFullwidthCodePoint(code: number): boolean {
     (code >= 0xfe30 && code <= 0xfe6f) ||
     (code >= 0xff00 && code <= 0xff60) ||
     (code >= 0xffe0 && code <= 0xffe6) ||
+    (code >= 0x1f300 && code <= 0x1faff) ||
     (code >= 0x20000 && code <= 0x2fffd) ||
     (code >= 0x30000 && code <= 0x3fffd)
   );
@@ -50,6 +65,9 @@ export function getDisplayWidth(text: string): number {
   let width = 0;
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;
+    if (isZeroWidthCodePoint(code)) {
+      continue;
+    }
     width += isFullwidthCodePoint(code) ? 2 : 1;
   }
   return width;
@@ -98,7 +116,14 @@ export function buildLineView(
     if (tok.keys.length > 0) {
       const pad = (slotCh - tok.keys.length) + gapAfterCh;
       if (pad > 0) {
-        tokenPadAfter.set(endKeyIndex - 1, pad);
+        const padIdx = endKeyIndex - 1;
+        tokenPadAfter.set(padIdx, (tokenPadAfter.get(padIdx) ?? 0) + pad);
+      }
+    } else if (endKeyIndex > 0) {
+      const pad = slotCh + gapAfterCh;
+      if (pad > 0) {
+        const padIdx = endKeyIndex - 1;
+        tokenPadAfter.set(padIdx, (tokenPadAfter.get(padIdx) ?? 0) + pad);
       }
     }
 

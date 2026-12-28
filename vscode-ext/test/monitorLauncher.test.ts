@@ -13,9 +13,23 @@ test('Windows VSIX finds its bundled monitor without AppData or a source checkou
   assert.ok(!monitorCandidates('', root, 'linux', {}).includes(bundled));
 });
 
-test('quoted custom path takes priority and missing files fall back to the bundled monitor', async () => {
+test('non-Windows platforms check dist bundle and macOS checks Applications bundle', () => {
+  const linuxBundled = path.join(root, 'dist', 'stealth-type-monitor');
+  const linuxPaths = monitorCandidates('', root, 'linux', {});
+  assert.equal(linuxPaths[0], linuxBundled);
+
+  const darwinPaths = monitorCandidates('', root, 'darwin', {});
+  assert.equal(darwinPaths[0], linuxBundled);
+  assert.ok(darwinPaths.includes('/Applications/StealthType.app/Contents/MacOS/stealth-type-monitor'));
+});
+
+test('quoted custom path takes priority (double or single quotes, inner trim) and missing files fall back', async () => {
   const paths = monitorCandidates('  "' + custom + '" ', root, 'win32', {});
   assert.equal(paths[0], custom);
+  const singleQuoted = monitorCandidates("  '  " + custom + "  '  ", root, 'win32', {});
+  assert.equal(singleQuoted[0], custom);
+  const doubleQuotedInner = monitorCandidates('  "  ' + custom + '  "  ', root, 'win32', {});
+  assert.equal(doubleQuotedInner[0], custom);
   const attempted: string[] = [];
   await launchMonitor(paths, async file => {
     attempted.push(file);

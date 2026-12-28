@@ -275,3 +275,83 @@ test('SRS splits consecutive reduplicated single Hanzi tokens and enforces idx s
   const pg = analyzeWeaknessesFromEvents(gapEvents);
   assert.equal(pg.weakWords.find((w) => w.text === '南')?.cleanStreak, 1);
 });
+
+test('SRS counts one miss per occurrence, resets streak on wasCorrected, splits adjacent ASCII tokens, and preserves reduplicated words', () => {
+  // Multiple wrong keystrokes in ONE occurrence increment missCount by 1 (not 2)
+  const multiErr = analyzeWeaknessesFromEvents([
+    { type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 0, expected: 'f', correct: false, wasCorrected: false, finger: '左4', tokenText: 'foo' },
+    { type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 0, expected: 'f', correct: false, wasCorrected: false, finger: '左4', tokenText: 'foo' },
+    { type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 0, expected: 'f', correct: true, wasCorrected: true, finger: '左4', tokenText: 'foo' },
+    { type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 1, expected: 'o', correct: true, wasCorrected: false, finger: '右4', tokenText: 'foo' },
+    { type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 2, expected: 'o', correct: true, wasCorrected: false, finger: '右4', tokenText: 'foo' },
+    // Adjacent identical non-Hanzi token 'foo' starting at idx 3 -> splits into separate clean occurrence!
+    { type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 3, expected: 'f', correct: true, wasCorrected: false, finger: '左4', tokenText: 'foo' },
+    { type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 4, expected: 'o', correct: true, wasCorrected: false, finger: '右4', tokenText: 'foo' },
+    { type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 5, expected: 'o', correct: true, wasCorrected: false, finger: '右4', tokenText: 'foo' },
+    // Occurrence with only wasCorrected (no correct: false event in window) resets cleanStreak to 0 and increments missCount
+    { type: 'keystroke', sessionId: 's1', lineId: 'l2', idx: 0, expected: 'f', correct: true, wasCorrected: true, finger: '左4', tokenText: 'foo' },
+    { type: 'keystroke', sessionId: 's1', lineId: 'l2', idx: 1, expected: 'o', correct: true, wasCorrected: false, finger: '右4', tokenText: 'foo' },
+    { type: 'keystroke', sessionId: 's1', lineId: 'l2', idx: 2, expected: 'o', correct: true, wasCorrected: false, finger: '右4', tokenText: 'foo' },
+    // Multi-char expected must be ignored
+    { type: 'keystroke', sessionId: 's1', lineId: 'l3', idx: 0, expected: 'ab', correct: false, wasCorrected: false, finger: '左1', tokenText: 'ab' }
+  ]);
+  assert.equal(multiErr.weakWords.find((w) => w.text === 'foo')?.missCount, 2);
+  assert.equal(multiErr.weakWords.find((w) => w.text === 'foo')?.cleanStreak, 0);
+  assert.equal(multiErr.weakKeys.includes('ab'), false);
+
+  // Reduplicated 2-char word '谢谢' ('xiexie') typed once stays 1 occurrence; typed twice splits into 2!
+  const pushWord = (out: any[], lineId: string, startIdx: number, token: string, keys: string, missFirst = false) => {
+    for (let i = 0; i < keys.length; i++) {
+      if (i === 0 && missFirst) {
+        out.push({ type: 'keystroke', sessionId: 's1', lineId, idx: startIdx + i, expected: keys[i], correct: false, wasCorrected: false, finger: '左2', tokenText: token });
+        out.push({ type: 'keystroke', sessionId: 's1', lineId, idx: startIdx + i, expected: keys[i], correct: true, wasCorrected: true, finger: '左2', tokenText: token });
+      } else {
+        out.push({ type: 'keystroke', sessionId: 's1', lineId, idx: startIdx + i, expected: keys[i], correct: true, wasCorrected: false, finger: '左2', tokenText: token });
+      }
+    }
+  };
+  const xieEvents: any[] = [];
+  pushWord(xieEvents, 'l1', 0, '谢谢', 'xiexie', true);
+  xieEvents.push({ type: 'line_complete' });
+  const px1 = analyzeWeaknessesFromEvents(xieEvents);
+  assert.equal(px1.weakWords.find((w) => w.text === '谢谢')?.cleanStreak, 0);
+
+  pushWord(xieEvents, 'l2', 0, '谢谢', 'xiexie', false);
+  pushWord(xieEvents, 'l2', 6, '谢谢', 'xiexie', false);
+  const px2 = analyzeWeaknessesFromEvents(xieEvents);
+  assert.equal(px2.weakWords.find((w) => w.text === '谢谢')?.cleanStreak, 2);
+});
+
+test('readRecentJsonlLines drops trailing empty line before slicing maxLines', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-weak-nl-'));
+  try {
+    const filePath = path.join(dir, 'events.jsonl');
+    const content = [1, 2, 3, 4, 5].map((n) => JSON.stringify({ n })).join('\n') + '\n';
+    fs.writeFileSync(filePath, content, 'utf8');
+    const lines = readRecentJsonlLines(filePath, 3, 4096);
+    assert.equal(lines.length, 3);
+    assert.deepEqual(lines.map((l) => JSON.parse(l).n), [3, 4, 5]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildWeakDrillBank falls back to items up to 200 chars when all source items exceed 100 chars', () => {
+  const longText = 'word '.repeat(28).trim(); // 139 chars (101..200)
+  const longBank = {
+    id: 'long-only',
+    name: 'Long Only',
+    mode: 'en' as const,
+    items: [
+      {
+        tokens: [{ display: longText, keys: longText, kind: 'en' as const }],
+        promptText: longText,
+        targetText: longText,
+        hanziCount: 0
+      }
+    ]
+  };
+  const weak = buildWeakDrillBank(analyzeWeaknessesFromEvents([]), [longBank]);
+  assert.equal(weak.items.length, 1);
+  assert.equal(weak.items[0].targetText, longText);
+});

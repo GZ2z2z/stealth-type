@@ -368,3 +368,32 @@ test('loadWordbanks caches unchanged files, invalidates on edit, evicts on delet
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('normalizeItem validates token kind and rejects entire item when any token is malformed', () => {
+  const invalidKind = normalizeItem(
+    {
+      tokens: [
+        { display: '123', keys: '123', kind: 'bogus' as any },
+        { display: '汉', keys: 'han', kind: 'invalid' as any },
+        { display: ' ', keys: ' ', kind: 'nope' as any }
+      ]
+    },
+    'mixed'
+  );
+  assert.deepEqual(
+    invalidKind.tokens.map((t) => t.kind),
+    ['num', 'zh', 'space']
+  );
+
+  const partialMalformed = normalizeItem(
+    {
+      tokens: [
+        { display: 'good', keys: 'good', kind: 'en' },
+        { display: '', keys: 'bad', kind: 'en' }
+      ]
+    },
+    'en'
+  );
+  assert.equal(isValidItem(partialMalformed), false);
+  assert.equal(partialMalformed.tokens.length, 0);
+});

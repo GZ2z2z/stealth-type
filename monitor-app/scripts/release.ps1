@@ -25,13 +25,30 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -ge 7) {
+    $PSNativeCommandUseErrorActionPreference = $true
+}
+
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments
+    )
+    & $FilePath @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Native command failed (exit $LASTEXITCODE): $FilePath $($Arguments -join ' ')"
+    }
+}
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $monitorDir = Resolve-Path (Join-Path $scriptDir '..')
 $repoRoot = Resolve-Path (Join-Path $monitorDir '..')
 $tauriDir = Join-Path $monitorDir 'src-tauri'
 $syncServerDir = Join-Path $repoRoot 'sync-server'
+$vscodeDir = Join-Path $repoRoot 'vscode-ext'
 $tag = "v$Version"
+$isPrerelease = $Version -match '-'
+$publishFlag = if ($isPrerelease) { '--prerelease' } else { '--latest' }
 
 Write-Host "==> StealthType local release: $tag ($Repo)" -ForegroundColor Cyan
 
@@ -41,8 +58,15 @@ if (-not (Test-Path $KeyPath)) {
 }
 
 # 2. Verify gh CLI authentication
-gh auth status *> $null
-if ($LASTEXITCODE -ne 0) {
+$prevNativePref = if ($PSVersionTable.PSVersion.Major -ge 7) { $PSNativeCommandUseErrorActionPreference } else { $null }
+if ($PSVersionTable.PSVersion.Major -ge 7) { $PSNativeCommandUseErrorActionPreference = $false }
+try {
+    gh auth status *> $null
+    $ghAuthCode = $LASTEXITCODE
+} finally {
+    if ($PSVersionTable.PSVersion.Major -ge 7) { $PSNativeCommandUseErrorActionPreference = $prevNativePref }
+}
+if ($ghAuthCode -ne 0) {
     throw "GitHub CLI is not authenticated. Run 'gh auth login' first."
 }
 
@@ -68,6 +92,9 @@ Write-Host "    Manifests OK: $Version"
 Push-Location $repoRoot
 try {
     $dirty = git status --porcelain
+    if ($LASTEXITCODE -ne 0) {
+        throw "git status failed (exit $LASTEXITCODE)."
+    }
     if ($dirty -and -not $AllowDirty -and -not $DryRun) {
         throw "Working tree has uncommitted changes. Commit them first or pass -AllowDirty."
     }
@@ -80,34 +107,52 @@ try {
 
 if ($DryRun) {
     Write-Host "==> [DryRun] Checks passed. Would:" -ForegroundColor Green
-    Write-Host "    1. Run desktop & sync-server tests (unless -SkipTests)"
+    Write-Host "    1. Run wordbank check, desktop/vscode-ext checks, Rust tests & clippy (unless -SkipTests)"
     Write-Host "    2. Run 'npx tauri build' with key at $KeyPath and build stealth-type-server.exe"
     Write-Host "    3. Generate direct-URL latest.json for $tag"
-    Write-Host "    4. Create/push tag $tag and publish GitHub Release (including stealth-type-server.exe) with --latest"
+    Write-Host "    4. Verify HEAD is on origin, create --draft release, upload all 5 assets, and publish with $publishFlag"
     return
 }
 
-# 5. Optional tests
+# 5. Optional CI-parity checks & tests
 if (-not $SkipTests) {
-    Write-Host "==> Running frontend checks & tests..."
-    Push-Location $monitorDir
+    Write-Host "==> Verifying wordbank single-source consistency..."
+    Push-Location $repoRoot
     try {
-        npm run typecheck
-        npm run lint
-        npm test
+        Invoke-Native uv run monitor-app/scripts/sync_wordbanks.py --check
     } finally {
         Pop-Location
     }
-    Write-Host "==> Running Rust tests (desktop + sync-server)..."
+    Write-Host "==> Running desktop frontend checks & tests..."
+    Push-Location $monitorDir
+    try {
+        Invoke-Native npm run typecheck
+        Invoke-Native npm run lint
+        Invoke-Native npm test
+    } finally {
+        Pop-Location
+    }
+    Write-Host "==> Running VS Code extension checks & tests..."
+    Push-Location $vscodeDir
+    try {
+        Invoke-Native npm run typecheck
+        Invoke-Native npm run lint
+        Invoke-Native npm test
+    } finally {
+        Pop-Location
+    }
+    Write-Host "==> Running Rust tests & clippy (desktop + sync-server)..."
     Push-Location $tauriDir
     try {
-        cargo test --release
+        Invoke-Native cargo test --release
+        Invoke-Native cargo clippy --all-targets -- -D warnings
     } finally {
         Pop-Location
     }
     Push-Location $syncServerDir
     try {
-        cargo test --release
+        Invoke-Native cargo test --release
+        Invoke-Native cargo clippy --all-targets -- -D warnings
     } finally {
         Pop-Location
     }
@@ -120,28 +165,41 @@ $prevPwd = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 $prevLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
 try {
     $sysroot = (rustc --print sysroot).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sysroot)) {
+        throw "Failed to determine Rust sysroot."
+    }
     $rustLld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
     if (Test-Path $rustLld) {
         $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $rustLld
         Write-Host "    Linker: rust-lld.exe"
     }
     $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw $KeyPath
-    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
+    if ([string]::IsNullOrEmpty($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
+    }
     Push-Location $monitorDir
     try {
-        npx tauri build
+        Invoke-Native npx tauri build
     } finally {
         Pop-Location
     }
     Push-Location $syncServerDir
     try {
-        cargo build --release
+        Invoke-Native cargo build --release
     } finally {
         Pop-Location
     }
 } finally {
-    $env:TAURI_SIGNING_PRIVATE_KEY = $prevKey
-    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $prevPwd
+    if ($null -eq $prevKey) {
+        Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+    } else {
+        $env:TAURI_SIGNING_PRIVATE_KEY = $prevKey
+    }
+    if ($null -eq $prevPwd) {
+        Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+    } else {
+        $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $prevPwd
+    }
     if ($null -eq $prevLinker) {
         Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER -ErrorAction SilentlyContinue
     } else {
@@ -202,38 +260,59 @@ $latestPath = Join-Path $stageDir 'latest.json'
     [System.Text.UTF8Encoding]::new($false)
 )
 
-# 8. Publish GitHub Release first (atomically creates remote tag & uploads latest.json)
-# so the tag-triggered Actions workflow sees latest.json immediately and skips duplicate build.
+# 8. Verify HEAD is already pushed to origin, then atomically create --draft -> upload all 5 assets -> publish
 $notesPath = Join-Path $stageDir 'notes.md'
 [System.IO.File]::WriteAllText($notesPath, $releaseNotes, [System.Text.UTF8Encoding]::new($false))
 Push-Location $repoRoot
 try {
     $targetSha = (git rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($targetSha)) {
+        throw "Failed to resolve HEAD commit SHA."
+    }
+    Invoke-Native git fetch origin --quiet
+    $containingRefs = @(git branch -r --contains $targetSha)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to verify whether origin contains $targetSha."
+    }
+    $onOrigin = $containingRefs | Where-Object { $_ -match '^\s*origin/' }
+    if (-not $onOrigin) {
+        throw "HEAD commit ($targetSha) is not present on origin. Push it before publishing a release."
+    }
 } finally {
     Pop-Location
 }
 
-gh release view $tag -R $Repo *> $null
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "==> Updating existing release $tag..."
-    gh release upload $tag $setupPath $sigPath $latestPath $portableStage $syncServerPath -R $Repo --clobber
-    gh release edit $tag -R $Repo --notes-file $notesPath --latest
-} else {
-    Write-Host "==> Creating GitHub Release $tag at $targetSha..."
-    gh release create $tag $setupPath $sigPath $latestPath $portableStage $syncServerPath `
+$prevNativePref = if ($PSVersionTable.PSVersion.Major -ge 7) { $PSNativeCommandUseErrorActionPreference } else { $null }
+if ($PSVersionTable.PSVersion.Major -ge 7) { $PSNativeCommandUseErrorActionPreference = $false }
+try {
+    gh release view $tag -R $Repo *> $null
+    $releaseExists = ($LASTEXITCODE -eq 0)
+} finally {
+    if ($PSVersionTable.PSVersion.Major -ge 7) { $PSNativeCommandUseErrorActionPreference = $prevNativePref }
+}
+
+if (-not $releaseExists) {
+    Write-Host "==> Creating draft GitHub Release $tag at $targetSha..."
+    Invoke-Native gh release create $tag `
         -R $Repo `
         --target $targetSha `
         --title "StealthType $tag" `
         --notes-file $notesPath `
-        --latest
+        --draft
+} else {
+    Write-Host "==> Updating existing release $tag..."
 }
+
+Write-Host "==> Uploading all 5 release assets for $tag..."
+Invoke-Native gh release upload $tag $setupPath $sigPath $latestPath $portableStage $syncServerPath -R $Repo --clobber
+Invoke-Native gh release edit $tag -R $Repo --notes-file $notesPath --draft=false $publishFlag
 
 Push-Location $repoRoot
 try {
-    git fetch origin --tags --quiet
+    Invoke-Native git fetch origin --tags --quiet
 } finally {
     Pop-Location
 }
 
 Remove-Item -Recurse -Force $stageDir
-Write-Host "==> Published $tag! Clients will auto-detect update via latest.json." -ForegroundColor Green
+Write-Host "==> Published $tag ($publishFlag)! Clients will auto-detect update via latest.json." -ForegroundColor Green

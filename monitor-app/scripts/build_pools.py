@@ -368,8 +368,18 @@ def load_ecdict(path: Path) -> dict[str, tuple[str, int, int]]:
             bnc = int(row["bnc"]) if (row.get("bnc") or "").isdigit() else 0
             hint = frq if frq > 0 else (bnc if bnc > 0 else 999999)
             gloss = short_gloss(row.get("translation") or "")
-            if wl not in out or (mask != 0 and out[wl][1] == 0) or (not out[wl][0] and gloss):
-                out[wl] = (gloss, mask | out.get(wl, ("", 0, 999999))[1], min(hint, out.get(wl, ("", 0, 999999))[2]))
+            existing = out.get(wl)
+            if existing is None:
+                out[wl] = (gloss, mask, hint)
+            else:
+                existing_gloss, existing_mask, existing_hint = existing
+                merged_mask = existing_mask | mask
+                merged_hint = min(hint, existing_hint)
+                if existing_gloss:
+                    merged_gloss = gloss if (gloss and mask != 0 and existing_mask == 0) else existing_gloss
+                else:
+                    merged_gloss = gloss
+                out[wl] = (merged_gloss, merged_mask, merged_hint)
     return out
 
 def build_en_pool_and_ngrams(src: Path, ecdict: dict[str, tuple[str, int, int]]) -> None:
@@ -584,10 +594,31 @@ def build_zh_pool_and_idioms(src: Path) -> None:
             if len(raw_candidates) >= 50000:
                 break
 
-    # Batch pypinyin for speed
+    sorted_overrides = tuple(
+        sorted(PHRASE_PINYIN_OVERRIDES.items(), key=lambda kv: (-len(kv[0]), kv[0]))
+    )
+    for phrase, override_pys in sorted_overrides:
+        assert len(override_pys) == len(phrase), (
+            f"Override length mismatch for {phrase!r}: {override_pys!r}"
+        )
+
+    # Batch pypinyin for speed, then apply PHRASE_PINYIN_OVERRIDES longest-phrase-first
     all_py = []
     for w in raw_candidates:
-        syls = [x[0] for x in pinyin(w, style=Style.TONE, heteronym=False)]
+        syls = [unicodedata.normalize("NFC", x[0]) for x in pinyin(w, style=Style.TONE, heteronym=False)]
+        if len(syls) == len(w):
+            locked = [False] * len(w)
+            for phrase, override_pys in sorted_overrides:
+                start = 0
+                while True:
+                    pos = w.find(phrase, start)
+                    if pos == -1:
+                        break
+                    if not any(locked[pos : pos + len(phrase)]):
+                        for offset, py in enumerate(override_pys):
+                            syls[pos + offset] = unicodedata.normalize("NFC", py)
+                            locked[pos + offset] = True
+                    start = pos + 1
         all_py.append(syls)
 
     for rank, (w, syls) in enumerate(zip(raw_candidates, all_py), start=1):
@@ -609,9 +640,11 @@ def build_zh_pool_and_idioms(src: Path) -> None:
         py = (item.get("pinyin") or "").strip()
         if not IDIOM_4_RE.match(w) or w in seen_idioms:
             continue
-        syls = [s for s in py.split() if s]
-        if len(syls) != 4:
-            syls = [x[0] for x in pinyin(w, style=Style.TONE, heteronym=False)]
+        syls = [unicodedata.normalize("NFC", s) for s in py.split() if s]
+        if len(syls) != 4 or not all(len(unicodedata.normalize("NFC", s)) == len(strip_tone(s)) for s in syls):
+            syls = [unicodedata.normalize("NFC", x[0]) for x in pinyin(w, style=Style.TONE, heteronym=False)]
+        if len(syls) != 4 or not all(len(unicodedata.normalize("NFC", s)) == len(strip_tone(s)) for s in syls):
+            continue
         keys = "".join(strip_tone(s) for s in syls)
         if not keys.isascii() or not keys.isalpha() or len(keys) > 28:
             continue
@@ -630,7 +663,7 @@ def build_quotes_and_poetry(src: Path) -> None:
         d = json.loads(EXISTING_EN_COMMON.read_text(encoding="utf-8"))
         for item in d.get("items", []):
             txt = (item.get("text") or "").strip()
-            if 15 <= len(txt) <= 140 and txt.isascii() and txt.lower() not in seen_q:
+            if 15 <= len(txt) <= 140 and all(0x20 <= ord(c) <= 0x7E for c in txt) and txt.lower() not in seen_q:
                 seen_q.add(txt.lower())
                 b = 0 if len(txt) <= 45 else (1 if len(txt) <= 85 else 2)
                 en_quotes.append([txt, "StealthType", b])
@@ -642,7 +675,7 @@ def build_quotes_and_poetry(src: Path) -> None:
                   .replace("\u201c", '"').replace("\u201d", '"')
                   .replace("\u2014", "-").replace("\u2013", "-")
                   .replace("\u2026", "..."))
-        if not (18 <= len(txt) <= 135) or not txt.isascii():
+        if not (18 <= len(txt) <= 135) or not all(0x20 <= ord(c) <= 0x7E for c in txt):
             continue
         if txt.lower() in seen_q:
             continue

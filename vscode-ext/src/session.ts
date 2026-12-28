@@ -142,7 +142,6 @@ export class TypingSession {
 
   public pause(): void {
     this.lastKeyTs = null;
-    this.justBackspaced = false;
   }
 
   public getCurrentItem(): WordbankItem | null {
@@ -280,24 +279,28 @@ export class TypingSession {
     }
 
     const now = timestampOverride ?? this.nowFn();
+    const hadPrevTs = this.lastKeyTs !== null;
+    const rawDelta = hadPrevTs ? Math.max(0, now - this.lastKeyTs!) : 0;
+    const wasUnmeasured =
+      latencyOverrideMs === undefined &&
+      (!hadPrevTs || rawDelta > IDLE_PAUSE_THRESHOLD_MS);
     let latencyMs = 0;
     if (latencyOverrideMs !== undefined) {
       latencyMs = latencyOverrideMs;
       this.lineActiveMs += latencyMs;
-    } else if (this.lastKeyTs !== null) {
-      const delta = Math.max(0, now - this.lastKeyTs);
-      if (delta <= IDLE_PAUSE_THRESHOLD_MS) {
-        latencyMs = delta;
-        this.lineActiveMs += delta;
-      }
+    } else if (hadPrevTs && rawDelta <= IDLE_PAUSE_THRESHOLD_MS) {
+      latencyMs = rawDelta;
+      this.lineActiveMs += rawDelta;
     }
     this.lastKeyTs = now;
     this.inBackspaceStreak = false;
-    const suppressBigram = this.justBackspaced;
+    const skipBigram = this.justBackspaced;
     this.justBackspaced = false;
 
     const expected = this.item.targetText[this.cursorIndex];
     const prevExpected = this.cursorIndex > 0 ? this.item.targetText[this.cursorIndex - 1] : null;
+    const prevWasError = this.cursorIndex > 0 && this.states[this.cursorIndex - 1] === 'error';
+    const suppressBigram = skipBigram || prevWasError || wasUnmeasured;
     const fingerInfo = getFingerInfo(expected);
     const bigram = !suppressBigram && prevExpected !== null ? `${prevExpected}${expected}` : undefined;
     const sameFinger =

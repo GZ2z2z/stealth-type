@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getCommentSyntax } from '../src/commentSyntax';
-import { getFingerInfo, isPossibleShiftMiss } from '../src/fingerMap';
+import { getBaseFinger, getFingerInfo, isPossibleShiftMiss } from '../src/fingerMap';
 
 test('getCommentSyntax maps common languages accurately', () => {
-  for (const lang of ['c', 'cpp', 'typescript', 'javascript', 'rust', 'go', 'java', 'csharp']) {
+  for (const lang of ['c', 'cpp', 'typescript', 'javascript', 'rust', 'go', 'java', 'csharp', 'proto', 'protobuf', 'proto3']) {
     assert.deepEqual(getCommentSyntax(lang), { prefix: '//', suffix: '' });
   }
   for (const lang of ['python', 'shellscript', 'yaml', 'toml', 'ruby']) {
@@ -63,4 +63,17 @@ test('isPossibleShiftMiss detects missing Shift accurately', () => {
   assert.equal(isPossibleShiftMiss('S', 'd'), false);
   assert.equal(isPossibleShiftMiss('s', 'S'), false);
   assert.equal(isPossibleShiftMiss('s', 's'), false);
+});
+
+test('getBaseFinger matches getFingerInfo and guards against prototype keys', () => {
+  for (let code = 0x20; code <= 0x7e; code++) {
+    const ch = String.fromCharCode(code);
+    assert.equal(getBaseFinger(ch), getFingerInfo(ch).finger);
+  }
+  for (const protoKey of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+    assert.equal(getBaseFinger(protoKey), '右5');
+    const info = getFingerInfo(protoKey);
+    assert.equal(info.finger, '右5');
+    assert.equal(info.direction, '');
+  }
 });

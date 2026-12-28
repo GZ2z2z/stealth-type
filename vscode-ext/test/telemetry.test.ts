@@ -262,3 +262,64 @@ test('flushes >1000 buffered events in <=500-event batches preserving strict ord
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('syncEpoch refreshes epoch from disk and drops stale buffered events before a new session', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-tel-syncepoch-'));
+  try {
+    const client = new TelemetryClient({ dataDir: dir, batchSize: 100, flushIntervalMs: 60_000 });
+    client.enqueue(makeEvent('stale-1', 0));
+    fs.writeFileSync(path.join(dir, 'reset-epoch'), '3', 'utf8');
+
+    assert.equal(client.syncEpoch(), 3);
+    assert.equal(client.getCurrentEpoch(), 3);
+
+    client.enqueue(makeEvent('fresh-1', client.getCurrentEpoch()));
+    await client.flush();
+
+    const lines = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1);
+    const parsed = JSON.parse(lines[0]) as TelemetryEvent;
+    assert.equal(parsed.id, 'fresh-1');
+    assert.equal(parsed.epoch, 3);
+    await client.dispose();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('HTTP push cancels response body after checking res.ok', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-tel-cancel-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'daemon.json'), JSON.stringify({ port: 45682, token: 'tok' }), 'utf8');
+    let cancelled = false;
+    let postedBody = '';
+    const client = new TelemetryClient({
+      dataDir: dir,
+      flushIntervalMs: 60_000,
+      fetchImpl: async (_url, init) => {
+        postedBody = String(init?.body ?? '');
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('ok'));
+            controller.close();
+          },
+          cancel() {
+            cancelled = true;
+          }
+        });
+        return new Response(body, { status: 200 });
+      }
+    });
+
+    client.enqueue(makeEvent('k-1', 0));
+    client.enqueue(makeEvent('k-2', 0));
+    await client.flush();
+
+    assert.equal(cancelled, true);
+    const diskLines = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(postedBody, `[${diskLines.join(',')}]`);
+    await client.dispose();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

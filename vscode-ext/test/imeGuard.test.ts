@@ -237,4 +237,11 @@ test('PS_IME_SCRIPT uses non-blocking SendMessageTimeoutW, per-window state map,
   assert.match(PS_IME_SCRIPT, /Add-Type -ErrorAction Stop/);
   assert.doesNotMatch(PS_IME_SCRIPT, /\bSendMessageW\s*\(/);
   assert.doesNotMatch(PS_IME_SCRIPT, /\bout\s+_\b/);
+  // Stop ancestor walk before adding shell/host processes to ancestorPids, skip intermediate node without stopping, and dispose Process handle
+  const exclIdx = PS_IME_SCRIPT.indexOf('baseName.Equals("explorer"');
+  const nodeSkipIdx = PS_IME_SCRIPT.indexOf('baseName.Equals("node"');
+  const addIdx = PS_IME_SCRIPT.indexOf('ancestorPids.Add(cur)');
+  assert.ok(exclIdx > 0 && nodeSkipIdx > exclIdx && addIdx > nodeSkipIdx, 'expected excluded-name break, node skip, then ancestorPids.Add(cur)');
+  assert.match(PS_IME_SCRIPT, /skipCurrent\s*=\s*true/);
+  assert.match(PS_IME_SCRIPT, /using\s*\(\s*Process\s+\w+\s*=\s*Process\.GetProcessById/);
 });

@@ -331,14 +331,24 @@ def build_context_pinyin(text: str) -> list[str]:
             for offset, ch in enumerate(seg):
                 result[match.start() + offset] = pinyin(ch, style=Style.TONE)[0][0]
 
-    for phrase, override_pys in PHRASE_PINYIN_OVERRIDES.items():
+    locked = [False] * len(text)
+    sorted_overrides = sorted(
+        PHRASE_PINYIN_OVERRIDES.items(),
+        key=lambda kv: (-len(kv[0]), kv[0]),
+    )
+    for phrase, override_pys in sorted_overrides:
+        assert len(override_pys) == len(phrase), (
+            f"Override length mismatch for {phrase!r}: {override_pys!r}"
+        )
         start = 0
         while True:
             pos = text.find(phrase, start)
             if pos == -1:
                 break
-            for offset, py in enumerate(override_pys):
-                result[pos + offset] = py
+            if not any(locked[pos : pos + len(phrase)]):
+                for offset, py in enumerate(override_pys):
+                    result[pos + offset] = py
+                    locked[pos + offset] = True
             start = pos + 1
     return result
 
@@ -747,9 +757,26 @@ def validate_banks(
                     matched_pys: list[str] = []
                     for tok in tokens:
                         d = tok["display"]
-                        if pos >= char_start and pos < char_start + len(phrase):
-                            matched_pys.append(tok.get("pinyin", ""))
-                        pos += len(d)
+                        tok_len = len(d)
+                        if pos + tok_len > char_start and pos < char_start + len(phrase):
+                            raw_py = tok.get("pinyin", "")
+                            if tok_len > 1 and raw_py:
+                                syls = raw_py.split()
+                                hanzi_offsets = [ci for ci, ch in enumerate(d) if is_hanzi(ch)]
+                                if len(syls) == len(hanzi_offsets):
+                                    py_by_offset = dict(zip(hanzi_offsets, syls))
+                                    for ci in range(tok_len):
+                                        if char_start <= pos + ci < char_start + len(phrase):
+                                            matched_pys.append(py_by_offset.get(ci, ""))
+                                elif len(syls) == tok_len:
+                                    for ci in range(tok_len):
+                                        if char_start <= pos + ci < char_start + len(phrase):
+                                            matched_pys.append(syls[ci])
+                                else:
+                                    matched_pys.append(raw_py)
+                            else:
+                                matched_pys.append(raw_py)
+                        pos += tok_len
                     actual = tuple(matched_pys)
                     spot_results[phrase].append((loc, prompt, actual))
                     if len(actual) != len(expected_choices):

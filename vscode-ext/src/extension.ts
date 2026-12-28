@@ -68,11 +68,15 @@ class StealthTypeController implements vscode.Disposable {
   private smartHintRevealed = false;
   private smartHintTimer: NodeJS.Timeout | null = null;
   private weakRefreshSeq = 0;
+  private wasOnInputLine = false;
 
   constructor(context: vscode.ExtensionContext) {
     this.context = context;
     this.telemetry = new TelemetryClient({
       onEpochReset: () => {
+        if (this.disposed) {
+          return;
+        }
         if (this.banksLoaded) {
           void this.refreshWeakDrillBankAsync();
         }
@@ -123,7 +127,13 @@ class StealthTypeController implements vscode.Disposable {
         }
       }),
       vscode.window.onDidChangeTextEditorSelection(() => {
+        const prevOnInput = this.wasOnInputLine;
         this.syncContextKeys();
+        if (!prevOnInput && this.wasOnInputLine) {
+          this.scheduleSmartHintTimer(false);
+        } else if (prevOnInput && !this.wasOnInputLine) {
+          this.clearSmartHintTimer();
+        }
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
         let refocusedAnchor = false;
@@ -135,9 +145,9 @@ class StealthTypeController implements vscode.Disposable {
           this.session?.pause();
           this.clearSmartHintTimer();
         }
-        this.syncContextKeys();
-        if (refocusedAnchor && this.isCurrentlyOnInputLine()) {
-          this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish(), true);
+        this.syncContextKeys(refocusedAnchor);
+        if (refocusedAnchor && this.wasOnInputLine) {
+          this.scheduleSmartHintTimer(false);
         }
       }),
       vscode.window.onDidChangeVisibleTextEditors((editors) => {
@@ -177,7 +187,8 @@ class StealthTypeController implements vscode.Disposable {
           endLine: c.range.end.line,
           startCharacter: c.range.start.character,
           endCharacter: c.range.end.character,
-          newLineCount: c.text.split(/\r\n|\r|\n/).length
+          newLineCount: c.text.split(/\r\n|\r|\n/).length,
+          text: c.text
         }));
         const res = applyLineDelta(this.promptLine, spans);
         if (res.invalidated || res.inputLine >= e.document.lineCount) {
@@ -227,6 +238,12 @@ class StealthTypeController implements vscode.Disposable {
         if (tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uriStr) {
           return true;
         }
+        if (
+          tab.input instanceof vscode.TabInputTextDiff &&
+          (tab.input.original.toString() === uriStr || tab.input.modified.toString() === uriStr)
+        ) {
+          return true;
+        }
       }
     }
     return false;
@@ -238,11 +255,22 @@ class StealthTypeController implements vscode.Disposable {
     }
   }
 
-  private reloadBanks(): void {
+  private reloadStaticBanks(): void {
     const builtinDir = path.join(this.context.extensionPath, 'wordbanks');
     const userDir = path.join(getDataDir(), 'wordbanks');
+    const prevWeak = this.banks.find((b) => b.id === 'weak-drill');
     this.staticBanks = loadWordbanks(builtinDir, userDir);
     this.banksLoaded = true;
+    this.banks = prevWeak ? [...this.staticBanks, prevWeak] : [...this.staticBanks];
+    if (this.currentBank && this.currentBank.id !== 'weak-drill') {
+      this.currentBank = this.staticBanks.find((b) => b.id === this.currentBank?.id) ?? this.banks[0] ?? null;
+    } else if (!this.currentBank && this.banks.length > 0) {
+      this.currentBank = this.banks[0];
+    }
+  }
+
+  private reloadBanks(): void {
+    this.reloadStaticBanks();
     this.refreshWeakDrillBank();
     if (!this.currentBank && this.banks.length > 0) {
       this.currentBank = this.banks[0];
@@ -289,7 +317,12 @@ class StealthTypeController implements vscode.Disposable {
     this.autoCoach.ensureDate();
     const stage = this.autoCoach.getCurrentStage();
     if (stage.bankId === 'weak-drill') {
-      this.refreshWeakDrillBank();
+      const existingWeak = this.banks.find((b) => b.id === 'weak-drill');
+      if (!existingWeak || existingWeak.items.length === 0) {
+        this.refreshWeakDrillBank();
+      } else {
+        void this.refreshWeakDrillBankAsync();
+      }
     }
     this.currentBank = this.findBankById(stage.bankId);
   }
@@ -308,8 +341,8 @@ class StealthTypeController implements vscode.Disposable {
     if (this.active) {
       this.finishCurrentSession();
       this.startNewSessionForCurrentBank();
-    } else {
-      this.toggle();
+    } else if (!this.toggle()) {
+      return;
     }
     this.updateStatusBar();
     vscode.window.setStatusBarMessage(
@@ -319,10 +352,10 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public async selectBank(): Promise<void> {
-    if (!this.banksLoaded || this.staticBanks.length === 0) {
-      this.reloadBanks();
-    } else {
-      await this.refreshWeakDrillBankAsync();
+    this.reloadStaticBanks();
+    await this.refreshWeakDrillBankAsync();
+    if (this.disposed) {
+      return;
     }
     const priorityOrder = ['num-pure', 'sym-pure', 'num-ladder', 'pinky-symbols', 'right-shift', 'left-shift'];
     const orderedBanks = [...this.banks].sort((a, b) => {
@@ -357,7 +390,7 @@ class StealthTypeController implements vscode.Disposable {
     const picked = await vscode.window.showQuickPick(items, {
       placeHolder: '手动选择词库（或切回自动强化模式）'
     });
-    if (!picked) {
+    if (this.disposed || !picked) {
       return;
     }
     if (picked.bankId === '__auto__') {
@@ -370,8 +403,8 @@ class StealthTypeController implements vscode.Disposable {
     if (this.active) {
       this.finishCurrentSession();
       this.startNewSessionForCurrentBank();
-    } else {
-      this.toggle();
+    } else if (!this.toggle()) {
+      return;
     }
     this.updateStatusBar();
     vscode.window.setStatusBarMessage(`StealthType: 手动词库「${this.currentBank?.name ?? ''}」`, 2500);
@@ -379,10 +412,12 @@ class StealthTypeController implements vscode.Disposable {
 
   public startWeakDrill(): void {
     this.autoMode = false;
-    if (!this.banksLoaded || this.staticBanks.length === 0) {
-      this.reloadBanks();
-    } else {
+    this.reloadStaticBanks();
+    const existingWeak = this.banks.find((b) => b.id === 'weak-drill');
+    if (!existingWeak || existingWeak.items.length === 0) {
       this.refreshWeakDrillBank();
+    } else {
+      void this.refreshWeakDrillBankAsync();
     }
     const weakBank = this.banks.find((b) => b.id === 'weak-drill');
     if (!weakBank) {
@@ -395,8 +430,8 @@ class StealthTypeController implements vscode.Disposable {
     if (this.active) {
       this.finishCurrentSession();
       this.startNewSessionForCurrentBank();
-    } else {
-      this.toggle();
+    } else if (!this.toggle()) {
+      return;
     }
     this.updateStatusBar();
     vscode.window.setStatusBarMessage(`StealthType: 强化弱项 [${this.weakProfile.summaryText}]`, 3500);
@@ -427,12 +462,13 @@ class StealthTypeController implements vscode.Disposable {
       .get<boolean>('autoSwitchEnglishKeyboard', true);
   }
 
-  private syncContextKeys(): void {
+  private syncContextKeys(forceIme = false): void {
     const onInput = this.isCurrentlyOnInputLine();
+    this.wasOnInputLine = onInput;
     void vscode.commands.executeCommand('setContext', 'stealthType.active', this.active);
     void vscode.commands.executeCommand('setContext', 'stealthType.onInputLine', onInput);
     if (onInput) {
-      this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish());
+      this.imeGuard.enterEnglishMode(this.getAutoSwitchEnglish(), forceIme);
     } else {
       this.imeGuard.restoreLayout();
     }
@@ -502,8 +538,16 @@ class StealthTypeController implements vscode.Disposable {
     const cur = this.getFingerHintMode();
     const next: 'always' | 'smart' | 'off' =
       cur === 'always' ? 'smart' : cur === 'smart' ? 'off' : 'always';
-    await cfg.update('showFingerHint', next !== 'off', vscode.ConfigurationTarget.Global);
-    await cfg.update('fingerHintMode', next, vscode.ConfigurationTarget.Global);
+    const resolveTarget = (info: { workspaceFolderValue?: unknown; workspaceValue?: unknown } | undefined) =>
+      info?.workspaceFolderValue !== undefined
+        ? vscode.ConfigurationTarget.WorkspaceFolder
+        : info?.workspaceValue !== undefined
+          ? vscode.ConfigurationTarget.Workspace
+          : vscode.ConfigurationTarget.Global;
+    const modeTarget = resolveTarget(cfg.inspect<string>('fingerHintMode'));
+    const showTarget = resolveTarget(cfg.inspect<boolean>('showFingerHint'));
+    await cfg.update('showFingerHint', next !== 'off', showTarget);
+    await cfg.update('fingerHintMode', next, modeTarget);
     const label = next === 'always' ? '常显' : next === 'smart' ? '智能（停顿 0.9s 或出错显示）' : '隐藏';
     vscode.window.setStatusBarMessage(`StealthType: 手指提示已设为「${label}」`, 2500);
     if (this.active) {
@@ -532,6 +576,10 @@ class StealthTypeController implements vscode.Disposable {
   private startNewSessionForCurrentBank(): void {
     if (!this.currentBank || !this.anchorEditor) {
       return;
+    }
+    const prevEpoch = this.telemetry.getCurrentEpoch();
+    if (this.telemetry.syncEpoch() > prevEpoch && this.banksLoaded) {
+      void this.refreshWeakDrillBankAsync();
     }
     this.sessionId = crypto.randomUUID();
     this.sessionStartEmitted = false;
@@ -649,13 +697,13 @@ class StealthTypeController implements vscode.Disposable {
     }
   }
 
-  public toggle(): void {
+  public toggle(): boolean {
     const editor = vscode.window.activeTextEditor;
     if (this.active) {
       const sameDoc = editor && this.anchorUri && editor.document.uri.toString() === this.anchorUri;
       if (sameDoc) {
         this.stopSession();
-        return;
+        return false;
       }
       // Pressing Alt+R in another file ends the previous file session and starts here
       this.stopSession();
@@ -663,14 +711,14 @@ class StealthTypeController implements vscode.Disposable {
 
     if (!editor) {
       vscode.window.setStatusBarMessage('StealthType: 请先打开一个代码文件', 2500);
-      return;
+      return false;
     }
     this.ensureBanksLoaded();
     if (this.banks.length === 0) {
       this.reloadBanks();
       if (this.banks.length === 0) {
         vscode.window.showErrorMessage('StealthType: 未找到可用词库');
-        return;
+        return false;
       }
     }
 
@@ -681,18 +729,19 @@ class StealthTypeController implements vscode.Disposable {
     if (!anchor) {
       const needLines = isActiveLineBlank ? 1 : 2;
       vscode.window.setStatusBarMessage(`StealthType: 请在当前行下方保留至少 ${needLines} 行`, 3000);
-      return;
+      return false;
     }
 
     if (!this.activateSessionKeyCapture()) {
       this.active = false;
+      this.wasOnInputLine = false;
       this.anchorEditor = null;
       this.anchorUri = null;
       this.promptLine = -1;
       this.inputLine = -1;
       this.syncContextKeys();
       this.updateStatusBar();
-      return;
+      return false;
     }
 
     const indentMatch = activeLineText.match(/^[ \t]*/);
@@ -703,6 +752,11 @@ class StealthTypeController implements vscode.Disposable {
     this.promptLine = anchor.promptLine;
     this.inputLine = anchor.inputLine;
     this.active = true;
+
+    const prevEpoch = this.telemetry.getCurrentEpoch();
+    if (this.telemetry.syncEpoch() > prevEpoch && this.banksLoaded) {
+      void this.refreshWeakDrillBankAsync();
+    }
 
     this.imeGuard.warmUp(this.getAutoSwitchEnglish());
 
@@ -727,6 +781,7 @@ class StealthTypeController implements vscode.Disposable {
         3500
       );
     }
+    return true;
   }
 
   public stopSession(message?: string): void {
@@ -736,6 +791,7 @@ class StealthTypeController implements vscode.Disposable {
     this.finishCurrentSession();
     this.renderer.clear(this.anchorEditor);
     this.active = false;
+    this.wasOnInputLine = false;
     this.anchorEditor = null;
     this.anchorUri = null;
     this.promptLine = -1;
@@ -758,7 +814,11 @@ class StealthTypeController implements vscode.Disposable {
     this.autoMode = false;
     this.currentBank = pickRandomBank(this.banks, this.currentBank?.id ?? null);
     if (this.currentBank.id === 'weak-drill') {
-      this.refreshWeakDrillBank();
+      if (this.currentBank.items.length === 0) {
+        this.refreshWeakDrillBank();
+      } else {
+        void this.refreshWeakDrillBankAsync();
+      }
       this.weakLinesCompleted = 0;
     }
     this.lastItemIndex = -1;
@@ -786,10 +846,10 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   public async showStatusMenu(): Promise<void> {
-    if (!this.banksLoaded || this.staticBanks.length === 0) {
-      this.reloadBanks();
-    } else {
-      await this.refreshWeakDrillBankAsync();
+    this.reloadStaticBanks();
+    await this.refreshWeakDrillBankAsync();
+    if (this.disposed) {
+      return;
     }
     const picked = await vscode.window.showQuickPick([
       {
@@ -829,7 +889,7 @@ class StealthTypeController implements vscode.Disposable {
       }
     ], { placeHolder: 'StealthType 隐蔽指法练习' });
 
-    if (!picked) {
+    if (this.disposed || !picked) {
       return;
     }
     if (picked.action === 'toggle') {
@@ -874,7 +934,7 @@ class StealthTypeController implements vscode.Disposable {
         continue;
       }
       if (outcome.event) {
-        lastHadError = !outcome.event.correct;
+        lastHadError = lastHadError || !outcome.event.correct;
         this.ensureSessionStartEmitted();
         this.telemetry.enqueue({
           id: crypto.randomUUID(),
@@ -904,8 +964,9 @@ class StealthTypeController implements vscode.Disposable {
           type: 'line_complete',
           ...outcome.completedLine
         });
+        const completedBankId = this.currentBank?.id;
         void this.telemetry.flush().then(() => {
-          if (this.currentBank?.id === 'weak-drill') {
+          if (completedBankId === 'weak-drill') {
             this.weakLinesCompleted++;
             if (this.weakLinesCompleted % 5 === 0) {
               void this.refreshWeakDrillBankAsync();
@@ -947,6 +1008,7 @@ class StealthTypeController implements vscode.Disposable {
     this.clearSmartHintTimer();
     this.deactivateSessionKeyCapture();
     this.active = false;
+    this.wasOnInputLine = false;
     this.anchorEditor = null;
     this.anchorUri = null;
     this.promptLine = -1;

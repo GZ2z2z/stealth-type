@@ -165,6 +165,15 @@ export class TelemetryClient {
     return this.currentEpoch;
   }
 
+  public syncEpoch(): number {
+    const diskEpoch = readEpochFromDiskSync(this.dataDir);
+    if (diskEpoch > this.currentEpoch) {
+      this.currentEpoch = diskEpoch;
+      this.buffer = [];
+    }
+    return this.currentEpoch;
+  }
+
   public getDataDir(): string {
     return this.dataDir;
   }
@@ -251,12 +260,14 @@ export class TelemetryClient {
       return false;
     }
 
+    let jsonLines: string[];
     try {
       if (!this.dirEnsured) {
         await fs.promises.mkdir(this.dataDir, { recursive: true });
         this.dirEnsured = true;
       }
-      const chunk = batch.map((e) => JSON.stringify(e)).join('\n') + '\n';
+      jsonLines = batch.map((e) => JSON.stringify(e));
+      const chunk = jsonLines.join('\n') + '\n';
       await fs.promises.appendFile(this.eventsPath, chunk, 'utf8');
     } catch {
       this.dirEnsured = false;
@@ -304,10 +315,12 @@ export class TelemetryClient {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${daemon.token}`
           },
-          body: JSON.stringify(batch),
+          body: `[${jsonLines.join(',')}]`,
           signal: controller.signal
         });
-        if (!res.ok) {
+        const ok = res.ok;
+        await res.body?.cancel().catch(() => {});
+        if (!ok) {
           this.recordHttpFailure(now);
         } else {
           this.httpFailures = 0;

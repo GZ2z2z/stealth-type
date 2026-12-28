@@ -7,7 +7,7 @@ const SLASH_LANGS = new Set([
   'c', 'cpp', 'csharp', 'java', 'javascript', 'javascriptreact',
   'typescript', 'typescriptreact', 'go', 'rust', 'swift', 'kotlin',
   'scala', 'dart', 'php', 'json', 'jsonc', 'objective-c', 'objective-cpp',
-  'zig', 'solidity', 'proto3', 'verilog', 'systemverilog',
+  'zig', 'solidity', 'proto', 'protobuf', 'proto3', 'verilog', 'systemverilog',
   'groovy', 'glsl', 'hlsl', 'wgsl', 'bicep', 'apex', 'v', 'cue',
   'haxe', 'actionscript', 'fsharp', 'stylus'
 ]);

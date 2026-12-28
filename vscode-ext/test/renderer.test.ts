@@ -487,3 +487,26 @@ test('StealthRenderer respects editor tabSize, aligns mixed blank/code lines, an
   );
   renderer.dispose();
 });
+
+test('StealthRenderer clears decorations and returns safely for any out-of-bounds line index', () => {
+  const mock = createMockHost({ initialDark: false, startCounter: 100 });
+  const renderer = new StealthRenderer(mock.host);
+  const item = normalizeItem({ text: 'ab' }, 'en');
+  const view = buildLineView(item, 0, [], ['pending', 'pending']);
+  const ed = createMonacoSimulatedEditor(['', '', ''], 4);
+  const syntax = { prefix: '//', suffix: '' };
+
+  for (const [promptLine, inputLine] of [
+    [-1, 1],
+    [1, -1],
+    [3, 1],
+    [1, 3]
+  ]) {
+    renderer.render(ed.editor, 0, 1, '', syntax, view, true);
+    assert.ok(ed.getActiveCount() > 0);
+    renderer.render(ed.editor, promptLine, inputLine, '', syntax, view, true);
+    assert.equal(ed.getActiveCount(), 0, `expected clear for (${promptLine}, ${inputLine})`);
+  }
+
+  renderer.dispose();
+});

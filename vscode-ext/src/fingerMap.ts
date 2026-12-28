@@ -91,10 +91,26 @@ const BASE_KEY_DIRECTION: Record<string, string> = {
   '-': '↑2→', '=': '↑2→2'
 };
 
+export function getBaseFinger(ch: string): FingerCode {
+  let baseKey = ch;
+  if (ch.length === 1 && ch >= 'A' && ch <= 'Z') {
+    baseKey = ch.toLowerCase();
+  } else if (Object.prototype.hasOwnProperty.call(SHIFTED_TO_BASE, ch)) {
+    baseKey = SHIFTED_TO_BASE[ch];
+  }
+  return Object.prototype.hasOwnProperty.call(BASE_KEY_FINGER, baseKey)
+    ? BASE_KEY_FINGER[baseKey]
+    : '右5';
+}
+
 export function getFingerInfo(ch: string): FingerInfo {
   const { baseKey, shifted } = getBaseKeyAndShift(ch);
-  const finger: FingerCode = BASE_KEY_FINGER[baseKey] ?? '右5';
-  const direction = BASE_KEY_DIRECTION[baseKey] ?? '';
+  const finger: FingerCode = Object.prototype.hasOwnProperty.call(BASE_KEY_FINGER, baseKey)
+    ? BASE_KEY_FINGER[baseKey]
+    : '右5';
+  const direction = Object.prototype.hasOwnProperty.call(BASE_KEY_DIRECTION, baseKey)
+    ? BASE_KEY_DIRECTION[baseKey]
+    : '';
   if (!shifted) {
     return { finger, shiftFinger: null, label: finger, baseKey, direction };
   }

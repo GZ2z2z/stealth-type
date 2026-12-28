@@ -27,6 +27,7 @@ export const MAX_BANK_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_ITEM_TOKENS = 120;
 export const MAX_ITEM_TARGET_LENGTH = 200;
 
+const VALID_TOKEN_KINDS = new Set<TokenKind>(['zh', 'en', 'num', 'punct', 'space']);
 const RESERVED_USER_BANK_IDS = new Set(['weak-drill', '__auto__']);
 
 interface RawToken {
@@ -103,31 +104,31 @@ export function normalizeItem(raw: RawItem, mode: 'zh' | 'en' | 'mixed'): Wordba
   let tokens: PromptToken[] = [];
 
   if (Array.isArray(raw.tokens) && raw.tokens.length > 0) {
-    tokens = raw.tokens
-      .map((t): PromptToken | null => {
-        if (!t || typeof t.display !== 'string' || t.display.length === 0) {
-          return null;
-        }
-        const rawKeys = typeof t.keys === 'string' && t.keys.length > 0
-          ? t.keys
-          : Array.from(t.display).map(mapZhPunctuation).join('');
-        let kind: TokenKind = t.kind ?? 'en';
-        if (!t.kind) {
-          if (t.display === ' ') {
-            kind = 'space';
-          } else if (isHanzi(t.display)) {
-            kind = 'zh';
-          } else if (/^\d+$/.test(t.display)) {
-            kind = 'num';
-          } else if (t.display.length === 1 && !/[a-zA-Z0-9]/.test(t.display)) {
-            kind = 'punct';
-          } else {
-            kind = mode === 'zh' ? 'zh' : 'en';
-          }
-        }
-        return { display: t.display, keys: rawKeys, kind };
-      })
-      .filter((t): t is PromptToken => t !== null);
+    const parsedTokens: PromptToken[] = [];
+    for (const t of raw.tokens) {
+      if (!t || typeof t.display !== 'string' || t.display.length === 0) {
+        return { tokens: [], promptText: '', targetText: '', hanziCount: 0 };
+      }
+      const rawKeys = typeof t.keys === 'string' && t.keys.length > 0
+        ? t.keys
+        : Array.from(t.display).map(mapZhPunctuation).join('');
+      let kind: TokenKind;
+      if (typeof t.kind === 'string' && VALID_TOKEN_KINDS.has(t.kind as TokenKind)) {
+        kind = t.kind as TokenKind;
+      } else if (t.display === ' ') {
+        kind = 'space';
+      } else if (isHanzi(t.display)) {
+        kind = 'zh';
+      } else if (/^\d+$/.test(t.display)) {
+        kind = 'num';
+      } else if (t.display.length === 1 && !/[a-zA-Z0-9]/.test(t.display)) {
+        kind = 'punct';
+      } else {
+        kind = mode === 'zh' ? 'zh' : 'en';
+      }
+      parsedTokens.push({ display: t.display, keys: rawKeys, kind });
+    }
+    tokens = parsedTokens;
   } else if (typeof raw.text === 'string' && raw.text.length > 0) {
     const parts = raw.text.split(/( +)/);
     for (const part of parts) {

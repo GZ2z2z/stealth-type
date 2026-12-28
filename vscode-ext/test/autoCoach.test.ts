@@ -119,3 +119,21 @@ test('AutoCoach.fromSnapshot clamps corrupted out-of-range and NaN values safely
   assert.equal(neg.getSnapshot().lineInStage, 0);
   assert.equal(neg.getSnapshot().cycleCount, 0);
 });
+
+test('AutoCoach.recordLineComplete detects midnight rollover and switches back to Stage 1 immediately', () => {
+  const coach = new AutoCoach('2026-12-23');
+  // Advance past Stage 1 into Stage 2+
+  for (let i = 0; i < AUTO_COACH_STAGES[0].targetLines; i++) {
+    coach.recordLineComplete('2026-12-23');
+  }
+  assert.equal(coach.getCurrentStage().stageIndex, 1);
+
+  // Midnight rollover on next completed line
+  const rolled = coach.recordLineComplete('2026-12-24');
+  assert.equal(rolled.stageChanged, true);
+  assert.equal(rolled.dailyRoundCompleted, false);
+  assert.equal(rolled.nextStage.stageIndex, 0);
+  assert.equal(rolled.nextStage.lineInStage, 0);
+  assert.equal(rolled.nextStage.bankId, new AutoCoach('2026-12-24').getCurrentStage().bankId);
+  assert.equal(coach.getSnapshot().date, '2026-12-24');
+});

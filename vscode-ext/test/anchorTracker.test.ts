@@ -149,3 +149,34 @@ test('applyLineDelta tracks running anchor coordinates across sequential multi-c
     { promptLine: 1, inputLine: 2, invalidated: true }
   );
 });
+
+test('affectsAnchorLineContent returns true when replacement prepends non-empty text onto promptLine', () => {
+  // delta === 0 covering (9,0)->(10,0) with text ending without newline prepends onto promptLine
+  assert.equal(
+    affectsAnchorLineContent(10, [
+      { startLine: 9, endLine: 10, startCharacter: 0, endCharacter: 0, newLineCount: 2, text: 'line9\nprefix ' }
+    ]),
+    true
+  );
+  // Same range ending with newline cleanly replaces line above promptLine without touching promptLine content
+  assert.equal(
+    affectsAnchorLineContent(10, [
+      { startLine: 9, endLine: 10, startCharacter: 0, endCharacter: 0, newLineCount: 2, text: 'line9\n' }
+    ]),
+    false
+  );
+  // Pure deletion of line above promptLine (empty text) does not touch promptLine content
+  assert.equal(
+    affectsAnchorLineContent(10, [
+      { startLine: 9, endLine: 10, startCharacter: 0, endCharacter: 0, newLineCount: 1, text: '' }
+    ]),
+    false
+  );
+  // Inserting multi-line text at col 0 of promptLine without trailing newline prepends onto promptLine
+  assert.equal(
+    affectsAnchorLineContent(10, [
+      { startLine: 10, endLine: 10, startCharacter: 0, endCharacter: 0, newLineCount: 2, text: 'header\n// ' }
+    ]),
+    true
+  );
+});

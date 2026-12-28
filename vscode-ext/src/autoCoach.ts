@@ -200,7 +200,14 @@ export class AutoCoach {
   }
 
   public recordLineComplete(today: string = getTodayKey()): AutoCoachStepResult {
-    this.ensureDate(today);
+    const dateReset = this.ensureDate(today);
+    if (dateReset) {
+      return {
+        stageChanged: true,
+        dailyRoundCompleted: false,
+        nextStage: this.getCurrentStage()
+      };
+    }
     const list = this.roundCompleted ? LOOP_POOL : AUTO_COACH_STAGES;
     const idx = ((this.stageIndex % list.length) + list.length) % list.length;
     const def = list[idx];

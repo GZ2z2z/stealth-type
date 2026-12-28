@@ -296,7 +296,7 @@ export class StealthRenderer implements vscode.Disposable {
     }
 
     const doc = editor.document;
-    if (promptLine < 0 || inputLine >= doc.lineCount) {
+    if (promptLine < 0 || inputLine < 0 || promptLine >= doc.lineCount || inputLine >= doc.lineCount) {
       this.clear(editor);
       return;
     }

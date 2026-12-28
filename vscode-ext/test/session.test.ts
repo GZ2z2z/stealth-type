@@ -623,3 +623,75 @@ test('cross-engine parity: shared/fixtures/golden-session.json matches desktop &
   assert.ok(Math.abs(summary.accuracy - fixture.expectedSession.accuracy) < 1e-12);
   assert.ok(Math.abs(summary.keystrokeAccuracy - fixture.expectedSession.keystrokeAccuracy) < 1e-12);
 });
+
+test('suppresses bigram and sameFinger across unfixed errors, explicit pauses, backspace+pause, and idle gaps', () => {
+  let now = 1000;
+  const session = new TypingSession('b1', '测试', () => now);
+  session.startLine(normalizeItem({ text: 'frfr' }, 'en'), 'l-bigram');
+
+  session.handleInput('f');
+  now += 150;
+  const err1 = session.handleInput('e');
+  assert.equal(err1.event?.bigram, 'fr');
+  assert.equal(err1.event?.sameFinger, true);
+
+  // Unfixed error at idx 1 suppresses bigram/sameFinger on idx 2
+  now += 150;
+  const afterErr = session.handleInput('f');
+  assert.equal(afterErr.event?.bigram, undefined);
+  assert.equal(afterErr.event?.sameFinger, false);
+
+  // Backspace + pause preserves justBackspaced and suppresses bigram/sameFinger
+  now += 100;
+  session.handleBackspace();
+  now += 100;
+  session.handleBackspace();
+  session.pause();
+  now += 200;
+  const afterBsPause = session.handleInput('r');
+  assert.equal(afterBsPause.event?.bigram, undefined);
+  assert.equal(afterBsPause.event?.sameFinger, false);
+
+  // Idle > IDLE_PAUSE_THRESHOLD_MS suppresses bigram/sameFinger
+  now += 5001;
+  const afterIdle = session.handleInput('f');
+  assert.equal(afterIdle.event?.bigram, undefined);
+  assert.equal(afterIdle.event?.sameFinger, false);
+
+  // handleTextBurst after pause suppresses bigram on char 0, emits on char 1
+  session.startLine(normalizeItem({ text: 'frf' }, 'en'), 'l-burst-pause');
+  session.handleInput('f');
+  session.pause();
+  now += 200;
+  const burst = session.handleTextBurst('rf');
+  assert.equal(burst[0].event?.bigram, undefined);
+  assert.equal(burst[0].event?.sameFinger, false);
+  assert.equal(burst[0].event?.latencyMs, 0);
+  assert.equal(burst[1].event?.bigram, 'rf');
+  assert.equal(burst[1].event?.sameFinger, true);
+
+  // Error-lag repeat mistake after backspacing an error still records the second lag
+  session.startLine(normalizeItem({ text: 'abcd' }, 'en'), 'l-relag');
+  session.handleInput('a');
+  now += 100;
+  session.handleInput('x');
+  now += 100;
+  session.handleBackspace(); // lag 0
+  now += 100;
+  session.handleInput('y');
+  now += 100;
+  session.handleInput('z');
+  now += 100;
+  session.handleInput('w');
+  now += 100;
+  session.handleBackspace(); // lag 2
+  session.handleBackspace();
+  session.handleBackspace();
+  now += 100;
+  session.handleInput('b');
+  now += 100;
+  session.handleInput('c');
+  now += 100;
+  const done = session.handleInput('d');
+  assert.equal(done.completedLine?.avgErrorLagChars, 1);
+});

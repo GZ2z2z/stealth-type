@@ -147,22 +147,31 @@ public static class StealthImeHelper {
       CloseHandle(snap);
     }
 
+    var visited = new HashSet<uint>();
     uint cur = (uint)hostPid;
     for (int depth = 0; depth < 12 && cur != 0; depth++) {
-      if (!ancestorPids.Add(cur)) break;
+      if (!visited.Add(cur)) break;
       string exe;
+      bool skipCurrent = false;
       if (nameMap.TryGetValue(cur, out exe) && !string.IsNullOrEmpty(exe)) {
         string baseName = exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
           ? exe.Substring(0, exe.Length - 4)
           : exe;
-        if (!baseName.Equals("explorer", StringComparison.OrdinalIgnoreCase) &&
-            !baseName.Equals("cmd", StringComparison.OrdinalIgnoreCase) &&
-            !baseName.Equals("powershell", StringComparison.OrdinalIgnoreCase) &&
-            !baseName.Equals("pwsh", StringComparison.OrdinalIgnoreCase) &&
-            !baseName.Equals("node", StringComparison.OrdinalIgnoreCase) &&
-            !baseName.Equals("svchost", StringComparison.OrdinalIgnoreCase)) {
+        if (baseName.Equals("explorer", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("cmd", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("powershell", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("pwsh", StringComparison.OrdinalIgnoreCase) ||
+            baseName.Equals("svchost", StringComparison.OrdinalIgnoreCase)) {
+          break;
+        }
+        if (baseName.Equals("node", StringComparison.OrdinalIgnoreCase)) {
+          skipCurrent = true;
+        } else {
           hostProcessNames.Add(baseName);
         }
+      }
+      if (!skipCurrent) {
+        ancestorPids.Add(cur);
       }
       uint parent;
       if (!parentMap.TryGetValue(cur, out parent) || parent == cur) break;
@@ -176,8 +185,9 @@ public static class StealthImeHelper {
     GetWindowThreadProcessId(hwnd, out pid);
     if (ancestorPids.Contains(pid)) return true;
     try {
-      string name = Process.GetProcessById((int)pid).ProcessName;
-      return hostProcessNames.Contains(name);
+      using (Process proc = Process.GetProcessById((int)pid)) {
+        return hostProcessNames.Contains(proc.ProcessName);
+      }
     } catch {
       return false;
     }

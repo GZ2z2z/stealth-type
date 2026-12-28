@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { FingerCode, getFingerInfo } from './fingerMap';
+import { FingerCode, getBaseFinger } from './fingerMap';
 import { MAX_ITEM_TARGET_LENGTH, MAX_ITEM_TOKENS, PromptToken, Wordbank, WordbankItem } from './wordbanks';
 
 export interface WeakWordStat {
@@ -47,6 +47,8 @@ interface ActiveWordOccurrence {
   sessionId: string;
   lineId: string;
   token: string;
+  tokenCharLen: number;
+  hasHanzi: boolean;
   startIdx: number | undefined;
   minIdx: number;
   maxIdx: number;
@@ -55,7 +57,27 @@ interface ActiveWordOccurrence {
   events: OccurrenceEvent[];
 }
 
-const SINGLE_HANZI_RE = /^[\u4e00-\u9fff]$/;
+const HANZI_RE = /[\u4e00-\u9fff]/;
+
+function minimalRepeatCount(chars: string[]): number {
+  const total = chars.length;
+  for (let period = 1; period <= Math.floor(total / 2); period++) {
+    if (total % period !== 0) {
+      continue;
+    }
+    let matches = true;
+    for (let i = period; i < total; i++) {
+      if (chars[i] !== chars[i % period]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      return total / period;
+    }
+  }
+  return 1;
+}
 
 interface CacheEntry {
   size: number;
@@ -116,6 +138,9 @@ function finalizeTailChunks(chunks: Buffer[], startPos: number, maxLines: number
   }
 
   const lines = combined.toString('utf8').split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
   if (lines.length > maxLines) {
     return lines.slice(lines.length - maxLines);
   }
@@ -258,13 +283,13 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
   let lastIdx: number | undefined;
   let activeOcc: ActiveWordOccurrence | null = null;
 
-  const commitSubOccurrence = (token: string, hadError: boolean, errorCount: number, hadCorrected: boolean): void => {
+  const commitSubOccurrence = (token: string, hadError: boolean, hadCorrected: boolean): void => {
     const rec = wordSrs.get(token) ?? { missCount: 0, cleanStreak: 0, everMissed: false };
-    if (hadError) {
+    if (hadError || hadCorrected) {
       rec.everMissed = true;
-      rec.missCount += errorCount;
+      rec.missCount += 1;
       rec.cleanStreak = 0;
-    } else if (!hadCorrected && rec.everMissed) {
+    } else if (rec.everMissed) {
       rec.cleanStreak++;
     }
     wordSrs.set(token, rec);
@@ -277,7 +302,7 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
     const occ = activeOcc;
     activeOcc = null;
 
-    if (SINGLE_HANZI_RE.test(occ.token) && occ.hasIdx) {
+    if (occ.hasIdx) {
       const spanLen = occ.maxIdx - occ.minIdx + 1;
       if (spanLen >= 2) {
         const expectedByOffset = Array.from<string | undefined>({ length: spanLen });
@@ -301,8 +326,8 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
             }
             return c;
           }).join('');
-          if (allFilled && seq.length === spanLen) {
-            let unitLen = 0;
+          if (allFilled && seq.length === spanLen && occ.hasHanzi) {
+            let minPeriod = 0;
             for (let len = 1; len <= Math.floor(spanLen / 2); len++) {
               if (spanLen % len !== 0) {
                 continue;
@@ -316,35 +341,38 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
                 }
               }
               if (matches) {
-                unitLen = len;
+                minPeriod = len;
                 break;
               }
             }
-            if (unitLen > 0) {
-              const bucketCount = spanLen / unitLen;
-              const buckets = Array.from({ length: bucketCount }, () => ({
-                hadError: false,
-                errorCount: 0,
-                hadCorrected: false
-              }));
-              for (const ev of occ.events) {
-                const bIdx = Math.floor(((ev.idx as number) - occ.minIdx) / unitLen);
-                const bucket = buckets[bIdx];
-                if (!bucket) {
-                  continue;
+            if (minPeriod > 0) {
+              const tokRepeat = minimalRepeatCount(Array.from(occ.token));
+              const seqRepeats = spanLen / minPeriod;
+              if (seqRepeats % tokRepeat === 0 && seqRepeats > tokRepeat) {
+                const unitLen = minPeriod * tokRepeat;
+                const bucketCount = spanLen / unitLen;
+                const buckets = Array.from({ length: bucketCount }, () => ({
+                  hadError: false,
+                  hadCorrected: false
+                }));
+                for (const ev of occ.events) {
+                  const bIdx = Math.floor(((ev.idx as number) - occ.minIdx) / unitLen);
+                  const bucket = buckets[bIdx];
+                  if (!bucket) {
+                    continue;
+                  }
+                  if (ev.isErr) {
+                    bucket.hadError = true;
+                  }
+                  if (ev.isCorrected) {
+                    bucket.hadCorrected = true;
+                  }
                 }
-                if (ev.isErr) {
-                  bucket.hadError = true;
-                  bucket.errorCount++;
+                for (const bucket of buckets) {
+                  commitSubOccurrence(occ.token, bucket.hadError, bucket.hadCorrected);
                 }
-                if (ev.isCorrected) {
-                  bucket.hadCorrected = true;
-                }
+                return;
               }
-              for (const bucket of buckets) {
-                commitSubOccurrence(occ.token, bucket.hadError, bucket.errorCount, bucket.hadCorrected);
-              }
-              return;
             }
           }
         }
@@ -352,18 +380,16 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
     }
 
     let hadError = false;
-    let errorCount = 0;
     let hadCorrected = false;
     for (const ev of occ.events) {
       if (ev.isErr) {
         hadError = true;
-        errorCount++;
       }
       if (ev.isCorrected) {
         hadCorrected = true;
       }
     }
-    commitSubOccurrence(occ.token, hadError, errorCount, hadCorrected);
+    commitSubOccurrence(occ.token, hadError, hadCorrected);
   };
 
   for (const ev of events) {
@@ -373,7 +399,7 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
       }
       continue;
     }
-    if (typeof ev.expected !== 'string' || ev.expected.length === 0) {
+    if (typeof ev.expected !== 'string' || ev.expected.length !== 1) {
       continue;
     }
     totalKeystrokes++;
@@ -383,7 +409,7 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
       totalErrors++;
     }
 
-    const finger = (ev.finger as FingerCode) || getFingerInfo(ev.expected).finger;
+    const finger = (ev.finger as FingerCode) || getBaseFinger(ev.expected);
     const fsRec = fingerMap.get(finger) ?? { total: 0, errors: 0 };
     fsRec.total++;
     if (isErr) {
@@ -410,7 +436,7 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
       const sameF =
         typeof ev.sameFinger === 'boolean'
           ? ev.sameFinger
-          : pair[0] !== ' ' && pair[1] !== ' ' && getFingerInfo(pair[0]).finger === getFingerInfo(pair[1]).finger;
+          : pair[0] !== ' ' && pair[1] !== ' ' && getBaseFinger(pair[0]) === getBaseFinger(pair[1]);
       const bg = bigramMap.get(pair) ?? { total: 0, errors: 0, latSum: 0, latCount: 0, sameFinger: sameF };
       bg.total++;
       if (isErr) {
@@ -450,11 +476,18 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
           } else {
             sameOcc = evIdx > activeOcc.lastIdx || isErr || isCorrected;
           }
-        } else if (evIdx !== undefined && activeOcc.lastIdx !== undefined) {
-          // Enforce idx span continuity so separated identical tokens on the same line never merge
-          if (evIdx > activeOcc.lastIdx + 1) {
+        } else if (evIdx !== undefined && activeOcc.hasIdx) {
+          // Enforce idx span continuity so separated or adjacent identical tokens never merge
+          if (evIdx > activeOcc.maxIdx + 1) {
             sameOcc = false;
           } else if (activeOcc.startIdx !== undefined && evIdx < activeOcc.startIdx) {
+            sameOcc = false;
+          } else if (
+            !activeOcc.hasHanzi &&
+            activeOcc.startIdx !== undefined &&
+            evIdx === activeOcc.maxIdx + 1 &&
+            evIdx - activeOcc.startIdx >= activeOcc.tokenCharLen
+          ) {
             sameOcc = false;
           }
         }
@@ -462,10 +495,13 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
 
       if (!sameOcc) {
         commitOccurrence();
+        const tokChars = Array.from(tok);
         activeOcc = {
           sessionId: evSession,
           lineId: evLine,
           token: tok,
+          tokenCharLen: Math.max(1, tokChars.length),
+          hasHanzi: HANZI_RE.test(tok),
           startIdx: evIdx,
           minIdx: evIdx ?? 0,
           maxIdx: evIdx ?? 0,
@@ -753,7 +789,7 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
         if (kw) {
           score += 10 * kw;
         }
-        const fw = fingerRank.get(getFingerInfo(ch).finger);
+        const fw = fingerRank.get(getBaseFinger(ch));
         if (fw) {
           score += 2.5 * fw;
         }
@@ -782,7 +818,7 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
             if (kw) {
               tScore += 8 * kw;
             }
-            const fw = fingerRank.get(getFingerInfo(ch).finger);
+            const fw = fingerRank.get(getBaseFinger(ch));
             if (fw) {
               tScore += 2 * fw;
             }
@@ -817,8 +853,8 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
 
   const selected: WordbankItem[] = [];
   const seen = new Set<string>();
-  const addUnique = (item: WordbankItem) => {
-    if (seen.has(item.promptText) || item.targetText.length === 0 || item.targetText.length > 100) {
+  const addUnique = (item: WordbankItem, maxLen = 100) => {
+    if (seen.has(item.promptText) || item.targetText.length === 0 || item.targetText.length > maxLen) {
       return;
     }
     seen.add(item.promptText);
@@ -855,6 +891,28 @@ export function buildWeakDrillBank(profile: WeaknessProfile, allBanks: Wordbank[
       }
       if (selected.length >= 30) {
         break;
+      }
+    }
+  }
+
+  if (selected.length === 0) {
+    for (const entry of scoredItems) {
+      if (selected.length >= 60) {
+        break;
+      }
+      addUnique(entry.item, MAX_ITEM_TARGET_LENGTH);
+    }
+    if (selected.length < 20) {
+      for (const bank of sourceBanks) {
+        for (const item of bank.items) {
+          addUnique(item, MAX_ITEM_TARGET_LENGTH);
+          if (selected.length >= 30) {
+            break;
+          }
+        }
+        if (selected.length >= 30) {
+          break;
+        }
       }
     }
   }

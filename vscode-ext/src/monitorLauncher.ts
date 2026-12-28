@@ -9,15 +9,17 @@ export function monitorCandidates(
 ): string[] {
   const exe = platform === 'win32' ? 'stealth-type-monitor.exe' : 'stealth-type-monitor';
   const paths = new Set<string>();
-  const custom = configured.trim().replace(/^"(.+)"$/, '$1');
+  const custom = configured.trim().replace(/^(['"])(.+)\1$/, '$2').trim();
   if (custom && path.isAbsolute(custom)) paths.add(custom);
+  paths.add(path.join(extensionPath, 'dist', exe));
   if (platform === 'win32') {
-    paths.add(path.join(extensionPath, 'dist', exe));
     if (env.LOCALAPPDATA) {
       paths.add(path.join(env.LOCALAPPDATA, 'StealthType', exe));
       paths.add(path.join(env.LOCALAPPDATA, 'Programs', 'StealthType', exe));
     }
     if (env.ProgramFiles) paths.add(path.join(env.ProgramFiles, 'StealthType', exe));
+  } else if (platform === 'darwin') {
+    paths.add('/Applications/StealthType.app/Contents/MacOS/stealth-type-monitor');
   }
   paths.add(path.resolve(extensionPath, '..', 'monitor-app', 'src-tauri', 'target', 'release', exe));
   return [...paths];
@@ -25,9 +27,15 @@ export function monitorCandidates(
 
 function startProcess(file: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, [], { cwd: path.dirname(file), detached: true, stdio: 'ignore' });
+    const child = spawn(file, [], {
+      cwd: path.dirname(file),
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore'
+    });
     child.once('error', reject);
     child.once('spawn', () => {
+      child.off('error', reject);
       child.unref();
       resolve();
     });

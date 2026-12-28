@@ -9,6 +9,7 @@ export interface LineChangeSpan {
   startCharacter?: number;
   endCharacter?: number;
   newLineCount: number; // number of lines replacing [startLine..endLine] inclusive (>= 1)
+  text?: string;
 }
 
 export interface AnchorDeltaResult {
@@ -137,8 +138,16 @@ export function affectsAnchorLineContent(promptLine: number, changes: LineChange
       endsAtCol0 &&
       delta > 0;
 
+    const prependsOntoPrompt =
+      change.text !== undefined &&
+      change.text.length > 0 &&
+      !/(?:\r\n|\r|\n)$/.test(change.text);
+
     if (deletesWholeLinesAbovePrompt || insertsAtPromptCol0) {
       currentPrompt += delta;
+      if (prependsOntoPrompt) {
+        return true;
+      }
       continue;
     }
     if (change.startLine <= currentInput && change.endLine >= currentPrompt) {
