@@ -1,5 +1,11 @@
 import { boards, outline } from '../src/keyboard/geometry';
 import { KEYBOARD_STYLES } from '../src/keyboard/styles';
+import {
+  computeCaretTransform,
+  computeNextScrollTop,
+  computePaceTransform,
+  type CharBox
+} from '../src/typing/caretLayout';
 import { promptLayout } from '../src/typing/promptLayout';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
@@ -690,5 +696,68 @@ describe('Keyboard workshop geometry', () => {
       }
     }
     assert.equal(profiles.size, 60);
+  });
+});
+
+describe('TypingCanvas caretLayout helpers', () => {
+  const sampleBoxes: CharBox[] = [
+    { x: 10, y: 20, w: 12, h: 24, bottom: 44, top: 14 },
+    { x: 22, y: 180, w: 4, h: 12, bottom: 192, top: 142 },
+    { x: 34, y: 310, w: 14, h: 26, bottom: 336, top: 272 }
+  ];
+
+  it('computes bar, block, and underline caret geometry with minimum clamps', () => {
+    assert.deepEqual(computeCaretTransform(sampleBoxes[0]!, 'bar'), {
+      width: '2.5px',
+      height: '20px',
+      transform: 'translate3d(10px,22px,0)'
+    });
+    assert.deepEqual(computeCaretTransform(sampleBoxes[1]!, 'bar'), {
+      width: '2.5px',
+      height: '14px',
+      transform: 'translate3d(22px,182px,0)'
+    });
+    assert.deepEqual(computeCaretTransform(sampleBoxes[1]!, 'block'), {
+      width: '8px',
+      height: '16px',
+      transform: 'translate3d(22px,181px,0)'
+    });
+    assert.deepEqual(computeCaretTransform(sampleBoxes[0]!, 'underline'), {
+      width: '10px',
+      height: '3px',
+      transform: 'translate3d(11px,41px,0)'
+    });
+    assert.deepEqual(computeCaretTransform(sampleBoxes[1]!, 'underline'), {
+      width: '5px',
+      height: '3px',
+      transform: 'translate3d(23px,189px,0)'
+    });
+  });
+
+  it('resets scrollTop at index 0 and clamps bottom/top viewport overflow', () => {
+    assert.equal(computeNextScrollTop(0, sampleBoxes[0]!, 95, 160), 0);
+    // In-view box keeps scrollTop unchanged
+    assert.equal(computeNextScrollTop(1, sampleBoxes[1]!, 100, 160), 100);
+    // Box bottom (336) exceeds scrollTop (100) + clientHeight (160) - 22 = 238
+    assert.equal(computeNextScrollTop(2, sampleBoxes[2]!, 100, 160), 198);
+    // Box top (142) is above current scrollTop (200)
+    assert.equal(computeNextScrollTop(1, sampleBoxes[1]!, 200, 160), 142);
+  });
+
+  it('handles pace caret clamping, pause hiding, and empty/missing entries', () => {
+    assert.equal(computePaceTransform(null, 0, false, 3), null);
+    assert.equal(computePaceTransform([], 0, false, 3), null);
+    assert.equal(computePaceTransform(sampleBoxes, null, false, 3), null);
+    assert.equal(computePaceTransform(sampleBoxes, -1, false, 3), null);
+    assert.equal(computePaceTransform(sampleBoxes, 1, true, 3), null);
+    assert.deepEqual(computePaceTransform(sampleBoxes, 1, false, 3), {
+      height: '14px',
+      transform: 'translate3d(22px,182px,0)'
+    });
+    // Clamps pace index beyond maxLen - 1
+    assert.deepEqual(computePaceTransform(sampleBoxes, 99, false, 3), {
+      height: '22px',
+      transform: 'translate3d(34px,312px,0)'
+    });
   });
 });

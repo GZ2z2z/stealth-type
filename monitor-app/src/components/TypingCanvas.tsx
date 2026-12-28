@@ -1,4 +1,10 @@
 import type { PromptLayout } from '../typing/promptLayout';
+import {
+  computeCaretTransform,
+  computeNextScrollTop,
+  computePaceTransform,
+  type CharBox
+} from '../typing/caretLayout';
 import { Fragment, memo, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CharState, PromptToken, WordbankItem } from '../typing/sessionEngine';
 
@@ -424,79 +430,157 @@ export const TypingCanvas = memo(function TypingCanvas({
 
   const caretRef = useRef<HTMLSpanElement>(null);
   const paceCaretRef = useRef<HTMLSpanElement>(null);
+  const charCoordsRef = useRef<{
+    clientHeight: number;
+    entries: CharBox[];
+  } | null>(null);
   const placeCursor = useRef<(() => void) | null>(null);
   const hasItems = Boolean(item);
-  useLayoutEffect(() => {
-    placeCursor.current = null;
+
+  const measureCharCoords = useRef<(() => void) | null>(null);
+
+  const applyCaretFromCache = (idx: number, style: typeof caretStyle) => {
     const el = canvasRef.current;
     const caret = caretRef.current;
-    if (!el || !caret) return;
-    const cursor = el.querySelector<HTMLElement>('[data-active-cursor="true"]');
-    caret.hidden = !cursor;
-    if (!cursor) return;
-    const place = () => {
-      if (!el.clientWidth) return;
-      let x = 0, y = 0;
-      for (let node: HTMLElement | null = cursor; node && node !== el; node = node.offsetParent as HTMLElement | null) {
-        x += node.offsetLeft;
-        y += node.offsetTop;
-      }
-      const bottom = y + cursor.offsetHeight;
-      const top = y - (cursor.closest('.st-zh-col') ? 38 : cursor.closest('.st-en-col') ? 22 : 6);
-      if (cursorIndex === 0) el.scrollTop = 0;
-      else if (bottom > el.scrollTop + el.clientHeight - 22) el.scrollTop = bottom - el.clientHeight + 22;
-      else if (top < el.scrollTop) el.scrollTop = Math.max(0, top);
-      if (caretStyle === 'bar') {
-        caret.style.width = '2.5px';
-        caret.style.height = `${Math.max(14, cursor.offsetHeight - 4)}px`;
-        caret.style.transform = `translate3d(${x}px,${y + 2}px,0)`;
-      } else if (caretStyle === 'block') {
-        caret.style.width = `${Math.max(8, cursor.offsetWidth)}px`;
-        caret.style.height = `${Math.max(16, cursor.offsetHeight - 2)}px`;
-        caret.style.transform = `translate3d(${x}px,${y + 1}px,0)`;
-      } else {
-        caret.style.width = `${Math.max(5, cursor.offsetWidth - 2)}px`;
-        caret.style.height = '3px';
-        caret.style.transform = `translate3d(${x + 1}px,${bottom - 3}px,0)`;
-      }
-    };
-    placeCursor.current = place;
-    place();
-  }, [currentIndex, cursorIndex, items, showPinyin, showGloss, dictationMode, fontSize, caretStyle, paused]);
+    const cache = charCoordsRef.current;
+    if (!el || !caret || !cache || cache.entries.length === 0) {
+      if (caret) caret.hidden = true;
+      return false;
+    }
+    if (idx < 0 || idx >= cache.entries.length) {
+      caret.hidden = true;
+      return true;
+    }
+    const box = cache.entries[idx];
+    if (!box) {
+      caret.hidden = true;
+      return true;
+    }
+    caret.hidden = false;
+    const nextScrollTop = computeNextScrollTop(idx, box, el.scrollTop, cache.clientHeight);
+    if (nextScrollTop !== el.scrollTop) {
+      el.scrollTop = nextScrollTop;
+    }
+    const metrics = computeCaretTransform(box, style);
+    caret.style.width = metrics.width;
+    caret.style.height = metrics.height;
+    caret.style.transform = metrics.transform;
+    return true;
+  };
 
-  useLayoutEffect(() => {
-    const el = canvasRef.current;
+  const applyPaceFromCache = (paceIdx: number | null, isPaused: boolean, maxLen: number) => {
     const pace = paceCaretRef.current;
-    if (!el || !pace) return;
-    if (paceCharIndex === null || paceCharIndex < 0 || paused || !item) {
+    const cache = charCoordsRef.current;
+    if (!pace) return;
+    const metrics = computePaceTransform(cache?.entries, paceIdx, isPaused, maxLen);
+    if (!metrics) {
       pace.hidden = true;
       return;
-    }
-    const clampedIdx = Math.min(Math.max(0, item.targetText.length - 1), paceCharIndex);
-    const target = el.querySelector<HTMLElement>(`[data-char-idx="${clampedIdx}"]`);
-    if (!target || !el.clientWidth) {
-      pace.hidden = true;
-      return;
-    }
-    let x = 0, y = 0;
-    for (let node: HTMLElement | null = target; node && node !== el; node = node.offsetParent as HTMLElement | null) {
-      x += node.offsetLeft;
-      y += node.offsetTop;
     }
     pace.hidden = false;
-    pace.style.height = `${Math.max(14, target.offsetHeight - 4)}px`;
-    pace.style.transform = `translate3d(${x}px,${y + 2}px,0)`;
-  }, [paceCharIndex, currentIndex, items, paused, item, fontSize, showPinyin, showGloss, dictationMode]);
+    pace.style.height = metrics.height;
+    pace.style.transform = metrics.transform;
+  };
+
+  const activeStateRef = useRef({
+    cursorIndex,
+    caretStyle,
+    paceCharIndex,
+    paused: Boolean(paused),
+    targetLen: item?.targetText.length ?? 0
+  });
+  activeStateRef.current = {
+    cursorIndex,
+    caretStyle,
+    paceCharIndex,
+    paused: Boolean(paused),
+    targetLen: item?.targetText.length ?? 0
+  };
+
+  // Rebuild cached per-character offsets only when line content, typography, or container geometry changes.
+  useLayoutEffect(() => {
+    const el = canvasRef.current;
+    // Always invalidate before measuring so a hidden canvas (clientWidth === 0) never serves stale prior-line coords.
+    charCoordsRef.current = null;
+    if (!el || !item) {
+      if (caretRef.current) caretRef.current.hidden = true;
+      if (paceCaretRef.current) paceCaretRef.current.hidden = true;
+      measureCharCoords.current = null;
+      placeCursor.current = null;
+      return;
+    }
+    const measure = () => {
+      if (!el.clientWidth) return;
+      const nodes = el.querySelectorAll<HTMLElement>('[data-char-idx]');
+      const entries: CharBox[] = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i]!;
+        const idxAttr = Number.parseInt(node.dataset.charIdx ?? '', 10);
+        if (!Number.isFinite(idxAttr) || idxAttr < 0) continue;
+        let x = 0, y = 0;
+        for (let cur: HTMLElement | null = node; cur && cur !== el; cur = cur.offsetParent as HTMLElement | null) {
+          x += cur.offsetLeft;
+          y += cur.offsetTop;
+        }
+        const w = node.offsetWidth;
+        const h = node.offsetHeight;
+        const bottom = y + h;
+        const top = y - (node.closest('.st-zh-col') ? 38 : node.closest('.st-en-col') ? 22 : 6);
+        entries[idxAttr] = { x, y, w, h, bottom, top };
+      }
+      charCoordsRef.current = { clientHeight: el.clientHeight, entries };
+      const st = activeStateRef.current;
+      applyCaretFromCache(st.cursorIndex, st.caretStyle);
+      applyPaceFromCache(st.paceCharIndex, st.paused, st.targetLen);
+    };
+    measureCharCoords.current = measure;
+    placeCursor.current = measure;
+    measure();
+  }, [currentIndex, items, item, layout, density, showPinyin, showGloss, dictationMode, fontSize]);
+
+  useLayoutEffect(() => {
+    const caret = caretRef.current;
+    if (!item || !caret) {
+      if (caret) caret.hidden = true;
+      return;
+    }
+    // Blind-pinyin mode swaps narrow placeholder dots for proportional revealed letters, shifting column widths.
+    if ((isZh && !showPinyin) || !applyCaretFromCache(cursorIndex, caretStyle)) {
+      measureCharCoords.current?.();
+    }
+  }, [cursorIndex, caretStyle, item, paused, isZh, showPinyin]);
+
+  useLayoutEffect(() => {
+    applyPaceFromCache(paceCharIndex, Boolean(paused), item?.targetText.length ?? 0);
+  }, [paceCharIndex, paused, item]);
 
   useLayoutEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => placeCursor.current?.());
+    let cancelled = false;
+    const remeasure = () => {
+      if (!cancelled) {
+        placeCursor.current?.();
+      }
+    };
+    const observer = new ResizeObserver(remeasure);
     observer.observe(el);
     const lines = el.querySelector('.st-canvas-lines');
     if (lines) observer.observe(lines);
-    return () => observer.disconnect();
-  }, [hasItems]);
+
+    // Async webfont loading can shift glyph metrics without changing container dimensions.
+    const fontSet = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (fontSet) {
+      void fontSet.ready.then(remeasure);
+      fontSet.addEventListener?.('loadingdone', remeasure);
+    }
+
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      fontSet?.removeEventListener?.('loadingdone', remeasure);
+    };
+  }, [hasItems, layout]);
 
   if (!item) {
     return (

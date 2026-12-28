@@ -146,7 +146,8 @@ export class SessionEngine {
   private lastActionWasEdit = false;
   private lineFinalized = false;
   private recordedErrorLagIndices = new Set<number>();
-  private lineErrorLags: number[] = [];
+  private lineErrorLagSum = 0;
+  private lineErrorLagCount = 0;
   private strictExamTiming = false;
   private examHasFirstKey = false;
   private lineStartedTimed = false;
@@ -159,7 +160,8 @@ export class SessionEngine {
   private sessionCorrected = 0;
   private sessionUnfixedErrors = 0;
   private sessionCompletedLines = 0;
-  private sessionErrorLags: number[] = [];
+  private sessionErrorLagSum = 0;
+  private sessionErrorLagCount = 0;
   private consistencySamples: Array<{ ts: number; latencyMs: number }> = [];
   private comboStreak = 0;
   private maxStreak = 0;
@@ -251,7 +253,8 @@ export class SessionEngine {
     this.inBackspaceStreak = false;
     this.lastActionWasEdit = false;
     this.lineFinalized = false;
-    this.lineErrorLags = [];
+    this.lineErrorLagSum = 0;
+    this.lineErrorLagCount = 0;
     return this.getSnapshot();
   }
 
@@ -288,8 +291,10 @@ export class SessionEngine {
       if (earliestErr !== -1 && !this.recordedErrorLagIndices.has(earliestErr)) {
         const lag = Math.max(0, this.cursorIndex - 1 - earliestErr);
         this.recordedErrorLagIndices.add(earliestErr);
-        this.lineErrorLags.push(lag);
-        this.sessionErrorLags.push(lag);
+        this.lineErrorLagSum += lag;
+        this.lineErrorLagCount += 1;
+        this.sessionErrorLagSum += lag;
+        this.sessionErrorLagCount += 1;
       }
       this.inBackspaceStreak = true;
     }
@@ -386,10 +391,8 @@ export class SessionEngine {
         const accuracy = charCount > 0 ? firstTryCorrect / charCount : 1;
         const keystrokeAccuracy = this.lineKeystrokes > 0 ? charCount / this.lineKeystrokes : 1;
         const avgErrorLagChars =
-          this.lineErrorLags.length > 0
-            ? Math.round(
-                (this.lineErrorLags.reduce((a, b) => a + b, 0) / this.lineErrorLags.length) * 100
-              ) / 100
+          this.lineErrorLagCount > 0
+            ? Math.round((this.lineErrorLagSum / this.lineErrorLagCount) * 100) / 100
             : 0;
 
         const completedLine: LineCompleteEventPayload = {
@@ -538,10 +541,8 @@ export class SessionEngine {
       attemptedDistinct > 0 ? firstTry / attemptedDistinct : totalErrors > 0 ? 0 : 1;
     const keystrokeAccuracy = totalKeystrokes > 0 ? totalChars / totalKeystrokes : 1;
     const avgErrorLagChars =
-      this.sessionErrorLags.length > 0
-        ? Math.round(
-            (this.sessionErrorLags.reduce((a, b) => a + b, 0) / this.sessionErrorLags.length) * 100
-          ) / 100
+      this.sessionErrorLagCount > 0
+        ? Math.round((this.sessionErrorLagSum / this.sessionErrorLagCount) * 100) / 100
         : 0;
 
     const { tokenIndex, keyIndexInToken } = locateTokenPosition(this.item, this.cursorIndex);
@@ -651,10 +652,8 @@ export class SessionEngine {
     const keystrokeAccuracy =
       this.sessionKeystrokes > 0 ? this.sessionChars / this.sessionKeystrokes : 1;
     const avgErrorLagChars =
-      this.sessionErrorLags.length > 0
-        ? Math.round(
-            (this.sessionErrorLags.reduce((a, b) => a + b, 0) / this.sessionErrorLags.length) * 100
-          ) / 100
+      this.sessionErrorLagCount > 0
+        ? Math.round((this.sessionErrorLagSum / this.sessionErrorLagCount) * 100) / 100
         : 0;
 
     const endEvent: SessionEndEventPayload = {

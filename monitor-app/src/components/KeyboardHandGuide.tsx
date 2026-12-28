@@ -565,7 +565,8 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
 
     return {
       def, uid, tap, isTarget, isShiftTarget, isBackspaceTarget, isCapsActive,
-      isErrorFlash, isDepressed, isHovered, shiftLegendFocused, displayUppercaseAlpha,
+      isErrorFlash, isDepressed, isHovered, shiftLegendFocused,
+      displayUppercaseAlpha: /^[a-z]$/i.test(def.id) ? displayUppercaseAlpha : false,
       mainFocused: !showBackspacePrompt && isTarget && !fingerInfo?.shifted,
       setHoveredKeyId, setPointerKeyId, triggerKeyEffect,
       board,
@@ -670,7 +671,9 @@ export const KeyboardHandGuide = memo(function KeyboardHandGuide({
           <Deck board={board} uid={uid}/>
 
           {/* Sculpted 3D Mechanical Keycaps */}
-          <g className="st-kbd-keys-layer">{keys.map((key) => <KeyPart key={key.def.id} layer="cap" {...key}/>)}</g>
+          <g className="st-kbd-keys-layer">
+            {keys.map((key) => <KeyPart key={key.def.id} layer="cap" {...key} displayUppercaseAlpha={false}/>)}
+          </g>
         </svg>
 
         <BoardLight board={board} height={svgH} active={active}/>
