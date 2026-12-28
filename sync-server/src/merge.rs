@@ -149,7 +149,29 @@ pub fn merge_progression_in_tx(
                 coins_awarded = excluded.coins_awarded,
                 streak_day = excluded.streak_day,
                 used_shield = excluded.used_shield
-             WHERE excluded.claimed_at < progression_checkins.claimed_at",
+             WHERE excluded.claimed_at < progression_checkins.claimed_at
+                OR (
+                    excluded.claimed_at = progression_checkins.claimed_at
+                    AND (
+                        excluded.xp_awarded > progression_checkins.xp_awarded
+                        OR (
+                            excluded.xp_awarded = progression_checkins.xp_awarded
+                            AND (
+                                excluded.coins_awarded > progression_checkins.coins_awarded
+                                OR (
+                                    excluded.coins_awarded = progression_checkins.coins_awarded
+                                    AND (
+                                        excluded.streak_day > progression_checkins.streak_day
+                                        OR (
+                                            excluded.streak_day = progression_checkins.streak_day
+                                            AND excluded.used_shield > progression_checkins.used_shield
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )",
             params![
                 date,
                 c.claimed_at.max(0),
@@ -176,7 +198,23 @@ pub fn merge_progression_in_tx(
                 xp_awarded = excluded.xp_awarded,
                 coins_awarded = excluded.coins_awarded,
                 claimed_at = excluded.claimed_at
-             WHERE excluded.claimed_at < progression_claims.claimed_at",
+             WHERE excluded.claimed_at < progression_claims.claimed_at
+                OR (
+                    excluded.claimed_at = progression_claims.claimed_at
+                    AND (
+                        excluded.xp_awarded > progression_claims.xp_awarded
+                        OR (
+                            excluded.xp_awarded = progression_claims.xp_awarded
+                            AND (
+                                excluded.coins_awarded > progression_claims.coins_awarded
+                                OR (
+                                    excluded.coins_awarded = progression_claims.coins_awarded
+                                    AND excluded.kind > progression_claims.kind
+                                )
+                            )
+                        )
+                    )
+                )",
             params![
                 claim_key,
                 r.kind.trim(),
@@ -201,7 +239,17 @@ pub fn merge_progression_in_tx(
                 category = excluded.category,
                 cost_coins = excluded.cost_coins,
                 unlocked_at = excluded.unlocked_at
-             WHERE excluded.unlocked_at < progression_unlocks.unlocked_at",
+             WHERE excluded.unlocked_at < progression_unlocks.unlocked_at
+                OR (
+                    excluded.unlocked_at = progression_unlocks.unlocked_at
+                    AND (
+                        excluded.cost_coins > progression_unlocks.cost_coins
+                        OR (
+                            excluded.cost_coins = progression_unlocks.cost_coins
+                            AND excluded.category > progression_unlocks.category
+                        )
+                    )
+                )",
             params![
                 item_id,
                 u.category.trim(),
@@ -789,5 +837,81 @@ mod tests {
 
         let serialized = serde_json::to_value(&from_int).unwrap();
         assert_eq!(serialized["usedShield"], Value::Bool(true));
+    }
+
+    #[test]
+    fn equal_timestamp_tie_breaks_are_commutative() {
+        let state_x = ProgressionSyncState {
+            checkins: vec![CheckinSync {
+                date: "2026-12-28".to_string(),
+                claimed_at: 1_000,
+                xp_awarded: 60,
+                coins_awarded: 20,
+                streak_day: 1,
+                used_shield: false,
+            }],
+            claimed_rewards: vec![ClaimedRewardSync {
+                claim_key: "quest:tie".to_string(),
+                kind: "alpha".to_string(),
+                xp_awarded: 80,
+                coins_awarded: 30,
+                claimed_at: 2_000,
+            }],
+            unlocked_items: vec![UnlockedItemSync {
+                item_id: "item_tie".to_string(),
+                category: "desk_theme".to_string(),
+                cost_coins: 100,
+                unlocked_at: 3_000,
+            }],
+            ..Default::default()
+        };
+        let state_y = ProgressionSyncState {
+            checkins: vec![CheckinSync {
+                date: "2026-12-28".to_string(),
+                claimed_at: 1_000,
+                xp_awarded: 60,
+                coins_awarded: 25,
+                streak_day: 1,
+                used_shield: false,
+            }],
+            claimed_rewards: vec![ClaimedRewardSync {
+                claim_key: "quest:tie".to_string(),
+                kind: "beta".to_string(),
+                xp_awarded: 80,
+                coins_awarded: 30,
+                claimed_at: 2_000,
+            }],
+            unlocked_items: vec![UnlockedItemSync {
+                item_id: "item_tie".to_string(),
+                category: "key_effect".to_string(),
+                cost_coins: 100,
+                unlocked_at: 3_000,
+            }],
+            ..Default::default()
+        };
+
+        let db1 = SyncDb::open_memory().unwrap();
+        let db2 = SyncDb::open_memory().unwrap();
+        {
+            let c1 = db1.lock_conn().unwrap();
+            let t1 = c1.unchecked_transaction().unwrap();
+            merge_progression_in_tx(&t1, &state_x).unwrap();
+            merge_progression_in_tx(&t1, &state_y).unwrap();
+            t1.commit().unwrap();
+        }
+        {
+            let c2 = db2.lock_conn().unwrap();
+            let t2 = c2.unchecked_transaction().unwrap();
+            merge_progression_in_tx(&t2, &state_y).unwrap();
+            merge_progression_in_tx(&t2, &state_x).unwrap();
+            t2.commit().unwrap();
+        }
+
+        let r1 = read_progression(&db1.lock_conn().unwrap()).unwrap();
+        let r2 = read_progression(&db2.lock_conn().unwrap()).unwrap();
+        assert_eq!(r1, r2);
+        assert_eq!(r1.checkins[0].coins_awarded, 25);
+        assert_eq!(r1.claimed_rewards[0].kind, "beta");
+        assert_eq!(r1.unlocked_items[0].category, "key_effect");
     }
 }

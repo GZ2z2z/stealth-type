@@ -36,6 +36,10 @@ pub struct PushRequest {
     #[serde(default)]
     pub reset_epoch: u64,
     #[serde(default)]
+    pub growth_started_at: Option<i64>,
+    #[serde(default)]
+    pub growth_coin_credit: Option<i64>,
+    #[serde(default)]
     pub events: Vec<Value>,
     #[serde(default)]
     pub progression: Option<ProgressionSyncState>,
@@ -233,6 +237,9 @@ impl SyncDb {
     }
 
     pub fn push_sync(&self, req: &PushRequest, now_ms: i64) -> Result<PushOutcome, String> {
+        if req.reset_epoch > i64::MAX as u64 {
+            return Err("invalid_reset_epoch: exceeds i64::MAX".to_string());
+        }
         let device_id = req.device_id.trim();
         let device_name = req.device_name.trim();
         let platform = req.platform.trim();
@@ -287,11 +294,30 @@ impl SyncDb {
                 .optional()
                 .map_err(|e| e.to_string())?
                 .unwrap_or(0);
-            let incoming_has_newer_growth = req
+            let incoming_started = req
                 .progression
                 .as_ref()
-                .is_some_and(|p| p.growth_started_at > existing_started);
-            if !incoming_has_newer_growth {
+                .map(|p| p.growth_started_at)
+                .or(req.growth_started_at)
+                .unwrap_or(0);
+            let incoming_credit = req
+                .progression
+                .as_ref()
+                .map(|p| p.growth_coin_credit)
+                .or(req.growth_coin_credit)
+                .unwrap_or(0)
+                .max(0);
+            let incoming_has_newer_growth = incoming_started > existing_started;
+            if incoming_has_newer_growth {
+                if req.progression.is_none() {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO progression_meta (key, value_json, updated_at)
+                         VALUES ('growth', ?1, ?2)",
+                        params![incoming_credit.to_string(), incoming_started],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            } else {
                 let min_new_started = now_ms.max(existing_started.saturating_add(1));
                 let unlocked_spent: i64 = tx
                     .query_row(
@@ -349,21 +375,34 @@ impl SyncDb {
                     continue;
                 };
 
-                if let Some(ev_epoch) = obj.get("epoch").and_then(|v| v.as_u64()) {
-                    if ev_epoch < effective_epoch {
-                        continue;
+                let payload_json = match obj.get("epoch") {
+                    None | Some(Value::Null) => {
+                        let mut normalized = obj.clone();
+                        normalized.insert("epoch".to_string(), Value::from(effective_epoch));
+                        match serde_json::to_string(&Value::Object(normalized)) {
+                            Ok(s) => s,
+                            Err(_) => continue,
+                        }
                     }
-                }
+                    Some(v) => {
+                        let Some(ev_epoch) = v.as_u64() else {
+                            continue;
+                        };
+                        if ev_epoch > i64::MAX as u64 || ev_epoch != effective_epoch {
+                            continue;
+                        }
+                        match serde_json::to_string(ev) {
+                            Ok(s) => s,
+                            Err(_) => continue,
+                        }
+                    }
+                };
 
                 let event_ts = obj
                     .get("ts")
                     .and_then(|v| v.as_i64())
                     .unwrap_or(now_ms)
                     .max(0);
-                let payload_json = match serde_json::to_string(ev) {
-                    Ok(s) => s,
-                    Err(_) => continue,
-                };
 
                 let changed = insert_stmt
                     .execute(params![
@@ -510,7 +549,21 @@ impl SyncDb {
         let conn = self.lock_conn()?;
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         let current_epoch = read_reset_epoch(&tx)?;
-        let next_epoch = current_epoch.saturating_add(1);
+        if current_epoch >= i64::MAX as u64 {
+            return Err("reset_epoch overflow: cannot exceed i64::MAX".to_string());
+        }
+        let next_epoch = current_epoch + 1;
+        let prev_started: i64 = tx
+            .query_row(
+                "SELECT updated_at FROM progression_meta WHERE key = 'growth'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(0);
+        let now_ms = chrono::Utc::now().timestamp_millis().max(0);
+        let new_started = now_ms.max(prev_started.saturating_add(1));
 
         tx.execute(
             "INSERT INTO meta (key, value) VALUES ('reset_epoch', ?1)
@@ -530,6 +583,13 @@ impl SyncDb {
             DELETE FROM progression_rank_exams;
             UPDATE devices SET total_events_pushed = 0;
             ",
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.execute(
+            "INSERT INTO progression_meta (key, value_json, updated_at)
+             VALUES ('growth', '0', ?1)",
+            params![new_started],
         )
         .map_err(|e| e.to_string())?;
 
@@ -633,6 +693,8 @@ mod tests {
             platform: "windows".to_string(),
             app_version: "0.6.0".to_string(),
             reset_epoch: 0,
+            growth_started_at: None,
+            growth_coin_credit: None,
             events: vec![
                 sample_event("e1", 0),
                 sample_event("e2", 0),
@@ -676,6 +738,8 @@ mod tests {
             platform: "windows".to_string(),
             app_version: "0.6.0".to_string(),
             reset_epoch: 0,
+            growth_started_at: None,
+            growth_coin_credit: None,
             events: vec![sample_event("old-1", 0)],
             progression: None,
         };
@@ -691,6 +755,8 @@ mod tests {
             platform: "windows".to_string(),
             app_version: "0.6.0".to_string(),
             reset_epoch: 2,
+            growth_started_at: None,
+            growth_coin_credit: None,
             events: vec![sample_event("new-1", 2), sample_event("stale-in-batch", 1)],
             progression: None,
         };
@@ -782,6 +848,8 @@ mod tests {
             platform: "windows".to_string(),
             app_version: "1.2.2".to_string(),
             reset_epoch: 0,
+            growth_started_at: None,
+            growth_coin_credit: None,
             events: vec![sample_event("e-0", 0)],
             progression: Some(initial_prog.clone()),
         };
@@ -808,6 +876,8 @@ mod tests {
             platform: "windows".to_string(),
             app_version: "1.2.2".to_string(),
             reset_epoch: 1,
+            growth_started_at: None,
+            growth_coin_credit: None,
             events: vec![],
             progression: Some(cleared_prog),
         };
@@ -840,6 +910,8 @@ mod tests {
             platform: "windows".to_string(),
             app_version: "1.2.2".to_string(),
             reset_epoch: 1,
+            growth_started_at: None,
+            growth_coin_credit: None,
             events: vec![],
             progression: Some(initial_prog),
         };
@@ -860,6 +932,8 @@ mod tests {
             platform: "windows".to_string(),
             app_version: "1.2.2".to_string(),
             reset_epoch: 2,
+            growth_started_at: None,
+            growth_coin_credit: None,
             events: vec![],
             progression: None,
         };
@@ -884,6 +958,8 @@ mod tests {
             platform: "windows".to_string(),
             app_version: "1.4.0".to_string(),
             reset_epoch: 0,
+            growth_started_at: None,
+            growth_coin_credit: None,
             events: vec![
                 sample_event("e-1", 0),
                 sample_event("e-2", 0),
@@ -941,5 +1017,119 @@ mod tests {
         assert_eq!(ids, vec!["e-1", "e-2", "e-3"]);
         assert_eq!(pulled.next_seq, 3);
         assert!(!pulled.has_more);
+    }
+
+    #[test]
+    fn reset_all_sets_strictly_monotonic_growth_timestamp() {
+        let db = SyncDb::open_memory().unwrap();
+
+        let e1 = db.reset_all().unwrap();
+        assert_eq!(e1, 1);
+        let p1 = db.pull_sync(0, 10).unwrap();
+        assert!(p1.progression.growth_started_at > 0);
+        assert_eq!(p1.progression.growth_coin_credit, 0);
+
+        let e2 = db.reset_all().unwrap();
+        assert_eq!(e2, 2);
+        let p2 = db.pull_sync(0, 10).unwrap();
+        assert!(p2.progression.growth_started_at > p1.progression.growth_started_at);
+        assert_eq!(p2.progression.growth_coin_credit, 0);
+
+        // Even if previous growth timestamp was ahead of wall clock, reset stays strictly monotonic.
+        let future_ts = p2.progression.growth_started_at.max(9_999_999_999_999i64);
+        db.lock_conn()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO progression_meta (key, value_json, updated_at)
+                 VALUES ('growth', '500', ?1)",
+                params![future_ts],
+            )
+            .unwrap();
+        let e3 = db.reset_all().unwrap();
+        assert_eq!(e3, 3);
+        let p3 = db.pull_sync(0, 10).unwrap();
+        assert_eq!(p3.progression.growth_started_at, future_ts + 1);
+        assert_eq!(p3.progression.growth_coin_credit, 0);
+    }
+
+    #[test]
+    fn multi_batch_epoch_bump_preserves_growth_started_at_and_normalizes_event_epoch() {
+        use crate::merge::CheckinSync;
+
+        let db = SyncDb::open_memory().unwrap();
+
+        // Batch 1 arrives at server_now = 9_000 with progression=None but explicit growthStartedAt=5_000.
+        let batch1 = PushRequest {
+            device_id: "dev-a".to_string(),
+            device_name: "PC-A".to_string(),
+            platform: "windows".to_string(),
+            app_version: "1.4.1".to_string(),
+            reset_epoch: 2,
+            growth_started_at: Some(5_000),
+            growth_coin_credit: Some(320),
+            events: vec![
+                serde_json::json!({ "id": "omitted", "ts": 5001, "type": "keystroke" }),
+                serde_json::json!({ "id": "null-ep", "ts": 5002, "type": "keystroke", "epoch": null }),
+                serde_json::json!({ "id": "bad-str", "ts": 5003, "type": "keystroke", "epoch": "2" }),
+                serde_json::json!({ "id": "bad-neg", "ts": 5004, "type": "keystroke", "epoch": -1 }),
+                serde_json::json!({ "id": "bad-future", "ts": 5005, "type": "keystroke", "epoch": 3 }),
+                serde_json::json!({ "id": "bad-old", "ts": 5006, "type": "keystroke", "epoch": 1 }),
+                serde_json::json!({ "id": "bad-overflow", "ts": 5007, "type": "keystroke", "epoch": u64::MAX }),
+                sample_event("exact", 2),
+            ],
+            progression: None,
+        };
+        let PushOutcome::Accepted(res1) = db.push_sync(&batch1, 9_000).unwrap() else {
+            panic!("expected accepted");
+        };
+        assert_eq!(res1.accepted, 3);
+
+        // Verify server persisted growth_started_at=5_000 (NOT server_now=9_000) and normalized missing/null epochs.
+        let mid = db.pull_sync(0, 100).unwrap();
+        assert_eq!(mid.progression.growth_started_at, 5_000);
+        assert_eq!(mid.progression.growth_coin_credit, 320);
+        assert_eq!(mid.events.len(), 3);
+        for ev in &mid.events {
+            assert_eq!(ev["epoch"], 2, "event {} must carry normalized epoch 2", ev["id"]);
+        }
+
+        // Batch 2 arrives carrying progression with growth_started_at=5_000 and post-clear checkin.
+        let batch2 = PushRequest {
+            device_id: "dev-a".to_string(),
+            device_name: "PC-A".to_string(),
+            platform: "windows".to_string(),
+            app_version: "1.4.1".to_string(),
+            reset_epoch: 2,
+            growth_started_at: Some(5_000),
+            growth_coin_credit: Some(320),
+            events: vec![],
+            progression: Some(ProgressionSyncState {
+                growth_started_at: 5_000,
+                growth_coin_credit: 320,
+                checkins: vec![CheckinSync {
+                    date: "2026-12-28".to_string(),
+                    claimed_at: 5_100,
+                    xp_awarded: 60,
+                    coins_awarded: 20,
+                    streak_day: 1,
+                    used_shield: false,
+                }],
+                ..Default::default()
+            }),
+        };
+        assert!(matches!(
+            db.push_sync(&batch2, 9_500).unwrap(),
+            PushOutcome::Accepted(_)
+        ));
+        let final_pull = db.pull_sync(0, 100).unwrap();
+        assert_eq!(final_pull.progression.checkins.len(), 1);
+        assert_eq!(final_pull.progression.checkins[0].date, "2026-12-28");
+
+        // u64::MAX reset_epoch must be rejected inside db::push_sync.
+        let overflow_req = PushRequest {
+            reset_epoch: u64::MAX,
+            ..batch2
+        };
+        assert!(db.push_sync(&overflow_req, 10_000).is_err());
     }
 }

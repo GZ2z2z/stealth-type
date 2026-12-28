@@ -1,18 +1,19 @@
 use crate::db::{PushOutcome, PushRequest, SyncDb};
+use crate::mini_http::{
+    self, BodyReadError, Header, HttpRequest, HttpResponse, Method,
+};
+pub use crate::mini_http::ServerHandle;
 use crate::DailyLogger;
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
-use std::io::Read;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const HTTP_WORKER_THREADS: usize = 4;
+pub const HTTP_WORKER_THREADS: usize = mini_http::HTTP_WORKER_THREADS;
 pub const MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_EVENTS_PER_BATCH: usize = 10_000;
 pub const DEFAULT_PULL_LIMIT: usize = 2_000;
@@ -77,11 +78,16 @@ impl AuthRateLimiter {
                 !q.is_empty()
             });
             if map.len() >= AUTH_MAX_TRACKED_IPS {
-                if let Some(evict_ip) = map
+                let evict_ip = map
                     .iter()
+                    .filter(|(_, q)| q.len() < AUTH_FAIL_LIMIT)
                     .min_by_key(|(_, q)| q.back().copied().unwrap_or(now))
-                    .map(|(&k, _)| k)
-                {
+                    .or_else(|| {
+                        map.iter()
+                            .min_by_key(|(_, q)| q.back().copied().unwrap_or(now))
+                    })
+                    .map(|(&k, _)| k);
+                if let Some(evict_ip) = evict_ip {
                     map.remove(&evict_ip);
                 }
             }
@@ -112,57 +118,10 @@ impl AuthRateLimiter {
     }
 }
 
-fn client_ip(req: &Request) -> IpAddr {
+fn client_ip(req: &HttpRequest) -> IpAddr {
     req.remote_addr()
         .map(|addr| addr.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
-}
-
-pub struct ServerHandle {
-    addr: SocketAddr,
-    stop: Arc<AtomicBool>,
-    server: Arc<Server>,
-    workers: Mutex<Vec<JoinHandle<()>>>,
-}
-
-impl ServerHandle {
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
-    }
-
-    pub fn signal_stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
-        for _ in 0..HTTP_WORKER_THREADS {
-            self.server.unblock();
-        }
-    }
-
-    pub fn stop(&self) {
-        self.signal_stop();
-        let handles: Vec<JoinHandle<()>> = {
-            let mut guard = self.workers.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *guard)
-        };
-        for handle in handles {
-            let _ = handle.join();
-        }
-    }
-
-    pub fn wait(&self) {
-        let handles: Vec<JoinHandle<()>> = {
-            let mut guard = self.workers.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *guard)
-        };
-        for handle in handles {
-            let _ = handle.join();
-        }
-    }
-}
-
-impl Drop for ServerHandle {
-    fn drop(&mut self) {
-        self.stop();
-    }
 }
 
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -176,50 +135,53 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn has_non_empty_origin(headers: &[Header]) -> bool {
-    headers
-        .iter()
-        .any(|h| h.field.equiv("Origin") && !h.value.as_str().trim().is_empty())
+fn has_any_origin(headers: &[Header]) -> bool {
+    headers.iter().any(|h| h.is_name("Origin"))
 }
 
 fn check_bearer(headers: &[Header], expected_token: &str) -> bool {
-    let want = format!("Bearer {}", expected_token);
+    let mut auth_value: Option<&str> = None;
     for h in headers {
-        if h.field.equiv("Authorization") {
-            return constant_time_eq(h.value.as_str().as_bytes(), want.as_bytes());
+        if h.is_name("Authorization") {
+            if auth_value.is_some() {
+                return false;
+            }
+            auth_value = Some(h.value.as_str());
         }
     }
-    false
+    match auth_value {
+        Some(val) => {
+            let want = format!("Bearer {}", expected_token);
+            constant_time_eq(val.as_bytes(), want.as_bytes())
+        }
+        None => false,
+    }
 }
 
 fn has_authorization_header(headers: &[Header]) -> bool {
-    headers
-        .iter()
-        .any(|h| h.field.equiv("Authorization") && !h.value.as_str().trim().is_empty())
+    headers.iter().any(|h| h.is_name("Authorization"))
 }
 
-fn respond_too_many_attempts(req: Request, retry_after_sec: u64) {
-    let mut resp = json_response(
+fn respond_too_many_attempts(req: HttpRequest, retry_after_sec: u64) {
+    let resp = json_response(
         429,
         &json!({
             "ok": false,
             "error": "too_many_attempts",
             "retryAfterSec": retry_after_sec
         }),
-    );
-    if let Ok(hdr) = Header::from_bytes("Retry-After", retry_after_sec.to_string()) {
-        resp = resp.with_header(hdr);
-    }
-    let _ = req.respond(resp);
+    )
+    .with_header("Retry-After", retry_after_sec.to_string());
+    req.respond(resp);
 }
 
 fn authorize_or_respond(
-    req: Request,
+    req: HttpRequest,
     expected_token: &str,
     auth_limiter: &AuthRateLimiter,
     logger: &DailyLogger,
     route_label: &str,
-) -> Option<Request> {
+) -> Option<HttpRequest> {
     let ip = client_ip(&req);
     if let Some(retry_after) = auth_limiter.is_limited(ip) {
         logger.warn(&format!("429 rate limited ({}) on {}", ip, route_label));
@@ -236,7 +198,7 @@ fn authorize_or_respond(
             respond_too_many_attempts(req, retry_after);
         } else {
             logger.warn(&format!("401 unauthorized ({}) on {}", ip, route_label));
-            let _ = req.respond(json_response(
+            req.respond(json_response(
                 401,
                 &json!({ "ok": false, "error": "unauthorized" }),
             ));
@@ -247,16 +209,8 @@ fn authorize_or_respond(
     Some(req)
 }
 
-fn json_response(status: u16, body: &Value) -> Response<std::io::Cursor<Vec<u8>>> {
-    let payload = serde_json::to_string(body).unwrap_or_else(|_| "{\"ok\":false}".to_string());
-    let mut resp = Response::from_string(payload).with_status_code(StatusCode(status));
-    if let Ok(ct) = Header::from_bytes("Content-Type", "application/json; charset=utf-8") {
-        resp = resp.with_header(ct);
-    }
-    if let Ok(cc) = Header::from_bytes("Cache-Control", "no-store") {
-        resp = resp.with_header(cc);
-    }
-    resp
+fn json_response(status: u16, body: &Value) -> HttpResponse {
+    HttpResponse::json(status, body)
 }
 
 fn split_path_query(url: &str) -> (&str, Option<&str>) {
@@ -295,47 +249,31 @@ fn parse_pull_query(query: Option<&str>) -> Result<(i64, usize), String> {
     Ok((since, limit))
 }
 
-fn read_bounded_body(req: &mut Request) -> Result<Vec<u8>, (u16, Value)> {
-    if req
-        .body_length()
-        .is_some_and(|len| len > MAX_HTTP_BODY_BYTES)
-    {
-        return Err((
+fn read_bounded_body(req: &mut HttpRequest) -> Result<Vec<u8>, (u16, Value)> {
+    req.read_body(MAX_HTTP_BODY_BYTES).map_err(|err| match err {
+        BodyReadError::TooLarge => (
             413,
             json!({
                 "ok": false,
                 "error": "payload_too_large",
                 "maxBytes": MAX_HTTP_BODY_BYTES
             }),
-        ));
-    }
-
-    let cap = req.body_length().unwrap_or(0).min(MAX_HTTP_BODY_BYTES);
-    let mut body = Vec::with_capacity(cap);
-    req.as_reader()
-        .take((MAX_HTTP_BODY_BYTES as u64) + 1)
-        .read_to_end(&mut body)
-        .map_err(|_| {
-            (
-                400,
-                json!({
-                    "ok": false,
-                    "error": "bad_body"
-                }),
-            )
-        })?;
-
-    if body.len() > MAX_HTTP_BODY_BYTES {
-        return Err((
-            413,
+        ),
+        BodyReadError::Timeout => (
+            408,
             json!({
                 "ok": false,
-                "error": "payload_too_large",
-                "maxBytes": MAX_HTTP_BODY_BYTES
+                "error": "request_timeout"
             }),
-        ));
-    }
-    Ok(body)
+        ),
+        BodyReadError::Invalid(_) | BodyReadError::Io => (
+            400,
+            json!({
+                "ok": false,
+                "error": "bad_body"
+            }),
+        ),
+    })
 }
 
 pub fn start_server(
@@ -344,62 +282,24 @@ pub fn start_server(
     token: String,
     logger: Arc<DailyLogger>,
 ) -> Result<ServerHandle, String> {
-    let server = Arc::new(
-        Server::http(bind_addr)
-            .map_err(|e| format!("failed to bind HTTP server on {}: {}", bind_addr, e))?,
-    );
-    let addr = server
-        .server_addr()
-        .to_ip()
-        .ok_or_else(|| "server address is not an IP socket".to_string())?;
-    let stop = Arc::new(AtomicBool::new(false));
     let started_at = Instant::now();
     let auth_limiter = Arc::new(AuthRateLimiter::new());
-
-    let mut workers = Vec::with_capacity(HTTP_WORKER_THREADS);
-    for worker_idx in 0..HTTP_WORKER_THREADS {
-        let server_bg = Arc::clone(&server);
-        let db_bg = Arc::clone(&db);
-        let stop_bg = Arc::clone(&stop);
-        let token_bg = token.clone();
-        let logger_bg = Arc::clone(&logger);
-        let limiter_bg = Arc::clone(&auth_limiter);
-
-        let handle = thread::Builder::new()
-            .name(format!("sync-http-{}", worker_idx))
-            .spawn(move || {
-                while !stop_bg.load(Ordering::SeqCst) {
-                    let req = match server_bg.recv_timeout(Duration::from_millis(250)) {
-                        Ok(Some(r)) => r,
-                        Ok(None) => continue,
-                        Err(_) => break,
-                    };
-                    handle_request(req, &db_bg, &token_bg, started_at, &logger_bg, &limiter_bg);
-                }
-            })
-            .map_err(|e| format!("failed to spawn HTTP worker {}: {}", worker_idx, e))?;
-        workers.push(handle);
-    }
-
-    Ok(ServerHandle {
-        addr,
-        stop,
-        server,
-        workers: Mutex::new(workers),
+    mini_http::spawn_http_server(bind_addr, HTTP_WORKER_THREADS, move |req| {
+        handle_request(req, &db, &token, started_at, &logger, &auth_limiter);
     })
 }
 
 fn handle_request(
-    mut req: Request,
+    mut req: HttpRequest,
     db: &SyncDb,
     expected_token: &str,
     started_at: Instant,
     logger: &DailyLogger,
     auth_limiter: &AuthRateLimiter,
 ) {
-    if has_non_empty_origin(req.headers()) {
+    if has_any_origin(req.headers()) {
         logger.warn(&format!("403 forbidden origin on {} {}", req.method(), req.url()));
-        let _ = req.respond(json_response(
+        req.respond(json_response(
             403,
             &json!({ "ok": false, "error": "forbidden_origin" }),
         ));
@@ -413,7 +313,7 @@ fn handle_request(
     match path {
         "/api/v1/health" => {
             if method != Method::Get {
-                let _ = req.respond(json_response(
+                req.respond(json_response(
                     405,
                     &json!({ "ok": false, "error": "method_not_allowed" }),
                 ));
@@ -446,7 +346,7 @@ fn handle_request(
                     "resetEpoch": 0,
                     "serverTimeMs": Utc::now().timestamp_millis()
                 });
-                let _ = req.respond(json_response(200, &body));
+                req.respond(json_response(200, &body));
                 return;
             }
 
@@ -462,11 +362,11 @@ fn handle_request(
                         "resetEpoch": stats.reset_epoch,
                         "serverTimeMs": Utc::now().timestamp_millis()
                     });
-                    let _ = req.respond(json_response(200, &body));
+                    req.respond(json_response(200, &body));
                 }
                 Err(err) => {
                     logger.error(&format!("health query failed: {}", err));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         500,
                         &json!({ "ok": false, "error": "internal_error" }),
                     ));
@@ -475,7 +375,7 @@ fn handle_request(
         }
         "/api/v1/sync/push" => {
             if method != Method::Post {
-                let _ = req.respond(json_response(
+                req.respond(json_response(
                     405,
                     &json!({ "ok": false, "error": "method_not_allowed" }),
                 ));
@@ -494,14 +394,14 @@ fn handle_request(
             let body = match read_bounded_body(&mut req) {
                 Ok(b) => b,
                 Err((status, payload)) => {
-                    let _ = req.respond(json_response(status, &payload));
+                    req.respond(json_response(status, &payload));
                     return;
                 }
             };
             let push_req: PushRequest = match serde_json::from_slice(&body) {
                 Ok(parsed) => parsed,
                 Err(err) => {
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         400,
                         &json!({
                             "ok": false,
@@ -512,15 +412,22 @@ fn handle_request(
                     return;
                 }
             };
+            if push_req.reset_epoch > i64::MAX as u64 {
+                req.respond(json_response(
+                    400,
+                    &json!({ "ok": false, "error": "invalid_reset_epoch" }),
+                ));
+                return;
+            }
             if push_req.device_id.trim().is_empty() {
-                let _ = req.respond(json_response(
+                req.respond(json_response(
                     400,
                     &json!({ "ok": false, "error": "invalid_device_id" }),
                 ));
                 return;
             }
             if push_req.events.len() > MAX_EVENTS_PER_BATCH {
-                let _ = req.respond(json_response(
+                req.respond(json_response(
                     413,
                     &json!({
                         "ok": false,
@@ -543,7 +450,7 @@ fn handle_request(
                         push_req.reset_epoch,
                         server_reset_epoch
                     ));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         409,
                         &json!({
                             "ok": false,
@@ -562,7 +469,7 @@ fn handle_request(
                         res.server_seq,
                         res.reset_epoch
                     ));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         200,
                         &json!({
                             "ok": true,
@@ -576,7 +483,7 @@ fn handle_request(
                 }
                 Err(err) => {
                     logger.error(&format!("push failed: {}", err));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         500,
                         &json!({ "ok": false, "error": "internal_error" }),
                     ));
@@ -585,7 +492,7 @@ fn handle_request(
         }
         "/api/v1/sync/pull" => {
             if method != Method::Get {
-                let _ = req.respond(json_response(
+                req.respond(json_response(
                     405,
                     &json!({ "ok": false, "error": "method_not_allowed" }),
                 ));
@@ -604,7 +511,7 @@ fn handle_request(
             let (since, limit) = match parse_pull_query(query) {
                 Ok(v) => v,
                 Err(msg) => {
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         400,
                         &json!({ "ok": false, "error": "invalid_query", "message": msg }),
                     ));
@@ -622,7 +529,7 @@ fn handle_request(
                         res.next_seq,
                         res.has_more
                     ));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         200,
                         &json!({
                             "ok": true,
@@ -637,7 +544,7 @@ fn handle_request(
                 }
                 Err(err) => {
                     logger.error(&format!("pull failed: {}", err));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         500,
                         &json!({ "ok": false, "error": "internal_error" }),
                     ));
@@ -646,7 +553,7 @@ fn handle_request(
         }
         "/api/v1/devices" => {
             if method != Method::Get {
-                let _ = req.respond(json_response(
+                req.respond(json_response(
                     405,
                     &json!({ "ok": false, "error": "method_not_allowed" }),
                 ));
@@ -664,14 +571,14 @@ fn handle_request(
             };
             match db.list_devices() {
                 Ok(devices) => {
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         200,
                         &json!({ "ok": true, "devices": devices }),
                     ));
                 }
                 Err(err) => {
                     logger.error(&format!("list_devices failed: {}", err));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         500,
                         &json!({ "ok": false, "error": "internal_error" }),
                     ));
@@ -680,7 +587,7 @@ fn handle_request(
         }
         "/api/v1/reset" => {
             if method != Method::Post {
-                let _ = req.respond(json_response(
+                req.respond(json_response(
                     405,
                     &json!({ "ok": false, "error": "method_not_allowed" }),
                 ));
@@ -697,20 +604,20 @@ fn handle_request(
                 None => return,
             };
             if let Err((status, payload)) = read_bounded_body(&mut req) {
-                let _ = req.respond(json_response(status, &payload));
+                req.respond(json_response(status, &payload));
                 return;
             }
             match db.reset_all() {
                 Ok(reset_epoch) => {
                     logger.warn(&format!("cloud sync reset executed; new resetEpoch={}", reset_epoch));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         200,
                         &json!({ "ok": true, "resetEpoch": reset_epoch }),
                     ));
                 }
                 Err(err) => {
                     logger.error(&format!("reset_all failed: {}", err));
-                    let _ = req.respond(json_response(
+                    req.respond(json_response(
                         500,
                         &json!({ "ok": false, "error": "internal_error" }),
                     ));
@@ -718,7 +625,7 @@ fn handle_request(
             }
         }
         _ => {
-            let _ = req.respond(json_response(
+            req.respond(json_response(
                 404,
                 &json!({ "ok": false, "error": "not_found" }),
             ));
@@ -729,8 +636,9 @@ fn handle_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use std::net::TcpStream;
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::thread;
     use uuid::Uuid;
 
     struct TestServer {
@@ -1526,5 +1434,208 @@ mod tests {
 
         limiter.reset(ip_bad);
         assert_eq!(limiter.is_limited(ip_bad), None);
+    }
+
+    fn send_raw(addr: SocketAddr, raw: &[u8]) -> String {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        stream.write_all(raw).unwrap();
+        stream.flush().unwrap();
+        let mut resp = Vec::new();
+        let _ = stream.read_to_end(&mut resp);
+        String::from_utf8_lossy(&resp).into_owned()
+    }
+
+    #[test]
+    fn rejects_100gb_content_length_chunked_overflow_and_smuggling_headers() {
+        let srv = spawn_test_server();
+        let addr = srv.handle.addr();
+        let auth = auth_header(&srv.token);
+
+        // 100 GB Content-Length -> instant 413 with zero allocation or body draining.
+        let started = Instant::now();
+        let raw_100gb = format!(
+            "POST /api/v1/sync/push HTTP/1.1\r\nHost: {}\r\nAuthorization: {}\r\nContent-Length: 100000000000\r\nConnection: close\r\n\r\n",
+            addr, auth
+        );
+        let resp = send_raw(addr, raw_100gb.as_bytes());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(resp.starts_with("HTTP/1.1 413"), "got: {}", resp);
+        assert!(resp.contains("payload_too_large"));
+        assert!(resp.contains("Connection: close"));
+
+        // Strict framing rejections -> 400 Bad Request
+        for (label, bad_req) in [
+            (
+                "duplicate Content-Length",
+                format!(
+                    "POST /api/v1/sync/push HTTP/1.1\r\nHost: {}\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{{}}",
+                    addr
+                ),
+            ),
+            (
+                "non-integer Content-Length",
+                format!(
+                    "POST /api/v1/sync/push HTTP/1.1\r\nHost: {}\r\nContent-Length: +5\r\n\r\nhello",
+                    addr
+                ),
+            ),
+            (
+                "CL + TE smuggling",
+                format!(
+                    "POST /api/v1/sync/push HTTP/1.1\r\nHost: {}\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                    addr
+                ),
+            ),
+            (
+                "unsupported TE",
+                format!(
+                    "POST /api/v1/sync/push HTTP/1.1\r\nHost: {}\r\nTransfer-Encoding: gzip\r\n\r\n",
+                    addr
+                ),
+            ),
+        ] {
+            let r = send_raw(addr, bad_req.as_bytes());
+            assert!(r.starts_with("HTTP/1.1 400"), "{}: got {}", label, r);
+            assert!(r.contains("Connection: close"), "{}: missing Connection: close", label);
+        }
+
+        // Valid chunked POST works cleanly.
+        let chunk_payload = r#"{"deviceId":"chunk-dev","resetEpoch":0,"events":[]}"#;
+        let chunk_req = format!(
+            "POST /api/v1/sync/push HTTP/1.1\r\nHost: {}\r\nAuthorization: {}\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+            addr,
+            auth,
+            chunk_payload.len(),
+            chunk_payload
+        );
+        let chunk_resp = send_raw(addr, chunk_req.as_bytes());
+        assert!(chunk_resp.starts_with("HTTP/1.1 200"), "got: {}", chunk_resp);
+
+        // Oversized header -> 431
+        let huge_hdr = format!(
+            "GET /api/v1/health HTTP/1.1\r\nHost: {}\r\nX-Pad: {}\r\n\r\n",
+            addr,
+            "a".repeat(mini_http::MAX_HEADER_BYTES + 128)
+        );
+        let hdr_resp = send_raw(addr, huge_hdr.as_bytes());
+        assert!(hdr_resp.starts_with("HTTP/1.1 431"), "got: {}", hdr_resp);
+
+        // u64::MAX resetEpoch -> 400 invalid_reset_epoch
+        let overflow_payload = serde_json::to_vec(&json!({
+            "deviceId": "dev-ovf",
+            "resetEpoch": u64::MAX,
+            "events": []
+        }))
+        .unwrap();
+        let (st, body) = send_http(
+            addr,
+            "POST",
+            "/api/v1/sync/push",
+            &[("Authorization", &auth)],
+            &overflow_payload,
+        );
+        assert_eq!(st, 400);
+        assert_eq!(body["error"], "invalid_reset_epoch");
+    }
+
+    #[test]
+    fn rejects_empty_origin_and_duplicate_authorization_headers() {
+        let srv = spawn_test_server();
+        let addr = srv.handle.addr();
+        let auth = auth_header(&srv.token);
+
+        // Empty Origin header must still return 403 forbidden_origin.
+        let (st, body) = send_http(addr, "GET", "/api/v1/health", &[("Origin", "")], &[]);
+        assert_eq!(st, 403);
+        assert_eq!(body["error"], "forbidden_origin");
+
+        // Duplicate Authorization header (even with valid token included) must return 401 on protected routes.
+        let (st, body) = send_http(
+            addr,
+            "GET",
+            "/api/v1/devices",
+            &[("Authorization", &auth), ("Authorization", "Bearer extra")],
+            &[],
+        );
+        assert_eq!(st, 401);
+        assert_eq!(body["error"], "unauthorized");
+
+        // Duplicate valid Authorization headers also rejected.
+        let (st, _) = send_http(
+            addr,
+            "GET",
+            "/api/v1/devices",
+            &[("Authorization", &auth), ("Authorization", &auth)],
+            &[],
+        );
+        assert_eq!(st, 401);
+
+        // On health, duplicate Authorization headers report authenticated=false.
+        let (st, body) = send_http(
+            addr,
+            "GET",
+            "/api/v1/health",
+            &[("Authorization", &auth), ("Authorization", &auth)],
+            &[],
+        );
+        assert_eq!(st, 200);
+        assert_eq!(body["authenticated"], false);
+    }
+
+    #[test]
+    fn slowloris_connections_timeout_without_wedging_workers() {
+        let srv = spawn_test_server();
+        let addr = srv.handle.addr();
+
+        // Occupy all 4 workers with stalled incomplete HTTP requests.
+        let mut stalled = Vec::new();
+        for _ in 0..HTTP_WORKER_THREADS {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+                .unwrap();
+            s.flush().unwrap();
+            stalled.push(s);
+        }
+
+        // Queue a legitimate request on a background thread; once workers time out at ~5s, it succeeds.
+        let started = Instant::now();
+        let worker = thread::spawn(move || send_http(addr, "GET", "/api/v1/health", &[], &[]));
+        let (st, body) = worker.join().unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(st, 200);
+        assert_eq!(body["ok"], true);
+        assert!(
+            elapsed >= Duration::from_secs(4) && elapsed < Duration::from_secs(12),
+            "expected timeout recovery around 5s, got {:?}",
+            elapsed
+        );
+        drop(stalled);
+    }
+
+    #[test]
+    fn auth_rate_limiter_eviction_prefers_non_limited_ips() {
+        let limiter = AuthRateLimiter::new();
+        let limited_ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        for _ in 0..AUTH_FAIL_LIMIT {
+            let _ = limiter.record_failure(limited_ip);
+        }
+        assert!(limiter.is_limited(limited_ip).is_some());
+
+        // Fill table up to capacity with single-failure (non-limited) IPs and trigger eviction.
+        for idx in 2..=(AUTH_MAX_TRACKED_IPS + 20) {
+            let a = ((idx >> 8) & 0xff) as u8;
+            let b = (idx & 0xff) as u8;
+            let ip = IpAddr::V4(Ipv4Addr::new(10, 1, a, b));
+            let _ = limiter.record_failure(ip);
+        }
+
+        // Actively rate-limited IP must NOT have been evicted by single-shot spam.
+        assert!(
+            limiter.is_limited(limited_ip).is_some(),
+            "eviction must prefer non-limited IPs over actively limited IPs"
+        );
     }
 }

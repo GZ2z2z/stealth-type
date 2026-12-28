@@ -1,13 +1,16 @@
 use std::process::ExitCode;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use stealth_type_server::db::SyncDb;
 use stealth_type_server::http::{start_server, ServerHandle, SERVER_VERSION};
 use stealth_type_server::{load_or_create_token, CliAction, DailyLogger, ServerConfig};
 
 static SHUTDOWN_HANDLE: OnceLock<Arc<ServerHandle>> = OnceLock::new();
+static SHUTDOWN_DONE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
 
 #[cfg(windows)]
 fn install_signal_handler() {
+    use std::time::Duration;
+
     extern "system" {
         fn SetConsoleCtrlHandler(
             handler: Option<unsafe extern "system" fn(u32) -> i32>,
@@ -18,6 +21,12 @@ fn install_signal_handler() {
     unsafe extern "system" fn on_ctrl(_ctrl_type: u32) -> i32 {
         if let Some(handle) = SHUTDOWN_HANDLE.get() {
             handle.signal_stop();
+            if let Some((lock, cvar)) = SHUTDOWN_DONE.get() {
+                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if !*guard {
+                    let _ = cvar.wait_timeout_while(guard, Duration::from_secs(4), |done| !*done);
+                }
+            }
             return 1;
         }
         0
@@ -79,8 +88,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let shutdown_done = SHUTDOWN_DONE.get_or_init(|| (Mutex::new(false), Condvar::new()));
     let _ = SHUTDOWN_HANDLE.set(Arc::clone(&handle));
     install_signal_handler();
+
+    if !handle.addr().ip().is_loopback() {
+        logger.warn(&format!(
+            "binding plaintext HTTP to non-loopback address {}; prefer loopback behind an SSH tunnel",
+            handle.addr()
+        ));
+    }
 
     // Never log the raw token value to rotating logs; only record its source/file path.
     let token_notice = match &token.token_file_path {
@@ -104,5 +121,9 @@ fn main() -> ExitCode {
         logger.warn(&format!("shutdown wal checkpoint failed: {}", err));
     }
     logger.info("stealth-type-server stopped cleanly");
+    let (lock, cvar) = shutdown_done;
+    let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *done = true;
+    cvar.notify_all();
     ExitCode::SUCCESS
 }

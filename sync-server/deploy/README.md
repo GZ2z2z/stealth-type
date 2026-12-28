@@ -1,6 +1,6 @@
 # StealthType Remote Sync Server（Windows 原生 + SSH 隧道部署指南）
 
-`stealth-type-server` 是 StealthType 的独立多设备云同步服务端（v0.6.2）：
+`stealth-type-server` 是 StealthType 的独立多设备云同步服务端（v1.4.1）：
 
 - **单文件原生二进制**：Rust + 内嵌 SQLite（WAL 模式），无运行时依赖，资源占用极低。
 - **完全隔离**：默认部署在 `C:\StealthTypeServer\{bin,data,logs}`，使用独立的 `cloud-sync.db` 与按天滚动日志 `server-YYYY-MM-DD.log`，不干扰服务器上的其他服务。
@@ -83,9 +83,11 @@ ssh-keygen -t ed25519
 # 或 %USERPROFILE%\.ssh\authorized_keys（普通用户）
 ```
 
-### 第二步：启动自动重连 SSH 隧道
+### 第二步：建立 SSH 隧道（桌面端内置或脚本）
 
-在两台 Windows PC 上分别运行 `start-ssh-tunnel.ps1`：
+> **推荐**：StealthType 桌面端（v1.4.1+）的「设置 / 云同步」已**内置 SSH 加密隧道**选项（自动随应用管理生命周期与清理进程），无需长期手动打开命令行窗口。
+
+如需使用外部独立隧道脚本，在两台 Windows PC 上分别运行 `start-ssh-tunnel.ps1`：
 
 ```powershell
 cd C:\src\stealth-type\sync-server\deploy
@@ -129,8 +131,21 @@ Start-ScheduledTask -TaskName StealthTypeSyncServer
 # 查看今日独立日志
 Get-Content "C:\StealthTypeServer\logs\server-$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 50 -Wait
 
-# 备份前请停止服务，并确认数据库已完成 WAL 检查点。运行中请用 SQLite 在线备份。
-Copy-Item C:\StealthTypeServer\data\cloud-sync.db C:\StealthTypeServer\data\cloud-sync-backup.db
+# 方案 A（推荐）：运行中执行 SQLite 在线热备份（自动包含已提交的 WAL 数据）
+sqlite3 C:\StealthTypeServer\data\cloud-sync.db ".backup 'C:\StealthTypeServer\data\cloud-sync-backup.db'"
+
+# 方案 B：停服后同时备份主库与全部 WAL 关联文件（切勿只复制 cloud-sync.db，否则可能丢失 -wal 中未 checkpoint 的数据）
+Stop-ScheduledTask -TaskName StealthTypeSyncServer
+Wait-Process -Name 'stealth-type-server' -Timeout 10 -ErrorAction SilentlyContinue
+$backupDir = "C:\StealthTypeServer\backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+foreach ($f in @('cloud-sync.db', 'cloud-sync.db-wal', 'cloud-sync.db-shm')) {
+    $src = Join-Path 'C:\StealthTypeServer\data' $f
+    if (Test-Path -LiteralPath $src) {
+        Copy-Item -LiteralPath $src -Destination (Join-Path $backupDir $f) -Force
+    }
+}
+Start-ScheduledTask -TaskName StealthTypeSyncServer
 
 # 卸载计划任务（默认保留 data 与 logs 目录）
 .\install-windows-service.ps1 -Uninstall

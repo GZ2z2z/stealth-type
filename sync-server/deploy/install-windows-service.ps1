@@ -54,20 +54,47 @@ function Stop-ExistingService {
 
     $normalizedTarget = $TargetExePath.ToLowerInvariant()
     Get-Process -Name 'stealth-type-server' -ErrorAction SilentlyContinue | ForEach-Object {
+        $proc = $_
         try {
-            $procPath = $_.Path
+            $procPath = $proc.Path
             if ($procPath -and $procPath.ToLowerInvariant() -eq $normalizedTarget) {
-                Write-Host "      结束旧进程 PID=$($_.Id) ..."
-                Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+                Write-Host "      结束旧进程 PID=$($proc.Id) ..."
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                Wait-Process -Id $proc.Id -Timeout 10 -ErrorAction SilentlyContinue
             }
         } catch {
             # Ignore inaccessible processes
         }
     }
-    Start-Sleep -Milliseconds 500
 }
 
 Assert-Administrator
+
+if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+    throw 'InstallDir 不能为空。'
+}
+$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
+if ($InstallDir.Length -gt 3) {
+    $InstallDir = $InstallDir.TrimEnd('\', '/')
+}
+
+$bindMatch = [regex]::Match($Bind, '^(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:]+\]|localhost):(\d{1,5})$')
+if (-not $bindMatch.Success) {
+    throw "无效的监听地址 '$Bind'。格式须为 <IPv4|[IPv6]|localhost>:<端口>。"
+}
+$bindHost = $bindMatch.Groups[1].Value
+$bindPort = [int]$bindMatch.Groups[2].Value
+if ($bindPort -lt 1 -or $bindPort -gt 65535) {
+    throw "无效的监听端口 '$bindPort'，有效范围为 1..65535。"
+}
+if ($bindHost -match '^\d{1,3}(?:\.\d{1,3}){3}$') {
+    foreach ($octet in $bindHost.Split('.')) {
+        if ([int]$octet -gt 255) {
+            throw "无效的 IPv4 地址 '$bindHost'。"
+        }
+    }
+}
+$probeHost = if ($bindHost -eq '0.0.0.0' -or $bindHost -eq '[::]') { '127.0.0.1' } else { $bindHost }
 
 $binDir = Join-Path $InstallDir 'bin'
 $dataDir = Join-Path $InstallDir 'data'
@@ -110,10 +137,15 @@ if ([string]::IsNullOrWhiteSpace($SourceExe) -or -not (Test-Path -LiteralPath $S
 
 Stop-ExistingService -Name $TaskName -TargetExePath $targetExe
 
-Write-Host "[2/5] 创建独立目录结构: $InstallDir\{bin,data,logs}"
+Write-Host "[2/5] 创建独立目录结构并限制 ACL: $InstallDir\{bin,data,logs}"
+New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 New-Item -ItemType Directory -Path $binDir -Force | Out-Null
 New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+icacls $InstallDir /inheritance:r /grant:r "NT AUTHORITY\SYSTEM:(OI)(CI)F" "BUILTIN\Administrators:(OI)(CI)F" | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "设置目录访问权限 (icacls) 失败，退出码: $LASTEXITCODE"
+}
 
 $resolvedSource = (Resolve-Path -LiteralPath $SourceExe).Path
 if ($resolvedSource.ToLowerInvariant() -ne $targetExe.ToLowerInvariant()) {
@@ -123,15 +155,25 @@ if ($resolvedSource.ToLowerInvariant() -ne $targetExe.ToLowerInvariant()) {
     Write-Host "[3/5] 二进制已在目标位置: $targetExe"
 }
 
+$effectiveToken = ''
 if (-not [string]::IsNullOrWhiteSpace($Token)) {
+    Write-Warning '不建议在命令行参数中直接传入明文 -Token（可能被进程列表或历史记录保留）；建议改用环境变量 STEALTH_SYNC_TOKEN。'
+    $effectiveToken = $Token.Trim()
+} elseif (-not [string]::IsNullOrWhiteSpace($env:STEALTH_SYNC_TOKEN)) {
+    $effectiveToken = $env:STEALTH_SYNC_TOKEN.Trim()
+}
+
+if (-not [string]::IsNullOrWhiteSpace($effectiveToken)) {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($tokenFile, ($Token.Trim() + "`n"), $utf8NoBom)
-    Write-Host "      已将自定义 Token 写入 $tokenFile"
+    $tokenTmp = "$tokenFile.tmp"
+    [System.IO.File]::WriteAllText($tokenTmp, ($effectiveToken + "`n"), $utf8NoBom)
+    Move-Item -LiteralPath $tokenTmp -Destination $tokenFile -Force
+    Write-Host "      已将自定义 Token 原子写入 $tokenFile"
 }
 
 Write-Host "[4/5] 注册 Windows 计划任务: $TaskName"
-$arguments = "--bind $Bind --data-dir `"$dataDir`" --log-dir `"$logDir`""
-$action = New-ScheduledTaskAction -Execute $targetExe -Argument $arguments -WorkingDirectory $InstallDir
+$arguments = "--bind `"$Bind`" --data-dir `"$dataDir`" --log-dir `"$logDir`""
+$action = New-ScheduledTaskAction -Execute "`"$targetExe`"" -Argument $arguments -WorkingDirectory $InstallDir
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet `
@@ -155,7 +197,7 @@ Register-ScheduledTask `
 Write-Host "[5/5] 启动服务并执行健康检查 ..."
 Start-ScheduledTask -TaskName $TaskName
 
-$healthUrl = "http://$Bind/api/v1/health"
+$healthUrl = "http://${probeHost}:${bindPort}/api/v1/health"
 $healthy = $false
 $healthResp = $null
 for ($attempt = 0; $attempt -lt 15; $attempt++) {
