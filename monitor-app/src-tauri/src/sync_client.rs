@@ -511,34 +511,81 @@ pub fn test_sync_connection(server_url: &str, token: &str) -> Result<SyncTestRes
     }
 }
 
+fn read_outbox_batch_bounded(
+    db: &AppDb,
+    after_seq: i64,
+    upper_seq: i64,
+    min_epoch: u64,
+    limit: usize,
+) -> Result<(Vec<(i64, Value)>, bool), String> {
+    let fetch_limit = (limit as i64).saturating_add(1);
+    let mut raw_rows: Vec<(i64, String)> = Vec::with_capacity(limit.min(PUSH_BATCH_LIMIT));
+    {
+        let conn = db.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT seq, payload_json
+                 FROM sync_outbox
+                 WHERE seq > ?1 AND seq <= ?2 AND epoch >= ?3
+                 ORDER BY seq ASC
+                 LIMIT ?4",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(
+                params![after_seq, upper_seq, min_epoch as i64, fetch_limit],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            raw_rows.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+    // Parse JSON outside the SQLite connection lock so foreground typing/reads are not blocked.
+    let has_more = raw_rows.len() > limit;
+    if has_more {
+        raw_rows.truncate(limit);
+    }
+    let mut out = Vec::with_capacity(raw_rows.len());
+    for (seq, raw) in raw_rows {
+        let val = serde_json::from_str::<Value>(&raw)
+            .map_err(|_| format!("同步队列记录 #{} JSON 解析失败", seq))?;
+        let Some(obj) = val.as_object() else {
+            return Err(format!("同步队列记录 #{} 格式无效（非 JSON 对象）", seq));
+        };
+        let valid_id = obj
+            .get("id")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty());
+        let valid_type = obj
+            .get("type")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty());
+        if !valid_id || !valid_type {
+            return Err(format!("同步队列记录 #{} 缺少有效的 id 或 type 字段", seq));
+        }
+        if let Some(ev_epoch) = obj.get("epoch").and_then(|v| v.as_u64()) {
+            if ev_epoch < min_epoch {
+                return Err(format!(
+                    "同步队列记录 #{} 历史代际过旧（epoch={} < {}）",
+                    seq, ev_epoch, min_epoch
+                ));
+            }
+        }
+        out.push((seq, val));
+    }
+    Ok((out, has_more))
+}
+
+#[cfg(test)]
 fn read_outbox_batch(
     db: &AppDb,
     after_seq: i64,
     min_epoch: u64,
     limit: usize,
 ) -> Result<Vec<(i64, Value)>, String> {
-    let conn = db.lock_conn()?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT seq, payload_json
-             FROM sync_outbox
-             WHERE seq > ?1 AND epoch >= ?2
-             ORDER BY seq ASC
-             LIMIT ?3",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![after_seq, min_epoch as i64, limit as i64], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })
-        .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    for (seq, raw) in rows.flatten() {
-        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-            out.push((seq, val));
-        }
-    }
-    Ok(out)
+    let (batch, _) = read_outbox_batch_bounded(db, after_seq, i64::MAX, min_epoch, limit)?;
+    Ok(batch)
 }
 
 fn record_sync_failure(db: &AppDb, state: &str, err_msg: &str) -> Result<SyncStatus, String> {
@@ -850,18 +897,49 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
     let mut progression_merged = false;
     let mut epoch_realigned = false;
 
-    // 1. Push outbox batches + local progression state
+    // 1. Push outbox batches + local progression state.
+    // Freeze the upper seq visible to this run so concurrent inserts cannot prolong the loop,
+    // and look ahead by 1 row so exact multiples of PUSH_BATCH_LIMIT still attach progression.
     let push_url = format!("{}/api/v1/sync/push", base);
     let progression_snapshot = export_progression_sync_state(db)?;
+    let run_upper_seq: i64 = db
+        .lock_conn()?
+        .query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM sync_outbox WHERE epoch >= ?1",
+            params![local_epoch as i64],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     for batch_num in 0..MAX_PUSH_BATCHES_PER_RUN {
-        let batch = read_outbox_batch(db, last_pushed_seq, local_epoch, PUSH_BATCH_LIMIT)?;
+        let (batch, has_more) = match read_outbox_batch_bounded(
+            db,
+            last_pushed_seq,
+            run_upper_seq,
+            local_epoch,
+            PUSH_BATCH_LIMIT,
+        ) {
+            Ok(res) => res,
+            Err(msg) => {
+                let status = record_sync_failure(db, "error", &msg)?;
+                return Ok(SyncRunResult {
+                    ok: false,
+                    pushed: total_pushed,
+                    pulled: 0,
+                    duplicates: total_duplicates,
+                    progression_merged: false,
+                    reset_epoch: local_epoch,
+                    status,
+                    message: msg,
+                });
+            }
+        };
         if batch.is_empty() && batch_num > 0 {
             break;
         }
         let max_seq = batch.last().map(|(seq, _)| *seq);
         let events: Vec<Value> = batch.into_iter().map(|(_, v)| v).collect();
         let sent_len = events.len();
-        let is_last_batch = sent_len < PUSH_BATCH_LIMIT || batch_num + 1 == MAX_PUSH_BATCHES_PER_RUN;
+        let is_last_batch = !has_more || batch_num + 1 == MAX_PUSH_BATCHES_PER_RUN;
 
         let payload = PushRequest {
             device_id: &config.device_id,
@@ -887,6 +965,24 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                 let parsed: PushResponse = ok_resp
                     .into_json()
                     .map_err(|e| format!("解析同步推送响应失败: {}", e))?;
+                let acked = parsed.accepted.checked_add(parsed.duplicates);
+                if acked != Some(sent_len) {
+                    let msg = format!(
+                        "同步推送确认数量异常（发送 {} 条，服务端确认 accepted={} + duplicates={}），本地待发队列已保留以便重试",
+                        sent_len, parsed.accepted, parsed.duplicates
+                    );
+                    let status = record_sync_failure(db, "error", &msg)?;
+                    return Ok(SyncRunResult {
+                        ok: false,
+                        pushed: total_pushed,
+                        pulled: 0,
+                        duplicates: total_duplicates,
+                        progression_merged: false,
+                        reset_epoch: local_epoch,
+                        status,
+                        message: msg,
+                    });
+                }
                 total_pushed += parsed.accepted;
                 total_duplicates += parsed.duplicates;
                 if parsed.reset_epoch > local_epoch {
@@ -912,7 +1008,7 @@ pub fn sync_now(db: &AppDb, data_dir: &Path) -> Result<SyncRunResult, String> {
                     .map_err(|e| e.to_string())?;
                     tx.commit().map_err(|e| e.to_string())?;
                 }
-                if sent_len < PUSH_BATCH_LIMIT {
+                if !has_more {
                     break;
                 }
             }
@@ -1795,6 +1891,419 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining, 0);
+
+        // Exact batch boundary regression: 2,000 events must still send progression on batch 0.
+        prog_flags.lock().unwrap().clear();
+        {
+            let conn = db2.lock_conn().unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            for n in 0..PUSH_BATCH_LIMIT {
+                let id = format!("eb-{}", n);
+                let payload = json!({
+                    "id": id, "ts": 1700000000000i64, "sessionId": "s-eb",
+                    "epoch": 0, "type": "keystroke"
+                })
+                .to_string();
+                tx.execute(
+                    "INSERT INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                     VALUES (?1, 0, ?2, 1700000000000)",
+                    params![id, payload],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let res_exact = sync_now(&db2, &dir).unwrap();
+        assert!(res_exact.ok);
+        assert_eq!(res_exact.pushed, PUSH_BATCH_LIMIT);
+        assert_eq!(*prog_flags.lock().unwrap(), vec![true]);
+        let remaining_exact: i64 = db2
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining_exact, 0);
+
+        // Exact 2x batch boundary regression: 4,000 events must send progression only on batch 1.
+        prog_flags.lock().unwrap().clear();
+        {
+            let conn = db2.lock_conn().unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            for n in 0..(PUSH_BATCH_LIMIT * 2) {
+                let id = format!("eb4k-{}", n);
+                let payload = json!({
+                    "id": id, "ts": 1700000000000i64, "sessionId": "s-eb4k",
+                    "epoch": 0, "type": "keystroke"
+                })
+                .to_string();
+                tx.execute(
+                    "INSERT INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                     VALUES (?1, 0, ?2, 1700000000000)",
+                    params![id, payload],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let res_4k = sync_now(&db2, &dir).unwrap();
+        assert!(res_4k.ok);
+        assert_eq!(res_4k.pushed, PUSH_BATCH_LIMIT * 2);
+        assert_eq!(*prog_flags.lock().unwrap(), vec![false, true]);
+        let remaining_4k: i64 = db2
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining_4k, 0);
+
+        stop.store(true, Ordering::SeqCst);
+        server.unblock();
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_push_rejects_partial_or_anomalous_ack_and_retries_cleanly() {
+        use std::sync::atomic::AtomicUsize;
+
+        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
+        let port = server.server_addr().to_ip().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let attempt = Arc::new(AtomicUsize::new(0));
+
+        let server_bg = server.clone();
+        let stop_bg = stop.clone();
+        let attempt_bg = attempt.clone();
+        let handle = thread::spawn(move || {
+            while !stop_bg.load(Ordering::SeqCst) {
+                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Some(r)) => r,
+                    Ok(None) => continue,
+                    Err(_) => break,
+                };
+                let url = req.url().to_string();
+                if req.method() == &Method::Post && url == "/api/v1/sync/push" {
+                    let mut raw = String::new();
+                    req.as_reader().read_to_string(&mut raw).unwrap();
+                    let v: Value = serde_json::from_str(&raw).unwrap();
+                    let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
+                    let turn = attempt_bg.fetch_add(1, Ordering::SeqCst);
+                    let (accepted, duplicates) = match turn {
+                        // Turn 0: partial ack (server skipped 2 of 5 events)
+                        0 => (cnt.saturating_sub(2), 0),
+                        // Turn 1: anomalous over-ack (accepted + duplicates > sent_len)
+                        1 => (cnt, 1),
+                        // Turn 2: retry succeeds with 3 duplicates + 2 newly accepted
+                        _ => (2, cnt.saturating_sub(2)),
+                    };
+                    let body = json!({
+                        "ok": true,
+                        "accepted": accepted,
+                        "duplicates": duplicates,
+                        "serverSeq": cnt,
+                        "resetEpoch": 0,
+                        "devices": []
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
+                    let body = json!({
+                        "ok": true, "events": [], "nextSeq": 0, "hasMore": false,
+                        "resetEpoch": 0, "progression": null, "devices": []
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                } else {
+                    let body = json!({
+                        "ok": true, "version": "1.4.0", "authenticated": true,
+                        "totalEvents": 5, "devicesCount": 1
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                }
+            }
+        });
+
+        let dir = temp_dir("partial-ack");
+        let db = AppDb::open_memory().unwrap();
+        update_sync_config(
+            &db,
+            SyncConfig {
+                enabled: true,
+                server_url: format!("http://127.0.0.1:{}", port),
+                token: "tok".to_string(),
+                device_id: "pc-ack".to_string(),
+                device_name: "Ack-PC".to_string(),
+                auto_sync_on_complete: true,
+                auto_sync_on_startup: true,
+            },
+        )
+        .unwrap();
+        {
+            let conn = db.lock_conn().unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            for n in 0..5i64 {
+                let id = format!("pa-{}", n);
+                let payload = json!({
+                    "id": id, "ts": 1700000000000i64 + n, "sessionId": "s-pa",
+                    "epoch": 0, "type": "keystroke"
+                })
+                .to_string();
+                tx.execute(
+                    "INSERT INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                     VALUES (?1, 0, ?2, 1700000000000)",
+                    params![id, payload],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        // Partial ack must fail clearly without advancing cursor or deleting outbox rows.
+        let r1 = sync_now(&db, &dir).unwrap();
+        assert!(!r1.ok);
+        assert_eq!(r1.pushed, 0);
+        assert_eq!(r1.duplicates, 0);
+        assert_eq!(r1.status.state, "error");
+        assert_eq!(r1.status.last_pushed_seq, 0);
+        assert_eq!(r1.status.pending_outbox, 5);
+        assert!(r1.message.contains("确认数量异常"));
+        assert_eq!(db.get_meta("sync_last_pushed_seq").unwrap(), None);
+
+        // Anomalous over-ack must also fail without advancing cursor or deleting outbox rows.
+        let r2 = sync_now(&db, &dir).unwrap();
+        assert!(!r2.ok);
+        assert_eq!(r2.status.state, "error");
+        assert_eq!(r2.status.last_pushed_seq, 0);
+        assert_eq!(r2.status.pending_outbox, 5);
+
+        // Retry with complete ack (2 accepted + 3 duplicates == 5 sent) succeeds and drains outbox.
+        let r3 = sync_now(&db, &dir).unwrap();
+        assert!(r3.ok);
+        assert_eq!(r3.pushed, 2);
+        assert_eq!(r3.duplicates, 3);
+        assert_eq!(r3.status.state, "synced");
+        assert_eq!(r3.status.pending_outbox, 0);
+        assert!(r3.status.last_pushed_seq >= 5);
+        let remaining: i64 = db
+            .lock_conn()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0);
+        assert_eq!(attempt.load(Ordering::SeqCst), 3);
+
+        stop.store(true, Ordering::SeqCst);
+        server.unblock();
+        let _ = handle.join();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_now_records_error_on_corrupt_or_malformed_outbox_without_advancing_cursor() {
+        let dir = temp_dir("corrupt-outbox");
+        let db = AppDb::open_memory().unwrap();
+        update_sync_config(
+            &db,
+            SyncConfig {
+                enabled: true,
+                server_url: "http://127.0.0.1:1".to_string(),
+                token: "tok".to_string(),
+                device_id: "pc-bad".to_string(),
+                device_name: "Bad-PC".to_string(),
+                auto_sync_on_complete: true,
+                auto_sync_on_startup: true,
+            },
+        )
+        .unwrap();
+
+        // 1. Corrupt JSON must return Ok(ok=false), persist error status, keep outbox, and not leak raw text.
+        db.lock_conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                 VALUES ('bad-json', 0, '{broken-secret-text', 1700000000000)",
+                [],
+            )
+            .unwrap();
+        let r_corrupt = sync_now(&db, &dir).unwrap();
+        assert!(!r_corrupt.ok);
+        assert_eq!(r_corrupt.status.state, "error");
+        assert_eq!(r_corrupt.status.last_pushed_seq, 0);
+        assert_eq!(r_corrupt.status.pending_outbox, 1);
+        assert!(r_corrupt.message.contains("#1"));
+        assert!(!r_corrupt.message.contains("broken-secret-text"));
+        assert_eq!(db.get_meta("sync_state").unwrap().as_deref(), Some("error"));
+        assert_eq!(db.get_meta("sync_last_pushed_seq").unwrap(), None);
+
+        // 2. Valid JSON missing required `type` field must fail before HTTP push instead of wedging on partial ack.
+        db.lock_conn()
+            .unwrap()
+            .execute("DELETE FROM sync_outbox", [])
+            .unwrap();
+        db.lock_conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                 VALUES ('missing-type', 0, '{\"id\":\"missing-type\",\"epoch\":0}', 1700000000000)",
+                [],
+            )
+            .unwrap();
+        let r_malformed = sync_now(&db, &dir).unwrap();
+        assert!(!r_malformed.ok);
+        assert_eq!(r_malformed.status.state, "error");
+        assert_eq!(r_malformed.status.last_pushed_seq, 0);
+        assert_eq!(r_malformed.status.pending_outbox, 1);
+        assert!(r_malformed.message.contains("id 或 type"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_pull_merges_repeated_progression_across_pages_after_local_change() {
+        let seed_db = AppDb::open_memory().unwrap();
+        claim_daily_checkin(&seed_db).unwrap();
+        seed_db
+            .lock_conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO claimed_rewards (claim_key, kind, xp_awarded, coins_awarded, claimed_at)
+                 VALUES ('test:multi-page:1', 'achievement', 120, 40, 1700000001000)",
+                [],
+            )
+            .unwrap();
+        let remote_prog = export_progression_sync_state(&seed_db).unwrap();
+
+        let dir = temp_dir("pull-repeat-prog");
+        let db = Arc::new(AppDb::open_memory().unwrap());
+
+        let server = Arc::new(Server::http("127.0.0.1:0").unwrap());
+        let port = server.server_addr().to_ip().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_bg = server.clone();
+        let stop_bg = stop.clone();
+        let db_bg = db.clone();
+        let prog_bg = remote_prog;
+        let handle = thread::spawn(move || {
+            while !stop_bg.load(Ordering::SeqCst) {
+                let mut req = match server_bg.recv_timeout(Duration::from_millis(100)) {
+                    Ok(Some(r)) => r,
+                    Ok(None) => continue,
+                    Err(_) => break,
+                };
+                let url = req.url().to_string();
+                if req.method() == &Method::Post && url == "/api/v1/sync/push" {
+                    let mut raw = String::new();
+                    req.as_reader().read_to_string(&mut raw).unwrap();
+                    let v: Value = serde_json::from_str(&raw).unwrap();
+                    let cnt = v["events"].as_array().map(|a| a.len()).unwrap_or(0);
+                    let body = json!({
+                        "ok": true, "accepted": cnt, "duplicates": 0,
+                        "serverSeq": cnt, "resetEpoch": 0, "devices": []
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                } else if req.method() == &Method::Get && url.starts_with("/api/v1/sync/pull") {
+                    let since: i64 = url
+                        .split("since=")
+                        .nth(1)
+                        .and_then(|s| s.split('&').next())
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    if since == 0 {
+                        let body = json!({
+                            "ok": true,
+                            "events": [{
+                                "id": "pull-p1", "ts": 1700000001000i64, "sessionId": "s-pull",
+                                "epoch": 0, "type": "keystroke", "bankId": "num-pure", "lineId": "l-p",
+                                "idx": 0, "expected": "1", "actual": "1", "correct": true,
+                                "wasCorrected": false, "finger": "左1", "shiftFinger": null,
+                                "possibleShiftMiss": false, "latencyMs": 100
+                            }],
+                            "nextSeq": 1,
+                            "hasMore": true,
+                            "resetEpoch": 0,
+                            "progression": prog_bg,
+                            "devices": []
+                        })
+                        .to_string();
+                        let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                    } else {
+                        // Simulate a concurrent local progression mutation between page 1 and page 2
+                        // while page 2 carries the exact same remote progression JSON as page 1.
+                        {
+                            let conn = db_bg.lock_conn().unwrap();
+                            conn.execute(
+                                "DELETE FROM claimed_rewards WHERE claim_key = 'test:multi-page:1'",
+                                [],
+                            )
+                            .unwrap();
+                        }
+                        let body = json!({
+                            "ok": true,
+                            "events": [{
+                                "id": "pull-p2", "ts": 1700000002000i64, "sessionId": "s-pull",
+                                "epoch": 0, "type": "keystroke", "bankId": "num-pure", "lineId": "l-p",
+                                "idx": 1, "expected": "2", "actual": "2", "correct": true,
+                                "wasCorrected": false, "finger": "左2", "shiftFinger": null,
+                                "possibleShiftMiss": false, "latencyMs": 110
+                            }],
+                            "nextSeq": 2,
+                            "hasMore": false,
+                            "resetEpoch": 0,
+                            "progression": prog_bg,
+                            "devices": []
+                        })
+                        .to_string();
+                        let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                    }
+                } else {
+                    let body = json!({
+                        "ok": true, "version": "1.4.0", "authenticated": true,
+                        "totalEvents": 2, "devicesCount": 1
+                    })
+                    .to_string();
+                    let _ = req.respond(Response::from_string(body).with_status_code(StatusCode(200)));
+                }
+            }
+        });
+
+        update_sync_config(
+            &db,
+            SyncConfig {
+                enabled: true,
+                server_url: format!("http://127.0.0.1:{}", port),
+                token: "tok".to_string(),
+                device_id: "pc-pull".to_string(),
+                device_name: "Pull-PC".to_string(),
+                auto_sync_on_complete: true,
+                auto_sync_on_startup: true,
+            },
+        )
+        .unwrap();
+
+        let res = sync_now(&db, &dir).unwrap();
+        assert!(res.ok);
+        assert_eq!(res.pulled, 2);
+        assert!(res.progression_merged);
+        {
+            let conn = db.lock_conn().unwrap();
+            let ks: i64 = conn
+                .query_row("SELECT COUNT(*) FROM keystrokes", [], |r| r.get(0))
+                .unwrap();
+            let claim_cnt: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM claimed_rewards WHERE claim_key = 'test:multi-page:1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(ks, 2);
+            assert_eq!(
+                claim_cnt, 1,
+                "page 2 must re-merge repeated remote progression instead of skipping without local version check"
+            );
+        }
 
         stop.store(true, Ordering::SeqCst);
         server.unblock();

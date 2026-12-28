@@ -17,11 +17,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+fn diag_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("STEALTH_TYPE_DIAG")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    })
+}
+
+fn diag_log(label: &str, started: Instant) {
+    if diag_enabled() {
+        eprintln!(
+            "[StealthType:diag] {}={:.2}ms",
+            label,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+}
 
 pub struct AppState {
     pub db: Arc<AppDb>,
@@ -71,9 +90,14 @@ async fn get_overview(
     range_days: u32,
 ) -> Result<stats::OverviewStats, String> {
     let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || stats::get_overview(&db, range_days))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let t0 = Instant::now();
+        let res = stats::get_overview(&db, range_days);
+        diag_log("get_overview", t0);
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -82,17 +106,27 @@ async fn get_finger_key_stats(
     range_days: Option<u32>,
 ) -> Result<stats::FingerKeyStats, String> {
     let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || stats::get_finger_key_stats(&db, range_days))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let t0 = Instant::now();
+        let res = stats::get_finger_key_stats(&db, range_days);
+        diag_log("get_finger_key_stats", t0);
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn get_wordbank_stats(state: State<'_, AppState>) -> Result<stats::WordbankOverview, String> {
     let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || stats::get_wordbank_stats(&db))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let t0 = Instant::now();
+        let res = stats::get_wordbank_stats(&db);
+        diag_log("get_wordbank_stats", t0);
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -105,7 +139,11 @@ async fn get_sessions(
 ) -> Result<Vec<stats::SessionSummaryRow>, String> {
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        stats::get_sessions(&db, limit, offset, source.as_deref(), bank_id.as_deref())
+        let t0 = Instant::now();
+        let res =
+            stats::get_sessions(&db, limit, offset, source.as_deref(), bank_id.as_deref());
+        diag_log("get_sessions", t0);
+        res
     })
     .await
     .map_err(|e| e.to_string())?
@@ -315,9 +353,14 @@ async fn get_progression(
     state: State<'_, AppState>,
 ) -> Result<progression::ProgressionOverview, String> {
     let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || progression::get_progression(&db))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let t0 = Instant::now();
+        let res = progression::get_progression(&db);
+        diag_log("get_progression", t0);
+        res
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -548,8 +591,11 @@ fn show_main_window(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let boot_start = Instant::now();
     let data_dir = get_data_dir();
+    let db_t0 = Instant::now();
     let db = Arc::new(AppDb::open_in_dir(&data_dir).expect("failed to open stats.db"));
+    diag_log("db_open", db_t0);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -613,7 +659,10 @@ pub fn run() {
 
             #[cfg(windows)]
             set_large_window_icon(&handle);
+            let show_t0 = Instant::now();
             show_main_window(&handle);
+            diag_log("window_show", show_t0);
+            diag_log("boot_to_show", boot_start);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

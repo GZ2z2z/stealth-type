@@ -431,47 +431,54 @@ impl SyncDb {
         let clamped_since = since.max(0);
         let fetch_limit = (limit as i64) + 1;
 
-        let conn = self.lock_conn()?;
-        let reset_epoch = read_reset_epoch(&conn)?;
-
-        let mut rows_out: Vec<(i64, Value)> = Vec::with_capacity(limit.min(5_000));
+        let mut raw_rows: Vec<(i64, String)> = Vec::with_capacity(limit.min(5_000));
         let mut has_more = false;
+        let reset_epoch: u64;
+        let progression: ProgressionSyncState;
+        let devices: Vec<DeviceInfo>;
         {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT seq, payload_json
-                     FROM sync_events
-                     WHERE epoch = ?1 AND seq > ?2
-                     ORDER BY seq ASC
-                     LIMIT ?3",
-                )
-                .map_err(|e| e.to_string())?;
-            let iter = stmt
-                .query_map(
-                    params![reset_epoch as i64, clamped_since, fetch_limit],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-                )
-                .map_err(|e| e.to_string())?;
+            let conn = self.lock_conn()?;
+            reset_epoch = read_reset_epoch(&conn)?;
+            {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT seq, payload_json
+                         FROM sync_events
+                         WHERE epoch = ?1 AND seq > ?2
+                         ORDER BY seq ASC
+                         LIMIT ?3",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let iter = stmt
+                    .query_map(
+                        params![reset_epoch as i64, clamped_since, fetch_limit],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                    )
+                    .map_err(|e| e.to_string())?;
 
-            for item in iter {
-                let (seq, raw) = item.map_err(|e| e.to_string())?;
-                if rows_out.len() == limit {
-                    has_more = true;
-                    break;
-                }
-                if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-                    rows_out.push((seq, val));
+                for item in iter {
+                    let pair = item.map_err(|e| e.to_string())?;
+                    if raw_rows.len() == limit {
+                        has_more = true;
+                        break;
+                    }
+                    raw_rows.push(pair);
                 }
             }
+            progression = read_progression(&conn)?;
+            devices = list_devices_on_conn(&conn)?;
         }
 
-        let next_seq = rows_out
-            .last()
-            .map(|(seq, _)| *seq)
-            .unwrap_or(clamped_since);
-        let events = rows_out.into_iter().map(|(_, v)| v).collect();
-        let progression = read_progression(&conn)?;
-        let devices = list_devices_on_conn(&conn)?;
+        // Parse JSON payloads outside the connection lock so concurrent pushes/pulls aren't stalled.
+        // Any corrupt row fails the pull before advancing next_seq so clients never skip lost events.
+        let mut next_seq = clamped_since;
+        let mut events: Vec<Value> = Vec::with_capacity(raw_rows.len());
+        for (seq, raw) in raw_rows {
+            let val = serde_json::from_str::<Value>(&raw)
+                .map_err(|_| format!("corrupt sync_events payload at seq {}", seq))?;
+            next_seq = seq;
+            events.push(val);
+        }
 
         Ok(PullResult {
             events,
@@ -851,5 +858,73 @@ mod tests {
         assert_eq!(pulled3.progression.growth_started_at, 7_000);
         assert_eq!(pulled3.progression.growth_coin_credit, 160);
         assert_eq!(pulled3.progression.unlocked_items.len(), 1);
+    }
+
+    #[test]
+    fn pull_sync_fails_on_corrupt_mid_batch_event_and_recovers_after_repair() {
+        let db = SyncDb::open_memory().unwrap();
+        let req = PushRequest {
+            device_id: "dev-corrupt".to_string(),
+            device_name: "PC-Corrupt".to_string(),
+            platform: "windows".to_string(),
+            app_version: "1.4.0".to_string(),
+            reset_epoch: 0,
+            events: vec![
+                sample_event("e-1", 0),
+                sample_event("e-2", 0),
+                sample_event("e-3", 0),
+            ],
+            progression: None,
+        };
+        assert!(matches!(
+            db.push_sync(&req, 1_000).unwrap(),
+            PushOutcome::Accepted(_)
+        ));
+
+        // Corrupt the middle row (seq = 2) directly in SQLite.
+        let secret_bad_payload = "{corrupt-secret-raw-payload";
+        {
+            let conn = db.lock_conn().unwrap();
+            let updated = conn
+                .execute(
+                    "UPDATE sync_events SET payload_json = ?1 WHERE seq = 2",
+                    params![secret_bad_payload],
+                )
+                .unwrap();
+            assert_eq!(updated, 1);
+        }
+
+        // Pull must fail with an explicit error referencing seq 2 without leaking raw payload text.
+        let err = db.pull_sync(0, 10).unwrap_err();
+        assert!(err.contains("seq 2"), "expected error to mention seq 2, got: {}", err);
+        assert!(
+            !err.contains("corrupt-secret-raw-payload"),
+            "error must not leak raw payload: {}",
+            err
+        );
+
+        // Repair the middle row and retry from the original cursor (since = 0).
+        let repaired_json = serde_json::to_string(&sample_event("e-2", 0)).unwrap();
+        {
+            let conn = db.lock_conn().unwrap();
+            let updated = conn
+                .execute(
+                    "UPDATE sync_events SET payload_json = ?1 WHERE seq = 2",
+                    params![repaired_json],
+                )
+                .unwrap();
+            assert_eq!(updated, 1);
+        }
+
+        let pulled = db.pull_sync(0, 10).unwrap();
+        assert_eq!(pulled.events.len(), 3);
+        let ids: Vec<&str> = pulled
+            .events
+            .iter()
+            .filter_map(|v| v.get("id").and_then(|x| x.as_str()))
+            .collect();
+        assert_eq!(ids, vec!["e-1", "e-2", "e-3"]);
+        assert_eq!(pulled.next_seq, 3);
+        assert!(!pulled.has_more);
     }
 }

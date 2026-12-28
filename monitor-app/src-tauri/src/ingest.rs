@@ -119,9 +119,89 @@ fn ingest_events_in_tx(
     queue_for_sync: bool,
     mut accepted_indices: Option<&mut Vec<usize>>,
 ) -> Result<usize, String> {
+    if raw_events.is_empty() {
+        return Ok(0);
+    }
     let mut inserted = 0usize;
     let now_ms = chrono::Utc::now().timestamp_millis();
     let should_enqueue = queue_for_sync && is_sync_enabled_in_tx(tx)?;
+
+    // Prepare statements once per transaction instead of re-compiling SQL for every event.
+    let mut stmt_session_start = tx
+        .prepare(
+            "INSERT INTO sessions (id, started_at, bank_id, bank_name, language_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                started_at = MIN(sessions.started_at, excluded.started_at),
+                bank_id = CASE WHEN sessions.bank_id = '' THEN excluded.bank_id ELSE sessions.bank_id END,
+                bank_name = CASE WHEN sessions.bank_name = '' THEN excluded.bank_name ELSE sessions.bank_name END,
+                language_id = CASE WHEN sessions.language_id = '' THEN excluded.language_id ELSE sessions.language_id END
+             WHERE excluded.started_at < sessions.started_at
+                OR (sessions.bank_id = '' AND excluded.bank_id != '')
+                OR (sessions.bank_name = '' AND excluded.bank_name != '')
+                OR (sessions.language_id = '' AND excluded.language_id != '')",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut stmt_keystroke = tx
+        .prepare(
+            "INSERT OR IGNORE INTO keystrokes (
+                id, session_id, ts, bank_id, line_id, idx, expected, actual,
+                correct, was_corrected, finger, shift_finger, possible_shift_miss,
+                latency_ms, bigram, same_finger, token_text
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut stmt_line_complete = tx
+        .prepare(
+            "INSERT OR IGNORE INTO lines (
+                id, session_id, ts, bank_id, prompt_text, target_text,
+                char_count, hanzi_count, total_keystrokes, error_count,
+                corrected_count, duration_ms, cpm, wpm, accuracy, keystroke_accuracy,
+                avg_error_lag, line_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut stmt_session_end = tx
+        .prepare(
+            "INSERT INTO sessions (
+                id, started_at, ended_at, duration_ms, bank_id, bank_name,
+                total_chars, total_keystrokes, error_count, corrected_count,
+                avg_cpm, avg_wpm, accuracy, keystroke_accuracy
+             ) VALUES (?1, ?2, ?3, ?4, '', '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET
+                ended_at = excluded.ended_at,
+                duration_ms = excluded.duration_ms,
+                total_chars = excluded.total_chars,
+                total_keystrokes = excluded.total_keystrokes,
+                error_count = excluded.error_count,
+                corrected_count = excluded.corrected_count,
+                avg_cpm = excluded.avg_cpm,
+                avg_wpm = excluded.avg_wpm,
+                accuracy = excluded.accuracy,
+                keystroke_accuracy = excluded.keystroke_accuracy
+             WHERE sessions.ended_at IS NOT excluded.ended_at
+                OR sessions.duration_ms != excluded.duration_ms
+                OR sessions.total_chars != excluded.total_chars
+                OR sessions.total_keystrokes != excluded.total_keystrokes
+                OR sessions.error_count != excluded.error_count
+                OR sessions.corrected_count != excluded.corrected_count
+                OR sessions.avg_cpm != excluded.avg_cpm
+                OR sessions.avg_wpm != excluded.avg_wpm
+                OR sessions.accuracy != excluded.accuracy
+                OR sessions.keystroke_accuracy != excluded.keystroke_accuracy",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut stmt_outbox = if should_enqueue {
+        Some(
+            tx.prepare(
+                "INSERT OR IGNORE INTO sync_outbox (event_id, epoch, payload_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
 
     for (idx_in_batch, ev) in raw_events.iter().enumerate() {
         let ev_epoch = ev.get("epoch").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -137,27 +217,14 @@ fn ingest_events_in_tx(
         }
 
         let changed = match ev_type.as_str() {
-            "session_start" => tx
-                .execute(
-                    "INSERT INTO sessions (id, started_at, bank_id, bank_name, language_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5)
-                     ON CONFLICT(id) DO UPDATE SET
-                        started_at = MIN(sessions.started_at, excluded.started_at),
-                        bank_id = CASE WHEN sessions.bank_id = '' THEN excluded.bank_id ELSE sessions.bank_id END,
-                        bank_name = CASE WHEN sessions.bank_name = '' THEN excluded.bank_name ELSE sessions.bank_name END,
-                        language_id = CASE WHEN sessions.language_id = '' THEN excluded.language_id ELSE sessions.language_id END
-                     WHERE excluded.started_at < sessions.started_at
-                        OR (sessions.bank_id = '' AND excluded.bank_id != '')
-                        OR (sessions.bank_name = '' AND excluded.bank_name != '')
-                        OR (sessions.language_id = '' AND excluded.language_id != '')",
-                    params![
-                        session_id,
-                        ts,
-                        s(ev, "bankId"),
-                        s(ev, "bankName"),
-                        s(ev, "languageId")
-                    ],
-                )
+            "session_start" => stmt_session_start
+                .execute(params![
+                    session_id,
+                    ts,
+                    s(ev, "bankId"),
+                    s(ev, "bankName"),
+                    s(ev, "languageId")
+                ])
                 .map_err(|e| e.to_string())?,
             "keystroke" => {
                 let shift_finger = ev
@@ -176,13 +243,8 @@ fn ingest_events_in_tx(
                     .map(|x| x.trim())
                     .filter(|x| !x.is_empty())
                     .map(|x| x.to_string());
-                tx.execute(
-                    "INSERT OR IGNORE INTO keystrokes (
-                        id, session_id, ts, bank_id, line_id, idx, expected, actual,
-                        correct, was_corrected, finger, shift_finger, possible_shift_miss,
-                        latency_ms, bigram, same_finger, token_text
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-                    params![
+                stmt_keystroke
+                    .execute(params![
                         id,
                         session_id,
                         ts,
@@ -200,9 +262,8 @@ fn ingest_events_in_tx(
                         bigram,
                         b(ev, "sameFinger"),
                         token_text,
-                    ],
-                )
-                .map_err(|e| e.to_string())?
+                    ])
+                    .map_err(|e| e.to_string())?
             }
             "line_complete" => {
                 let char_count = i(ev, "charCount").max(0);
@@ -217,14 +278,8 @@ fn ingest_events_in_tx(
                     .filter(|x| !x.is_empty())
                     .map(|x| x.to_string())
                     .unwrap_or_else(|| id.clone());
-                tx.execute(
-                    "INSERT OR IGNORE INTO lines (
-                        id, session_id, ts, bank_id, prompt_text, target_text,
-                        char_count, hanzi_count, total_keystrokes, error_count,
-                        corrected_count, duration_ms, cpm, wpm, accuracy, keystroke_accuracy,
-                        avg_error_lag, line_id
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-                    params![
+                stmt_line_complete
+                    .execute(params![
                         id,
                         session_id,
                         ts,
@@ -243,9 +298,8 @@ fn ingest_events_in_tx(
                         f(ev, "keystrokeAccuracy").clamp(0.0, 1.0),
                         f(ev, "avgErrorLagChars").max(0.0),
                         line_id,
-                    ],
-                )
-                .map_err(|e| e.to_string())?
+                    ])
+                    .map_err(|e| e.to_string())?
             }
             "session_end" => {
                 let duration_ms = i(ev, "durationMs").max(0);
@@ -258,34 +312,8 @@ fn ingest_events_in_tx(
                 let avg_wpm = f(ev, "avgWpm").max(0.0);
                 let accuracy = f(ev, "accuracy").clamp(0.0, 1.0);
                 let keystroke_accuracy = f(ev, "keystrokeAccuracy").clamp(0.0, 1.0);
-                tx.execute(
-                    "INSERT INTO sessions (
-                        id, started_at, ended_at, duration_ms, bank_id, bank_name,
-                        total_chars, total_keystrokes, error_count, corrected_count,
-                        avg_cpm, avg_wpm, accuracy, keystroke_accuracy
-                     ) VALUES (?1, ?2, ?3, ?4, '', '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-                     ON CONFLICT(id) DO UPDATE SET
-                        ended_at = excluded.ended_at,
-                        duration_ms = excluded.duration_ms,
-                        total_chars = excluded.total_chars,
-                        total_keystrokes = excluded.total_keystrokes,
-                        error_count = excluded.error_count,
-                        corrected_count = excluded.corrected_count,
-                        avg_cpm = excluded.avg_cpm,
-                        avg_wpm = excluded.avg_wpm,
-                        accuracy = excluded.accuracy,
-                        keystroke_accuracy = excluded.keystroke_accuracy
-                     WHERE sessions.ended_at IS NOT excluded.ended_at
-                        OR sessions.duration_ms != excluded.duration_ms
-                        OR sessions.total_chars != excluded.total_chars
-                        OR sessions.total_keystrokes != excluded.total_keystrokes
-                        OR sessions.error_count != excluded.error_count
-                        OR sessions.corrected_count != excluded.corrected_count
-                        OR sessions.avg_cpm != excluded.avg_cpm
-                        OR sessions.avg_wpm != excluded.avg_wpm
-                        OR sessions.accuracy != excluded.accuracy
-                        OR sessions.keystroke_accuracy != excluded.keystroke_accuracy",
-                    params![
+                stmt_session_end
+                    .execute(params![
                         session_id,
                         est_started_at,
                         ts,
@@ -298,23 +326,19 @@ fn ingest_events_in_tx(
                         avg_wpm,
                         accuracy,
                         keystroke_accuracy,
-                    ],
-                )
-                .map_err(|e| e.to_string())?
+                    ])
+                    .map_err(|e| e.to_string())?
             }
             _ => 0,
         };
 
         if changed > 0 {
             inserted += changed;
-            if should_enqueue {
+            if let Some(ref mut outbox_stmt) = stmt_outbox {
                 if let Ok(payload_json) = serde_json::to_string(ev) {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO sync_outbox (event_id, epoch, payload_json, created_at)
-                         VALUES (?1, ?2, ?3, ?4)",
-                        params![id, ev_epoch as i64, payload_json, now_ms],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    outbox_stmt
+                        .execute(params![id, ev_epoch as i64, payload_json, now_ms])
+                        .map_err(|e| e.to_string())?;
                 }
             }
             if let Some(indices) = accepted_indices.as_deref_mut() {

@@ -84,7 +84,7 @@ const fn consumable(
 }
 
 /// 60 effects, 60 keyboards, 14 hand materials, 14 desks, 24 sounds, 12 frames, 4 consumables.
-pub const REWARD_CATALOG: [RewardCatalogEntry; 188] = [
+pub static REWARD_CATALOG: [RewardCatalogEntry; 188] = [
     // ==================== key_effect (30) ====================
     // Common (6)
     item("none", "key_effect", "common", "极简纯净", "无额外粒子覆盖，专注纯粹的机械键帽下压与回弹反馈", 0, "starter", None, 10, false),
