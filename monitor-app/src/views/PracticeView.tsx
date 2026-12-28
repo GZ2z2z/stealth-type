@@ -48,7 +48,8 @@ import {
   resolveReleaseKeyIds
 } from '../typing/fingerMap';
 import { SessionEngine, type SessionSnapshot, type SessionSummary } from '../typing/sessionEngine';
-import { soundMixer, useMix, updateMix, playSwitch } from '../typing/mixer';
+import { soundMixer, useMix, updateMix, playSwitch, warmKeyboardSamples } from '../typing/mixer';
+import { useDialogFocusTrap } from '../utils/useDialogFocusTrap';
 import { ALL_SOUND_PROFILES, SOUND_NAMES, sharedSoundEngine } from '../typing/soundEngine';
 import { estimateLineScaledXp, estimateSessionXp } from '../utils/analytics';
 import {
@@ -364,7 +365,9 @@ export function PracticeView({
   examTierId = null,
   examRequestKey = 0,
   onConsumeExam,
-  onExamFinished
+  onExamFinished,
+  instanceEpoch = 0,
+  discardBeforeEpochRef
 }: PracticeViewProps) {
   const visuals = useVisuals();
   const [prefs, setPrefs] = useState<PracticePrefs>(() => loadPrefs());
@@ -414,6 +417,8 @@ export function PracticeView({
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const modalPrimaryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const examModalRef = useRef<HTMLDivElement | null>(null);
+  const completeModalRef = useRef<HTMLDivElement | null>(null);
   const settingsWrapRef = useRef<HTMLDivElement | null>(null);
   const coachRef = useRef<AutoCoach>(AutoCoach.fromSnapshot(loadAutoCoachSnapshot()));
   const engineRef = useRef<SessionEngine | null>(null);
@@ -536,14 +541,30 @@ export function PracticeView({
     return () => window.removeEventListener(SPEED_UNIT_EVENT, onSpeedEvent);
   }, []);
 
-  const flushEvents = useCallback(
-    () =>
-      queue.flush().catch(() => {
-        // Retain the batch for the next interval. The close handler surfaces persistent failures.
-      }),
-    [queue]
+  const isDiscarded = useCallback(
+    () => Boolean(discardBeforeEpochRef && instanceEpoch < discardBeforeEpochRef.current),
+    [discardBeforeEpochRef, instanceEpoch]
   );
-  const enqueueEvent = useCallback((event: TypingEventPayload) => queue.push(event), [queue]);
+
+  const flushEvents = useCallback(() => {
+    if (isDiscarded()) {
+      queue.discard();
+      return Promise.resolve();
+    }
+    return queue.flush().catch(() => {
+      // Retain the batch for the next interval. The close handler surfaces persistent failures.
+    });
+  }, [isDiscarded, queue]);
+  const enqueueEvent = useCallback(
+    (event: TypingEventPayload) => {
+      if (isDiscarded()) {
+        queue.discard();
+        return;
+      }
+      queue.push(event);
+    },
+    [isDiscarded, queue]
+  );
 
   const cancelIdleNotify = useCallback(() => {
     if (idleNotifyTimerRef.current !== null) {
@@ -584,6 +605,13 @@ export function PracticeView({
   }, [enqueueEvent]);
 
   const finalizeCurrentEngine = useCallback((options?: { fixedDurationMs?: number }) => {
+    if (isDiscarded()) {
+      queue.discard();
+      engineRef.current = null;
+      sessionStartEmittedRef.current = false;
+      hasUnnotifiedLinesRef.current = false;
+      return null;
+    }
     const eng = engineRef.current;
     if (!eng) {
       return null;
@@ -597,7 +625,7 @@ export function PracticeView({
     sessionStartEmittedRef.current = false;
     void flushEvents();
     return finished.summary;
-  }, [enqueueEvent, ensureSessionStartEmitted, flushEvents]);
+  }, [enqueueEvent, ensureSessionStartEmitted, flushEvents, isDiscarded, queue]);
 
   const showTransientBanner = useCallback((text: string, tone: 'info' | 'warn' = 'info') => {
     if (bannerTimerRef.current !== null) {
@@ -1277,13 +1305,20 @@ export function PracticeView({
       if (bannerTimerRef.current !== null) {
         window.clearTimeout(bannerTimerRef.current);
       }
+      if (isDiscarded()) {
+        queue.discard();
+        engineRef.current = null;
+        sessionStartEmittedRef.current = false;
+        hasUnnotifiedLinesRef.current = false;
+        return;
+      }
       const hadPending = hasUnnotifiedLinesRef.current;
       finalizeCurrentEngine();
       if (hadPending) {
         onSessionCompletedRef.current?.();
       }
     };
-  }, [cancelIdleNotify, clearSmartTimer, finalizeCurrentEngine, flushEvents]);
+  }, [cancelIdleNotify, clearSmartTimer, finalizeCurrentEngine, flushEvents, isDiscarded, queue]);
 
   // Auto-pause on window blur / tab hidden so idle time never corrupts WPM or latency
   useEffect(() => {
@@ -1320,14 +1355,14 @@ export function PracticeView({
     resetSmartTimer();
   }, [prefs.hintMode, paused, completedSet, resetSmartTimer]);
 
-  // Auto-focus primary CTA when completion or exam result modal opens
+  // Warm keyboard audio samples once Practice Studio mounts (deferred from cold startup)
   useEffect(() => {
-    if ((completedSet && !modalDismissed) || examResult) {
-      window.requestAnimationFrame(() => {
-        modalPrimaryBtnRef.current?.focus({ preventScroll: true });
-      });
-    }
-  }, [completedSet, modalDismissed, examResult]);
+    warmKeyboardSamples();
+  }, []);
+
+  // Trap focus inside active completion / exam result modals and restore on close
+  useDialogFocusTrap(Boolean(activeExam && examResult), examModalRef, modalPrimaryBtnRef);
+  useDialogFocusTrap(Boolean(completedSet && !modalDismissed), completeModalRef, modalPrimaryBtnRef);
 
   // Combo micro-pop on milestone streaks
   useEffect(() => {
@@ -3338,7 +3373,14 @@ export function PracticeView({
       </div>
 
       {activeExam && examResult && (
-        <div className="pv-overlay" role="dialog" aria-modal="true" aria-labelledby="pv-exam-modal-title">
+        <div
+          ref={examModalRef}
+          tabIndex={-1}
+          className="pv-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pv-exam-modal-title"
+        >
           <div
             data-rank={examResult.targetTierId}
             className={`pv-modal pv-exam-modal st-modal-celebrate${
@@ -3489,7 +3531,14 @@ export function PracticeView({
       )}
 
       {completedSet && !modalDismissed && (
-        <div className="pv-overlay" role="dialog" aria-modal="true" aria-labelledby="pv-modal-title">
+        <div
+          ref={completeModalRef}
+          tabIndex={-1}
+          className="pv-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pv-modal-title"
+        >
           <div className="pv-modal st-modal-celebrate">
             <div className="pv-modal-head">
               <div>

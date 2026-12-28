@@ -651,6 +651,7 @@ export interface SyncRunResult {
   pulled: number;
   duplicates: number;
   progressionMerged?: boolean;
+  epochRealigned?: boolean;
   resetEpoch?: number;
   status: SyncStatus;
   message: string;
@@ -782,6 +783,8 @@ export interface PracticeViewProps {
   examRequestKey?: number;
   onConsumeExam?: () => void;
   onExamFinished?: (result: RankExamResult) => void;
+  instanceEpoch?: number;
+  discardBeforeEpochRef?: { current: number };
 }
 
 export interface SessionStartEventPayload {

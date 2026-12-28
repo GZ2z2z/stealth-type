@@ -12,7 +12,7 @@ import {
   KEYBOARD_STYLES,
   resolveKeyboardStyle
 } from '../keyboard/styles';
-import { playSwitch } from '../typing/mixer';
+import { playSwitch, warmKeyboardSamples } from '../typing/mixer';
 import { sharedSoundEngine as fx } from '../typing/soundEngine';
 import {
   Check,
@@ -327,6 +327,10 @@ export function ShopView({
   useEffect(() => {
     setWorkshopTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    warmKeyboardSamples();
+  }, []);
 
   // Pre-warm rarity frame and etching SVGs off the scroll critical path (especially on narrow viewports).
   useEffect(() => {

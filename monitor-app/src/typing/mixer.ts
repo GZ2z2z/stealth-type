@@ -60,10 +60,13 @@ export function adoptPack(id: string, force = false) {
   }
 }
 export function playSwitch(code = 'KeyA', hold = false, flowLevel = 0) {
-  if (state.keysOn) fx.playKeyClick(code, hold, flowLevel);
+  if (state.keysOn) {
+    warmKeyboardSamples();
+    fx.playKeyClick(code, hold, flowLevel);
+  }
 }
 
-// Decode the bundled PCM once, without opening an output device on startup.
+// Decode the bundled PCM on demand, without opening an output device on startup.
 let samples: Promise<void> | undefined;
 function prepareKeyboard() {
   samples ??= fetch('/keys.wav')
@@ -77,6 +80,10 @@ function prepareKeyboard() {
       samples = undefined;
       console.warn('Keyboard samples unavailable', error);
     });
+}
+export function warmKeyboardSamples() {
+  if (state.muted || !state.master || !state.keysOn || !state.keys) return;
+  prepareKeyboard();
 }
 function subscribe(fn: () => void) {
   observers.add(fn);
@@ -99,12 +106,11 @@ export function useMix() {
   return useSyncExternalStore(subscribe, () => state);
 }
 
-// Unlock on a real gesture. Avoid scheduling sound from a background sync.
+// Unlock on a real gesture. Avoid scheduling sound or decoding PCM on silent startup.
 export function attachAudio() {
-  prepareKeyboard();
   const unlock = () => {
     if (state.muted || !state.master) return;
-    if (!samples) prepareKeyboard();
+    if (!samples && state.keysOn && state.keys > 0) prepareKeyboard();
     if (fx.isEnabled()) fx.unlock();
     else fx.setEnabled(true);
   };

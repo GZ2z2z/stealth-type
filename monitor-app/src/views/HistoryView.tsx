@@ -59,20 +59,45 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
     };
   }, []);
 
+  const prevFiltersRef = useRef({ sourceFilter, bankFilter });
+
   const fetchFirstPage = useCallback(
     async (targetCount: number, source: SourceFilter, bank: string) => {
       const reqId = ++reqSeqRef.current;
-      const clamped = Math.min(199, Math.max(PAGE_SIZE, targetCount));
+      const desired = Math.max(PAGE_SIZE, targetCount);
       const sourceParam = source === 'all' ? undefined : source;
       const bankParam = bank === 'all' ? undefined : bank;
       setLoading(true);
+      setLoadingMore(false);
       try {
-        const rows = await api.getSessions(clamped + 1, 0, sourceParam, bankParam);
-        if (reqId !== reqSeqRef.current) {
-          return;
+        // Backend clamps limit to 200 per request; fetch in <= 200 chunks so refreshes never truncate > 199 rows.
+        const collected: SessionSummaryRow[] = [];
+        const seen = new Set<string>();
+        let offset = 0;
+        let more = false;
+        while (collected.length < desired + 1) {
+          const need = Math.min(200, desired + 1 - collected.length);
+          const rows = await api.getSessions(need, offset, sourceParam, bankParam);
+          if (reqId !== reqSeqRef.current) {
+            return;
+          }
+          for (const row of rows) {
+            if (!seen.has(row.id)) {
+              seen.add(row.id);
+              collected.push(row);
+            }
+          }
+          offset += rows.length;
+          if (rows.length < need) {
+            more = false;
+            break;
+          }
+          if (collected.length > desired) {
+            more = true;
+            break;
+          }
         }
-        const more = rows.length > clamped;
-        const sliced = more ? rows.slice(0, clamped) : rows;
+        const sliced = more ? collected.slice(0, desired) : collected;
         setSessions(sliced);
         setKnownBanks((prev) => {
           const map = new Map(prev);
@@ -102,19 +127,28 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
   );
 
   useEffect(() => {
+    const prev = prevFiltersRef.current;
+    if (prev.sourceFilter !== sourceFilter || prev.bankFilter !== bankFilter) {
+      prevFiltersRef.current = { sourceFilter, bankFilter };
+      loadedCountRef.current = PAGE_SIZE;
+    }
     void fetchFirstPage(loadedCountRef.current, sourceFilter, bankFilter);
   }, [statsVersion, sourceFilter, bankFilter, fetchFirstPage]);
 
   const handleLoadMore = async () => {
-    if (loadingMore || !hasMore) {
+    if (loadingMore || loading || !hasMore) {
       return;
     }
+    const reqId = reqSeqRef.current;
     setLoadingMore(true);
     try {
       const offset = sessions.length;
       const sourceParam = sourceFilter === 'all' ? undefined : sourceFilter;
       const bankParam = bankFilter === 'all' ? undefined : bankFilter;
       const rows = await api.getSessions(PAGE_SIZE + 1, offset, sourceParam, bankParam);
+      if (reqId !== reqSeqRef.current) {
+        return;
+      }
       const more = rows.length > PAGE_SIZE;
       const sliced = more ? rows.slice(0, PAGE_SIZE) : rows;
       setSessions((prev) => {
@@ -131,9 +165,13 @@ export function HistoryView({ statsVersion }: HistoryViewProps) {
       setHasMore(more);
       setListError(null);
     } catch (err) {
-      setListError(err instanceof Error ? err.message : String(err));
+      if (reqId === reqSeqRef.current) {
+        setListError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoadingMore(false);
+      if (reqId === reqSeqRef.current) {
+        setLoadingMore(false);
+      }
     }
   };
 

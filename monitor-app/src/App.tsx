@@ -168,7 +168,7 @@ export function App() {
     const scheduleNext = () => {
       if (cancelled || index >= IDLE_VIEW_PREFETCHERS.length) {
         if (!cancelled) {
-          // Warm the two tiny 3D hand models (~94 KB each) and first-screen achievement PNGs.
+          // Warm the two 3D hand models (~335 KB each) and first-screen achievement PNGs.
           void fetch('/models/left.glb').catch(() => undefined);
           void fetch('/models/right.glb').catch(() => undefined);
           const warmIds = [
@@ -521,7 +521,9 @@ export function App() {
           syncRequestedRef.current = false;
           const res = await api.syncNow();
           setSyncStatus(res.status);
-          if (res.pulled > 0 || res.progressionMerged) {
+          if (res.epochRealigned) {
+            await handleClearedRef.current();
+          } else if (res.pulled > 0 || res.progressionMerged) {
             scheduleStatsRefreshRef.current();
           }
           if (!silent) {
@@ -829,6 +831,10 @@ export function App() {
     return saved;
   }, []);
 
+  const discardPracticeBeforeEpochRef = useRef(0);
+  const practiceEpochRef = useRef(practiceEpoch);
+  practiceEpochRef.current = practiceEpoch;
+
   const handleCleared = useCallback(async () => {
     clearStoredAutoCoach();
     seenUnlockedAchRef.current = null;
@@ -840,10 +846,18 @@ export function App() {
     dirtyRef.current = { overview: true, progression: true, fingers: true, wordbanks: true };
     setFingerStats(null);
     setWordbanks(null);
-    setPracticeEpoch((e) => e + 1);
+    // Mark the outgoing PracticeView instance discarded BEFORE bumping key so its
+    // unmount cleanup drops the pre-clear session instead of resurrecting it into the new epoch.
+    const nextEpoch = practiceEpochRef.current + 1;
+    discardPracticeBeforeEpochRef.current = nextEpoch;
+    practiceEpochRef.current = nextEpoch;
+    setPracticeEpoch(nextEpoch);
     setStatsVersion((v) => v + 1);
     await Promise.all([loadOverview(overviewRangeRef.current), loadProgression(), loadSyncStatus()]);
   }, [loadOverview, loadProgression, loadSyncStatus]);
+
+  const handleClearedRef = useRef(handleCleared);
+  handleClearedRef.current = handleCleared;
 
   const handleClaimCheckin = useCallback(async () => {
     setProgressionBusyKey('checkin');
@@ -1061,6 +1075,8 @@ export function App() {
               <Suspense fallback={<ViewLoadingFallback />}>
                 <PracticeView
                   key={practiceEpoch}
+                  instanceEpoch={practiceEpoch}
+                  discardBeforeEpochRef={discardPracticeBeforeEpochRef}
                   onNavigate={setTab}
                   onNavigateOverview={() => setTab('overview')}
                   theme={resolvedTheme}

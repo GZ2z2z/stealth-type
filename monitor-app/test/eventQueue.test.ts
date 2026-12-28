@@ -39,3 +39,24 @@ test('failure keeps events for a retry before closing', async () => {
   await q.flush();
   assert.deepEqual(saved, ['key', 'end']);
 });
+
+test('discard drops queued events and stops in-flight continuation on history clear', async () => {
+  const saved: string[][] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const q = new EventQueue<string>(async (batch) => {
+    saved.push(batch);
+    await gate;
+  });
+  q.push('first');
+  const inFlight = q.flush();
+  await Promise.resolve();
+  q.push('stale-session-end');
+  q.discard();
+  release();
+  await inFlight;
+  await q.flush();
+  assert.deepEqual(saved, [['first']]);
+});

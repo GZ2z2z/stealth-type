@@ -1512,6 +1512,8 @@ export function runPreviewSyncNow(): SyncRunResult {
     pushed: 0,
     pulled: 0,
     duplicates: 0,
+    progressionMerged: false,
+    epochRealigned: false,
     status: getPreviewSyncStatus(),
     message: '预览模式增量同步完成（已与云端保持一致）'
   };
