@@ -2,7 +2,7 @@
   "name": "stealth-type",
   "displayName": "StealthType 隐蔽指法练习",
   "description": "Zero-edit comment-disguised standard touch typing trainer inside VS Code with real-time finger hints and desktop telemetry.",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "publisher": "b4dman",
   "license": "MIT",
   "repository": {
@@ -333,6 +333,7 @@
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.90.0",
     "esbuild": "^0.24.0",
+    "oxlint": "^1.99.0",
     "typescript": "^5.6.0"
   }
 }

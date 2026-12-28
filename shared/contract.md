@@ -1,9 +1,9 @@
-# StealthType Cross-Process & Cloud Sync Contract (v1.4.1)
+# StealthType Cross-Process & Cloud Sync Contract (v1.4.2)
 
 StealthType consists of three cooperating components sharing a unified telemetry event schema, progression/gamification model, and 16 built-in curated wordbanks (7,080 items, plus 25 compressed desktop expansion pools totaling 125,902 items):
-1. **VS Code Extension (`vscode-ext/`, v0.6.3)** — zero-edit comment-disguised typing trainer.
-2. **Windows Desktop Studio & Monitor (`monitor-app/`, v1.4.1)** — standalone Practice Studio (Zen mode, global shortcuts, timed sprint, 3-heart survival, PB ghost/pacing cursor, English TTS & dictation, AutoCoach 2.0), analytics & gamification hub, local SQLite store, built-in SSH encrypted tunnel (with Windows Job Object lifecycle cleanup), and remote sync client.
-3. **Windows-Native Remote Cloud Sync Server (`sync-server/`, v1.4.1)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
+1. **VS Code Extension (`vscode-ext/`, v0.6.4)** — zero-edit comment-disguised typing trainer.
+2. **Windows Desktop Studio & Monitor (`monitor-app/`, v1.4.2)** — standalone Practice Studio (Zen mode, global shortcuts, timed sprint, 3-heart survival, PB ghost/pacing cursor, English TTS & dictation, AutoCoach 2.0), analytics & gamification hub, local SQLite store, built-in SSH encrypted tunnel (with Windows Job Object lifecycle cleanup), and remote sync client.
+3. **Windows-Native Remote Cloud Sync Server (`sync-server/`, v1.4.2)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
 
 ---
 
@@ -156,7 +156,7 @@ Additional performance index on `keystrokes`:
 
 `meta` keys used by progression & sync: `streak_shields_count`, `streak_shields_updated_at`, `coins_spent` (consumable spend, `consumable_spent`), `growth_started_at`, `growth_coin_credit`, `ssh_tunnel_config`, `sync_enabled`, `sync_server_url`, `sync_token`, `sync_device_id`, `sync_device_name`, `sync_auto_on_complete`, `sync_auto_on_startup`, `sync_last_pushed_seq`, `sync_last_pulled_seq`, `sync_last_sync_at`, `sync_last_error`, `sync_server_version`, `sync_devices_json`, `sync_state`, `sync_backfilled_v1`, `jsonl_compacted_while_unsynced`.
 
-### B. Progression Rules (v1.4.1 Calibrated)
+### B. Progression Rules (v1.4.2 Calibrated)
 - **Plan C Rank RP Decoupling & Leveling**:
   - `total_xp` powers **Account Level** (earned from real SQLite activity — `1 XP / 20` correct keystrokes + character-scaled accuracy-weighted line XP `round(min(chars, 80) * (0.18 + 0.24 * clamp((acc - 0.88) / 0.12, 0.0, 1.0)))` — plus claimed check-in, quest, milestone, achievement, and first promotion exam XP). Level curve: `needed = 250 + (level - 1) * 75` (capped at level 999).
   - `rank.rp` is decoupled from check-in/claim clicks: `rank.rp = 2 * activity_xp + daily_practice_bonus + exam_rp`, ensuring rank progression reflects sustained typing activity and exam performance rather than manual claim timing.
@@ -189,7 +189,7 @@ Core analytics & practice commands:
 - `ingest_local_events({ events })` → `void`
 - `open_data_dir()`, `get_data_dir_path()`, `export_data({ format })`, `backup_db()`, `clear_history()`
 
-Progression, Cloud Sync & SSH Tunnel commands (v1.4.1):
+Progression, Cloud Sync & SSH Tunnel commands (v1.4.2):
 - `get_rank_exam(targetTierId)` → `RankExamSession` with `examId` (persisted in `exam_tickets`), ordered bank IDs, labels, prompts, thresholds, and rewards.
 - `submit_rank_exam(submission)` → `RankExamResult` with pass status, promotion, award, and refreshed progression. `submission` supplies `examId` + `sessionId` so the Rust backend verifies the issued `exam_tickets` row and computes exam metrics directly against persisted SQLite `lines` (and `idx_keystrokes_sess_line_shift` for Shift checks) with idempotent replay protection.
 - `get_progression()` → `ProgressionOverview`
@@ -219,7 +219,7 @@ Progression, Cloud Sync & SSH Tunnel commands (v1.4.1):
 | `--data-dir <DIR>` | `STEALTH_SYNC_DATA_DIR` | `<exe-dir>/data` | Isolated directory for `cloud-sync.db` (+ WAL) and `server-token.txt` |
 | `--log-dir <DIR>` | `STEALTH_SYNC_LOG_DIR` | `<exe-dir>/logs` | Independent daily rotating logs `server-YYYY-MM-DD.log` (raw token never logged) |
 | `--token <TOKEN>` | `STEALTH_SYNC_TOKEN` | `<data-dir>/server-token.txt` | 64-hex CSPRNG Bearer token (auto-generated atomically on first launch if omitted) |
-| `-h`, `--help` / `-V`, `--version` | — | — | Show CLI help or version (`stealth-type-server 1.4.1`) |
+| `-h`, `--help` / `-V`, `--version` | — | — | Show CLI help or version (`stealth-type-server 1.4.2`) |
 
 ### B. Cloud SQLite Schema (`cloud-sync.db`)
 9 tables: `progression_rank_exams`, `meta`, `devices`, `sync_events` (`seq INTEGER PRIMARY KEY AUTOINCREMENT`, `event_id TEXT UNIQUE NOT NULL`, index `idx_sync_events_epoch_seq(epoch, seq)`), `progression_checkins`, `progression_claims`, `progression_unlocks`, `progression_equipped`, and `progression_meta`.
@@ -240,7 +240,7 @@ Progression, Cloud Sync & SSH Tunnel commands (v1.4.1):
      ```json
      {
        "ok": true,
-       "version": "1.4.1",
+       "version": "1.4.2",
        "uptimeSec": 120,
        "authenticated": true,
        "totalEvents": 4200,
@@ -257,7 +257,7 @@ Progression, Cloud Sync & SSH Tunnel commands (v1.4.1):
        "deviceId": "<uuid>",
        "deviceName": "Work-PC",
        "platform": "windows",
-       "appVersion": "1.4.1",
+       "appVersion": "1.4.2",
        "resetEpoch": 0,
        "growthStartedAt": 0,
        "growthCoinCredit": 0,
