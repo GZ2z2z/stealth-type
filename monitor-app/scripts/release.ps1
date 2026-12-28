@@ -30,6 +30,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $monitorDir = Resolve-Path (Join-Path $scriptDir '..')
 $repoRoot = Resolve-Path (Join-Path $monitorDir '..')
 $tauriDir = Join-Path $monitorDir 'src-tauri'
+$syncServerDir = Join-Path $repoRoot 'sync-server'
 $tag = "v$Version"
 
 Write-Host "==> StealthType local release: $tag ($Repo)" -ForegroundColor Cyan
@@ -45,7 +46,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "GitHub CLI is not authenticated. Run 'gh auth login' first."
 }
 
-# 3. Verify all three desktop manifests match -Version
+# 3. Verify all four desktop & sync-server manifests match -Version
 $pkgVer = (Get-Content -Raw (Join-Path $monitorDir 'package.json') | ConvertFrom-Json).version
 $tauriVer = (Get-Content -Raw (Join-Path $tauriDir 'tauri.conf.json') | ConvertFrom-Json).version
 $cargoText = Get-Content -Raw (Join-Path $tauriDir 'Cargo.toml')
@@ -53,8 +54,13 @@ if ($cargoText -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
     throw "Could not parse version from monitor-app/src-tauri/Cargo.toml"
 }
 $cargoVer = $Matches[1]
-if ($pkgVer -ne $Version -or $tauriVer -ne $Version -or $cargoVer -ne $Version) {
-    throw "Version mismatch! Expected=$Version | package.json=$pkgVer | tauri.conf.json=$tauriVer | Cargo.toml=$cargoVer"
+$syncCargoText = Get-Content -Raw (Join-Path $syncServerDir 'Cargo.toml')
+if ($syncCargoText -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+    throw "Could not parse version from sync-server/Cargo.toml"
+}
+$syncCargoVer = $Matches[1]
+if ($pkgVer -ne $Version -or $tauriVer -ne $Version -or $cargoVer -ne $Version -or $syncCargoVer -ne $Version) {
+    throw "Version mismatch! Expected=$Version | package.json=$pkgVer | tauri.conf.json=$tauriVer | Cargo.toml=$cargoVer | sync-server=$syncCargoVer"
 }
 Write-Host "    Manifests OK: $Version"
 
@@ -74,10 +80,10 @@ try {
 
 if ($DryRun) {
     Write-Host "==> [DryRun] Checks passed. Would:" -ForegroundColor Green
-    Write-Host "    1. Run tests (unless -SkipTests)"
-    Write-Host "    2. Run 'npx tauri build' with key at $KeyPath"
+    Write-Host "    1. Run desktop & sync-server tests (unless -SkipTests)"
+    Write-Host "    2. Run 'npx tauri build' with key at $KeyPath and build stealth-type-server.exe"
     Write-Host "    3. Generate direct-URL latest.json for $tag"
-    Write-Host "    4. Create/push tag $tag and publish GitHub Release with --latest"
+    Write-Host "    4. Create/push tag $tag and publish GitHub Release (including stealth-type-server.exe) with --latest"
     return
 }
 
@@ -92,8 +98,14 @@ if (-not $SkipTests) {
     } finally {
         Pop-Location
     }
-    Write-Host "==> Running Rust tests..."
+    Write-Host "==> Running Rust tests (desktop + sync-server)..."
     Push-Location $tauriDir
+    try {
+        cargo test --release
+    } finally {
+        Pop-Location
+    }
+    Push-Location $syncServerDir
     try {
         cargo test --release
     } finally {
@@ -101,8 +113,8 @@ if (-not $SkipTests) {
     }
 }
 
-# 6. Build and sign NSIS installer (uses warm local target/release cache + bundled rust-lld)
-Write-Host "==> Building signed NSIS installer..."
+# 6. Build and sign NSIS installer + sync-server (uses warm local target/release cache + bundled rust-lld)
+Write-Host "==> Building signed NSIS installer and stealth-type-server.exe..."
 $prevKey = $env:TAURI_SIGNING_PRIVATE_KEY
 $prevPwd = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 $prevLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
@@ -118,6 +130,12 @@ try {
     Push-Location $monitorDir
     try {
         npx tauri build
+    } finally {
+        Pop-Location
+    }
+    Push-Location $syncServerDir
+    try {
+        cargo build --release
     } finally {
         Pop-Location
     }
@@ -138,8 +156,9 @@ $setupName = "StealthType_${Version}_x64-setup.exe"
 $setupPath = Join-Path $nsisDir $setupName
 $sigPath = "$setupPath.sig"
 $plainPath = Join-Path $releaseDir 'stealth-type-monitor.exe'
+$syncServerPath = Join-Path $syncServerDir 'target\release\stealth-type-server.exe'
 
-foreach ($p in @($setupPath, $sigPath, $plainPath)) {
+foreach ($p in @($setupPath, $sigPath, $plainPath, $syncServerPath)) {
     if (-not (Test-Path $p)) {
         throw "Expected build artifact not found: $p"
     }
@@ -197,11 +216,11 @@ try {
 gh release view $tag -R $Repo *> $null
 if ($LASTEXITCODE -eq 0) {
     Write-Host "==> Updating existing release $tag..."
-    gh release upload $tag $setupPath $sigPath $latestPath $portableStage -R $Repo --clobber
+    gh release upload $tag $setupPath $sigPath $latestPath $portableStage $syncServerPath -R $Repo --clobber
     gh release edit $tag -R $Repo --notes-file $notesPath --latest
 } else {
     Write-Host "==> Creating GitHub Release $tag at $targetSha..."
-    gh release create $tag $setupPath $sigPath $latestPath $portableStage `
+    gh release create $tag $setupPath $sigPath $latestPath $portableStage $syncServerPath `
         -R $Repo `
         --target $targetSha `
         --title "StealthType $tag" `

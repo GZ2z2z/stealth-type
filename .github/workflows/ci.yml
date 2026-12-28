@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            monitor-app/package-lock.json
+            vscode-ext/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            monitor-app/src-tauri
+            sync-server
+          shared-key: windows-ci
+          cache-on-failure: true
+
+      - name: Verify wordbank single-source consistency
+        run: uv run monitor-app/scripts/sync_wordbanks.py --check
+
+      - name: Verify desktop frontend
+        working-directory: monitor-app
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Verify VS Code extension
+        working-directory: vscode-ext
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Verify desktop Rust backend
+        working-directory: monitor-app/src-tauri
+        run: |
+          cargo test
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Verify sync-server
+        working-directory: sync-server
+        run: |
+          cargo test
+          cargo clippy --all-targets -- -D warnings
