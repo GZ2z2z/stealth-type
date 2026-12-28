@@ -5,10 +5,12 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   analyzeWeaknesses,
+  analyzeWeaknessesAsync,
   analyzeWeaknessesFromEvents,
   buildWeakDrillBank,
   clearWeaknessCache,
-  readRecentJsonlLines
+  readRecentJsonlLines,
+  readRecentJsonlLinesAsync
 } from '../src/weakness';
 import { loadWordbanks } from '../src/wordbanks';
 
@@ -187,6 +189,38 @@ test('readRecentJsonlLines tails large UTF-8 JSONL safely and analyzeWeaknesses 
     fs.writeFileSync(path.join(dir, 'reset-epoch'), '1', 'utf8');
     const p3 = analyzeWeaknesses(dir);
     assert.equal(p3.hasData, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('analyzeWeaknessesAsync matches sync analysis, shares cache, and respects reset-epoch', async () => {
+  clearWeaknessCache();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-weak-async-'));
+  try {
+    const eventsPath = path.join(dir, 'events.jsonl');
+    const lines = [
+      JSON.stringify({ epoch: 0, type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 0, expected: 'p', correct: false, wasCorrected: false, finger: '右5', latencyMs: 200 }),
+      JSON.stringify({ epoch: 0, type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 1, expected: 'q', correct: false, wasCorrected: false, finger: '左1', latencyMs: 220 }),
+      JSON.stringify({ epoch: 0, type: 'keystroke', sessionId: 's1', lineId: 'l1', idx: 2, expected: 'p', correct: false, wasCorrected: false, finger: '右5', latencyMs: 180 })
+    ];
+    fs.writeFileSync(eventsPath, lines.join('\n') + '\n', 'utf8');
+
+    const asyncLines = await readRecentJsonlLinesAsync(eventsPath, 10, 4096);
+    assert.deepEqual(asyncLines, readRecentJsonlLines(eventsPath, 10, 4096));
+
+    const pAsync = await analyzeWeaknessesAsync(dir);
+    assert.equal(pAsync.hasData, true);
+    assert.equal(pAsync.weakKeys[0], 'p');
+
+    // Sync call hits exact cached profile populated by async call
+    const pSync = analyzeWeaknesses(dir);
+    assert.strictEqual(pSync, pAsync);
+
+    // Bumping reset-epoch invalidates async cache too
+    fs.writeFileSync(path.join(dir, 'reset-epoch'), '2', 'utf8');
+    const pReset = await analyzeWeaknessesAsync(dir);
+    assert.equal(pReset.hasData, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as path from 'path';
 import { buildLineView, getDisplayWidth } from '../src/layout';
 import { calcEffectiveCpm, TypingSession } from '../src/session';
 import { normalizeItem } from '../src/wordbanks';
@@ -543,4 +545,81 @@ test('effective CPM edge cases: 1-char line, <200ms, empty, partial lines, inval
   singlePartial.handleInput('b');
   assert.equal(singlePartial.getLiveCpm(), 240);
   assert.equal(singlePartial.finishSession().avgCpm, 240);
+});
+
+test('cross-engine parity: shared/fixtures/golden-session.json matches desktop & Rust exactly', () => {
+  const fixturePath = path.resolve(__dirname, '../../../shared/fixtures/golden-session.json');
+  const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8')) as {
+    baseTs: number;
+    bankId: string;
+    bankName: string;
+    lines: Array<{
+      lineId: string;
+      targetText: string;
+      gapBeforeMs: number;
+      actions: Array<{ kind: 'char' | 'backspace'; ch?: string; dtMs: number }>;
+      expected: {
+        charCount: number;
+        totalKeystrokes: number;
+        errorCount: number;
+        correctedCount: number;
+        durationMs: number;
+        cpm: number;
+        wpm: number;
+        accuracy: number;
+        keystrokeAccuracy: number;
+        avgErrorLagChars: number;
+      };
+    }>;
+    expectedSession: {
+      totalChars: number;
+      totalKeystrokes: number;
+      errorCount: number;
+      correctedCount: number;
+      durationMs: number;
+      avgCpm: number;
+      avgWpm: number;
+      accuracy: number;
+      keystrokeAccuracy: number;
+    };
+  };
+
+  let now = fixture.baseTs;
+  const session = new TypingSession(fixture.bankId, fixture.bankName, () => now);
+  for (const line of fixture.lines) {
+    now += line.gapBeforeMs;
+    session.startLine(normalizeItem({ text: line.targetText }, 'en'), line.lineId);
+    let completedLine: ReturnType<TypingSession['handleInput']>['completedLine'];
+    for (const act of line.actions) {
+      now += act.dtMs;
+      if (act.kind === 'backspace') {
+        session.handleBackspace();
+      } else {
+        const out = session.handleInput(act.ch!);
+        if (out.lineCompleted) completedLine = out.completedLine;
+      }
+    }
+    assert.ok(completedLine, `Line ${line.lineId} should complete`);
+    assert.equal(completedLine.charCount, line.expected.charCount);
+    assert.equal(completedLine.totalKeystrokes, line.expected.totalKeystrokes);
+    assert.equal(completedLine.errorCount, line.expected.errorCount);
+    assert.equal(completedLine.correctedCount, line.expected.correctedCount);
+    assert.equal(completedLine.durationMs, line.expected.durationMs);
+    assert.equal(completedLine.cpm, line.expected.cpm);
+    assert.equal(completedLine.wpm, line.expected.wpm);
+    assert.ok(Math.abs(completedLine.accuracy - line.expected.accuracy) < 1e-12);
+    assert.ok(Math.abs(completedLine.keystrokeAccuracy - line.expected.keystrokeAccuracy) < 1e-12);
+    assert.equal(completedLine.avgErrorLagChars, line.expected.avgErrorLagChars);
+  }
+
+  const summary = session.finishSession();
+  assert.equal(summary.totalChars, fixture.expectedSession.totalChars);
+  assert.equal(summary.totalKeystrokes, fixture.expectedSession.totalKeystrokes);
+  assert.equal(summary.errorCount, fixture.expectedSession.errorCount);
+  assert.equal(summary.correctedCount, fixture.expectedSession.correctedCount);
+  assert.equal(summary.durationMs, fixture.expectedSession.durationMs);
+  assert.equal(summary.avgCpm, fixture.expectedSession.avgCpm);
+  assert.equal(summary.avgWpm, fixture.expectedSession.avgWpm);
+  assert.ok(Math.abs(summary.accuracy - fixture.expectedSession.accuracy) < 1e-12);
+  assert.ok(Math.abs(summary.keystrokeAccuracy - fixture.expectedSession.keystrokeAccuracy) < 1e-12);
 });

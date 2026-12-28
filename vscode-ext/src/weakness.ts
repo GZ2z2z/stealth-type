@@ -87,6 +87,102 @@ function readEpoch(dataDir: string): number {
   }
 }
 
+async function readEpochAsync(dataDir: string): Promise<number> {
+  const epochPath = path.join(dataDir, 'reset-epoch');
+  try {
+    const raw = (await fs.promises.readFile(epochPath, 'utf8')).trim();
+    const n = Number.parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function finalizeTailChunks(chunks: Buffer[], startPos: number, maxLines: number): string[] {
+  if (chunks.length === 0) {
+    return [];
+  }
+
+  chunks.reverse();
+  let combined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+
+  // If we started mid-file, discard bytes up through the first newline so we never slice UTF-8 or JSON mid-line
+  if (startPos > 0) {
+    const firstNl = combined.indexOf(0x0a);
+    if (firstNl === -1) {
+      return [];
+    }
+    combined = combined.subarray(firstNl + 1);
+  }
+
+  const lines = combined.toString('utf8').split('\n');
+  if (lines.length > maxLines) {
+    return lines.slice(lines.length - maxLines);
+  }
+  return lines;
+}
+
+export async function readRecentJsonlLinesAsync(
+  filePath: string,
+  maxLines: number = MAX_EVENTS_TO_SCAN,
+  maxTailBytes: number = MAX_TAIL_BYTES
+): Promise<string[]> {
+  let fh: fs.promises.FileHandle | null = null;
+  try {
+    fh = await fs.promises.open(filePath, 'r');
+    const stat = await fh.stat();
+    if (!stat.isFile() || stat.size === 0) {
+      return [];
+    }
+
+    const chunks: Buffer[] = [];
+    let pos = stat.size;
+    let totalRead = 0;
+    let newlineCount = 0;
+    const minPos = Math.max(0, stat.size - maxTailBytes);
+
+    while (pos > minPos && newlineCount <= maxLines + 1) {
+      const toRead = Math.min(TAIL_CHUNK_BYTES, pos - minPos);
+      pos -= toRead;
+      const buf = Buffer.allocUnsafe(toRead);
+      let bytesRead = 0;
+      while (bytesRead < toRead) {
+        const res = await fh.read(buf, bytesRead, toRead - bytesRead, pos + bytesRead);
+        if (res.bytesRead <= 0) {
+          break;
+        }
+        bytesRead += res.bytesRead;
+      }
+      if (bytesRead === 0) {
+        break;
+      }
+      const slice = bytesRead === toRead ? buf : buf.subarray(0, bytesRead);
+      for (let i = 0; i < slice.length; i++) {
+        if (slice[i] === 0x0a) {
+          newlineCount++;
+        }
+      }
+      chunks.push(slice);
+      totalRead += bytesRead;
+      if (totalRead >= maxTailBytes) {
+        break;
+      }
+    }
+
+    return finalizeTailChunks(chunks, pos, maxLines);
+  } catch {
+    return [];
+  } finally {
+    if (fh !== null) {
+      try {
+        await fh.close();
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
 export function readRecentJsonlLines(
   filePath: string,
   maxLines: number = MAX_EVENTS_TO_SCAN,
@@ -134,27 +230,7 @@ export function readRecentJsonlLines(
       }
     }
 
-    if (chunks.length === 0) {
-      return [];
-    }
-
-    chunks.reverse();
-    let combined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
-
-    // If we started mid-file, discard bytes up through the first newline so we never slice UTF-8 or JSON mid-line
-    if (pos > 0) {
-      const firstNl = combined.indexOf(0x0a);
-      if (firstNl === -1) {
-        return [];
-      }
-      combined = combined.subarray(firstNl + 1);
-    }
-
-    const lines = combined.toString('utf8').split('\n');
-    if (lines.length > maxLines) {
-      return lines.slice(lines.length - maxLines);
-    }
-    return lines;
+    return finalizeTailChunks(chunks, pos, maxLines);
   } catch {
     return [];
   } finally {
@@ -497,6 +573,25 @@ export function analyzeWeaknessesFromEvents(events: RawEvent[]): WeaknessProfile
   };
 }
 
+function parseLinesToProfile(lines: string[], epoch: number): WeaknessProfile {
+  const events: RawEvent[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(line) as RawEvent;
+      if ((parsed.epoch ?? 0) >= epoch) {
+        events.push(parsed);
+      }
+    } catch {
+      // Ignore malformed/partial line
+    }
+  }
+  return analyzeWeaknessesFromEvents(events);
+}
+
 export function analyzeWeaknesses(dataDir: string): WeaknessProfile {
   const epoch = readEpoch(dataDir);
   const eventsPath = path.join(dataDir, 'events.jsonl');
@@ -523,23 +618,43 @@ export function analyzeWeaknesses(dataDir: string): WeaknessProfile {
   }
 
   const lines = readRecentJsonlLines(eventsPath, MAX_EVENTS_TO_SCAN, MAX_TAIL_BYTES);
-  const events: RawEvent[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) {
-      continue;
+  const profile = parseLinesToProfile(lines, epoch);
+  profileCache.set(eventsPath, {
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    epoch,
+    profile
+  });
+  return profile;
+}
+
+export async function analyzeWeaknessesAsync(dataDir: string): Promise<WeaknessProfile> {
+  const epoch = await readEpochAsync(dataDir);
+  const eventsPath = path.join(dataDir, 'events.jsonl');
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.stat(eventsPath);
+    if (!stat.isFile()) {
+      profileCache.delete(eventsPath);
+      return analyzeWeaknessesFromEvents([]);
     }
-    try {
-      const parsed = JSON.parse(line) as RawEvent;
-      if ((parsed.epoch ?? 0) >= epoch) {
-        events.push(parsed);
-      }
-    } catch {
-      // Ignore malformed/partial line
-    }
+  } catch {
+    profileCache.delete(eventsPath);
+    return analyzeWeaknessesFromEvents([]);
   }
 
-  const profile = analyzeWeaknessesFromEvents(events);
+  const cached = profileCache.get(eventsPath);
+  if (
+    cached &&
+    cached.size === stat.size &&
+    cached.mtimeMs === stat.mtimeMs &&
+    cached.epoch === epoch
+  ) {
+    return cached.profile;
+  }
+
+  const lines = await readRecentJsonlLinesAsync(eventsPath, MAX_EVENTS_TO_SCAN, MAX_TAIL_BYTES);
+  const profile = parseLinesToProfile(lines, epoch);
   profileCache.set(eventsPath, {
     size: stat.size,
     mtimeMs: stat.mtimeMs,

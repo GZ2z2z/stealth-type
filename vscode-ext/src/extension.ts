@@ -17,6 +17,7 @@ import { TypingSession } from './session';
 import { getDataDir, TelemetryClient } from './telemetry';
 import {
   analyzeWeaknesses,
+  analyzeWeaknessesAsync,
   analyzeWeaknessesFromEvents,
   buildWeakDrillBank,
   WeaknessProfile
@@ -66,13 +67,14 @@ class StealthTypeController implements vscode.Disposable {
   private recentAccuracies: number[] = [];
   private smartHintRevealed = false;
   private smartHintTimer: NodeJS.Timeout | null = null;
+  private weakRefreshSeq = 0;
 
   constructor(context: vscode.ExtensionContext) {
     this.context = context;
     this.telemetry = new TelemetryClient({
       onEpochReset: () => {
         if (this.banksLoaded) {
-          this.refreshWeakDrillBank();
+          void this.refreshWeakDrillBankAsync();
         }
         if (this.active && this.session && this.currentBank) {
           const currentItem = this.session.getCurrentItem();
@@ -248,7 +250,25 @@ class StealthTypeController implements vscode.Disposable {
   }
 
   private refreshWeakDrillBank(): void {
+    this.weakRefreshSeq++;
     this.weakProfile = analyzeWeaknesses(getDataDir());
+    const weakBank = buildWeakDrillBank(this.weakProfile, this.staticBanks);
+    this.banks = [...this.staticBanks, weakBank];
+    if (this.currentBank?.id === 'weak-drill') {
+      this.currentBank = weakBank;
+    }
+  }
+
+  private async refreshWeakDrillBankAsync(): Promise<void> {
+    if (!this.banksLoaded || this.staticBanks.length === 0) {
+      return;
+    }
+    const seq = ++this.weakRefreshSeq;
+    const profile = await analyzeWeaknessesAsync(getDataDir());
+    if (seq !== this.weakRefreshSeq) {
+      return;
+    }
+    this.weakProfile = profile;
     const weakBank = buildWeakDrillBank(this.weakProfile, this.staticBanks);
     this.banks = [...this.staticBanks, weakBank];
     if (this.currentBank?.id === 'weak-drill') {
@@ -302,7 +322,7 @@ class StealthTypeController implements vscode.Disposable {
     if (!this.banksLoaded || this.staticBanks.length === 0) {
       this.reloadBanks();
     } else {
-      this.refreshWeakDrillBank();
+      await this.refreshWeakDrillBankAsync();
     }
     const priorityOrder = ['num-pure', 'sym-pure', 'num-ladder', 'pinky-symbols', 'right-shift', 'left-shift'];
     const orderedBanks = [...this.banks].sort((a, b) => {
@@ -769,7 +789,7 @@ class StealthTypeController implements vscode.Disposable {
     if (!this.banksLoaded || this.staticBanks.length === 0) {
       this.reloadBanks();
     } else {
-      this.refreshWeakDrillBank();
+      await this.refreshWeakDrillBankAsync();
     }
     const picked = await vscode.window.showQuickPick([
       {
@@ -888,7 +908,7 @@ class StealthTypeController implements vscode.Disposable {
           if (this.currentBank?.id === 'weak-drill') {
             this.weakLinesCompleted++;
             if (this.weakLinesCompleted % 5 === 0) {
-              this.refreshWeakDrillBank();
+              void this.refreshWeakDrillBankAsync();
             }
           }
         });

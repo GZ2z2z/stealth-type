@@ -1,0 +1,139 @@
+{
+  "description": "Shared cross-engine scoring parity fixture consumed by monitor-app (SessionEngine), vscode-ext (TypingSession), and Rust stats.rs",
+  "baseTs": 1700000000000,
+  "bankId": "en-common",
+  "bankName": "英文常用",
+  "lines": [
+    {
+      "lineId": "gold-1",
+      "targetText": "hello world",
+      "gapBeforeMs": 0,
+      "actions": [
+        { "kind": "char", "ch": "h", "dtMs": 0 },
+        { "kind": "char", "ch": "e", "dtMs": 250 },
+        { "kind": "char", "ch": "l", "dtMs": 250 },
+        { "kind": "char", "ch": "l", "dtMs": 250 },
+        { "kind": "char", "ch": "o", "dtMs": 250 },
+        { "kind": "char", "ch": " ", "dtMs": 250 },
+        { "kind": "char", "ch": "w", "dtMs": 250 },
+        { "kind": "char", "ch": "o", "dtMs": 250 },
+        { "kind": "char", "ch": "r", "dtMs": 250 },
+        { "kind": "char", "ch": "l", "dtMs": 250 },
+        { "kind": "char", "ch": "d", "dtMs": 250 }
+      ],
+      "expected": {
+        "charCount": 11,
+        "totalKeystrokes": 11,
+        "errorCount": 0,
+        "correctedCount": 0,
+        "durationMs": 2500,
+        "cpm": 240.0,
+        "wpm": 48.0,
+        "accuracy": 1.0,
+        "keystrokeAccuracy": 1.0,
+        "avgErrorLagChars": 0.0
+      }
+    },
+    {
+      "lineId": "gold-2",
+      "targetText": "async fn()",
+      "gapBeforeMs": 2000,
+      "actions": [
+        { "kind": "char", "ch": "a", "dtMs": 0 },
+        { "kind": "char", "ch": "s", "dtMs": 200 },
+        { "kind": "char", "ch": "x", "dtMs": 200 },
+        { "kind": "backspace", "dtMs": 100 },
+        { "kind": "char", "ch": "y", "dtMs": 200 },
+        { "kind": "char", "ch": "n", "dtMs": 200 },
+        { "kind": "char", "ch": "c", "dtMs": 200 },
+        { "kind": "char", "ch": " ", "dtMs": 200 },
+        { "kind": "char", "ch": "f", "dtMs": 200 },
+        { "kind": "char", "ch": "n", "dtMs": 200 },
+        { "kind": "char", "ch": "(", "dtMs": 200 },
+        { "kind": "char", "ch": ")", "dtMs": 200 }
+      ],
+      "expected": {
+        "charCount": 10,
+        "totalKeystrokes": 11,
+        "errorCount": 1,
+        "correctedCount": 1,
+        "durationMs": 2100,
+        "cpm": 257.1,
+        "wpm": 51.4,
+        "accuracy": 0.9,
+        "keystrokeAccuracy": 0.9090909090909091,
+        "avgErrorLagChars": 0.0
+      }
+    },
+    {
+      "lineId": "gold-3",
+      "targetText": "12345678",
+      "gapBeforeMs": 1500,
+      "actions": [
+        { "kind": "char", "ch": "1", "dtMs": 0 },
+        { "kind": "char", "ch": "2", "dtMs": 300 },
+        { "kind": "char", "ch": "3", "dtMs": 300 },
+        { "kind": "char", "ch": "4", "dtMs": 300 },
+        { "kind": "char", "ch": "5", "dtMs": 6000 },
+        { "kind": "char", "ch": "6", "dtMs": 300 },
+        { "kind": "char", "ch": "7", "dtMs": 300 },
+        { "kind": "char", "ch": "8", "dtMs": 300 }
+      ],
+      "expected": {
+        "charCount": 8,
+        "totalKeystrokes": 8,
+        "errorCount": 0,
+        "correctedCount": 0,
+        "durationMs": 1800,
+        "cpm": 233.3,
+        "wpm": 46.7,
+        "accuracy": 1.0,
+        "keystrokeAccuracy": 1.0,
+        "avgErrorLagChars": 0.0
+      }
+    },
+    {
+      "lineId": "gold-4",
+      "targetText": "rust_2026",
+      "gapBeforeMs": 1000,
+      "actions": [
+        { "kind": "char", "ch": "r", "dtMs": 0 },
+        { "kind": "char", "ch": "u", "dtMs": 250 },
+        { "kind": "char", "ch": "s", "dtMs": 250 },
+        { "kind": "char", "ch": "t", "dtMs": 250 },
+        { "kind": "char", "ch": "-", "dtMs": 250 },
+        { "kind": "char", "ch": "9", "dtMs": 250 },
+        { "kind": "backspace", "dtMs": 100 },
+        { "kind": "backspace", "dtMs": 100 },
+        { "kind": "char", "ch": "_", "dtMs": 250 },
+        { "kind": "char", "ch": "2", "dtMs": 250 },
+        { "kind": "char", "ch": "0", "dtMs": 250 },
+        { "kind": "char", "ch": "2", "dtMs": 250 },
+        { "kind": "char", "ch": "6", "dtMs": 250 }
+      ],
+      "expected": {
+        "charCount": 9,
+        "totalKeystrokes": 11,
+        "errorCount": 2,
+        "correctedCount": 2,
+        "durationMs": 2700,
+        "cpm": 177.8,
+        "wpm": 35.6,
+        "accuracy": 0.7777777777777778,
+        "keystrokeAccuracy": 0.8181818181818182,
+        "avgErrorLagChars": 1.0
+      }
+    }
+  ],
+  "expectedSession": {
+    "totalChars": 38,
+    "totalKeystrokes": 41,
+    "errorCount": 3,
+    "correctedCount": 3,
+    "durationMs": 9100,
+    "avgCpm": 224.2,
+    "avgWpm": 44.8,
+    "accuracy": 0.9210526315789473,
+    "keystrokeAccuracy": 0.926829268292683
+  }
+}

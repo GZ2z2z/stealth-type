@@ -1,9 +1,9 @@
-# StealthType Cross-Process & Cloud Sync Contract (v1.3.0)
+# StealthType Cross-Process & Cloud Sync Contract (v1.4.0)
 
 StealthType consists of three cooperating components sharing a unified telemetry event schema, progression/gamification model, and 16 built-in curated wordbanks (7,080 items, plus 25 compressed desktop expansion pools totaling 125,902 items):
 1. **VS Code Extension (`vscode-ext/`, v0.6.2)** — zero-edit comment-disguised typing trainer.
-2. **Windows Desktop Studio & Monitor (`monitor-app/`, v1.3.0)** — standalone Practice Studio (Zen mode, global shortcuts, timed sprint, 3-heart survival, PB ghost/pacing cursor, English TTS & dictation, AutoCoach 2.0), analytics & gamification hub, local SQLite store, built-in SSH encrypted tunnel, and remote sync client.
-3. **Windows-Native Remote Cloud Sync Server (`sync-server/`, v1.3.0)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
+2. **Windows Desktop Studio & Monitor (`monitor-app/`, v1.4.0)** — standalone Practice Studio (Zen mode, global shortcuts, timed sprint, 3-heart survival, PB ghost/pacing cursor, English TTS & dictation, AutoCoach 2.0), analytics & gamification hub, local SQLite store, built-in SSH encrypted tunnel (with Windows Job Object lifecycle cleanup), and remote sync client.
+3. **Windows-Native Remote Cloud Sync Server (`sync-server/`, v1.4.0)** — standalone Rust HTTP + SQLite server (`stealth-type-server.exe`) designed for multi-PC synchronization over an encrypted OpenSSH local port-forward tunnel.
 
 ---
 
@@ -19,7 +19,7 @@ Default path: `%USERPROFILE%\.stealth-type\` (overridable via environment variab
 | `stats.db` (+ `-wal`, `-shm`) | Owned exclusively by `monitor-app` | SQLite database (`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `cache_size=-16000`, `temp_store=MEMORY`, `wal_autocheckpoint=1000`). Stores `meta`, `sessions`, `keystrokes`, `lines`, `checkins`, `claimed_rewards`, `unlocked_items`, `equipped_items`, `rank_exams`, and `sync_outbox`. |
 | `wordbanks/*.json` | User-supplied; scanned by **both** `vscode-ext` & `monitor-app` | Optional custom wordbank packs (see §8). Overrides built-in banks on matching `id`; malformed files are ignored; `"weak-drill"` (and internal `"__auto__"`) are reserved. |
 | `exports/` | Written by `monitor-app` | User-exported session reports (`stealth-type-report-<YYYYMMDD-HHMMSS-mmm>.{csv,json}`). |
-| `backups/` | Written by `monitor-app` | Consistent SQLite snapshots (`stats-<YYYYMMDD-HHMMSS-mmm>.db`) created via parameterized `VACUUM INTO ?1`. |
+| `backups/` | Written by `monitor-app` | Consistent SQLite snapshots (`stats-<YYYYMMDD-HHMMSS-mmm>.db`) created via parameterized `VACUUM INTO ?1` with `meta.sync_token` scrubbed before return. |
 
 ---
 
@@ -165,14 +165,14 @@ Additional performance index on `keystrokes`:
 - **Quests, Milestones & Achievements**:
   - **4 Daily Quests** (`daily_keys`, `daily_lines`, `daily_precision`, `daily_weak`) + **3 Weekly Quests** (`weekly_days`, `weekly_keys`, `weekly_banks`).
   - **10 Career Milestones** + **108 Multi-stage Achievements** across categories and rarities (infinite prestige/loop stages award non-inflationary prestige rewards rather than unbounded coins/XP).
-- **Coins & Rewards Vault (94 items)**: Coins = opening credit + exam rewards + earned check-in/quest/milestone/achievement coins + 1 coin per 100 keystrokes in the current progression period minus spent coins (`unlocked_items` + `meta.coins_spent`, clamped `>= 0`). Item breakdown:
-  - `key_effect`: 30 items
-  - `keyboard_skin` (键盘工坊): 30 items
-  - `sound_pack` (实录音色): 12 items
-  - `hand_material`: 7 items
-  - `desk_theme`: 7 items
-  - `rank_frame` (动态段位框): 6 items
-  - `consumable` (连胜保护卡): 2 items
+- **Coins & Rewards Vault (188 items)**: Coins = opening credit + exam rewards + earned check-in/quest/milestone/achievement coins + 1 coin per 100 keystrokes in the current progression period minus spent coins (`unlocked_items` + `meta.coins_spent`, clamped `>= 0`). Item breakdown:
+  - `key_effect`: 60 items
+  - `keyboard_style` (键盘样式工坊): 60 items
+  - `sound_pack` (键盘音色): 24 items
+  - `hand_material` (3D 手部材质): 14 items
+  - `desk_theme` (桌面主题): 14 items
+  - `rank_frame` (动态段位框): 12 items
+  - `consumable` (实用道具): 4 items
 
 ### C. Desktop Tauri IPC Commands (camelCase JSON)
 Core analytics & practice commands:
@@ -220,7 +220,8 @@ Progression & Cloud Sync commands (v1.3.0):
 ### C. HTTP Security & Limits
 - Bounded **4-worker** `tiny_http` thread pool; all responses return `Content-Type: application/json; charset=utf-8` and `Cache-Control: no-store`.
 - Rejects any request carrying a non-empty `Origin` header with **`403 Forbidden`** (`{ "ok": false, "error": "forbidden_origin" }`).
-- Protected endpoints require `Authorization: Bearer <token>` verified via constant-time byte comparison (`401 Unauthorized` on mismatch/missing).
+- Protected endpoints require `Authorization: Bearer <token>` verified via constant-time byte comparison (`401 Unauthorized` on mismatch/missing), protected by a non-blocking **per-IP** sliding-window rate limiter (`429 Too Many Requests` without sleeping worker threads).
+- Graceful OS signal shutdown (`Ctrl+C` / console close) signals the HTTP accept loop, drains worker threads, and runs `PRAGMA wal_checkpoint(TRUNCATE)` on `cloud-sync.db`.
 - Request limits on `POST`: max body **4 MiB** (`413 payload_too_large`) and max **10,000 events/batch** (`413 batch_too_large`).
 
 ### D. REST API Endpoints (all JSON `camelCase`)
@@ -273,6 +274,7 @@ Progression & Cloud Sync commands (v1.3.0):
      }
      ```
    - Desktop client ingests pulled events with `queue_for_sync = false` (no re-queueing into `sync_outbox`, preventing ping-pong loops) and pages up to 10×2,000 events per sync run.
+   - Corrupt-row fail-fast: if any stored `sync_events.payload_json` fails JSON parsing during `pull_sync`, the server returns an explicit error identifying only the failing `seq` (never raw payload text) and does **not** advance `nextSeq` past the corrupt event.
 
 4. **`GET /api/v1/devices`** (Bearer required):
    - `200 OK`: `{ "ok": true, "devices": [ { "deviceId", "deviceName", "platform", "appVersion", "lastSeenAt", "lastSyncAt", "totalEventsPushed" } ] }`
@@ -286,6 +288,7 @@ Progression & Cloud Sync commands (v1.3.0):
 {
   "growthStartedAt": 0,
   "growthCoinCredit": 0,
+  "consumableSpent": 0,
   "passedExams": [],
   "checkins": [
     { "date": "2026-12-26", "claimedAt": 1766710000000, "xpAwarded": 60, "coinsAwarded": 20, "streakDay": 1, "usedShield": false }
@@ -305,7 +308,7 @@ Progression & Cloud Sync commands (v1.3.0):
 ```
 Growth period and merge rules
 
-- `growthStartedAt` (Unix milliseconds) and `growthCoinCredit` default to zero. On `clear_history`, both `reset_epoch` and `growth_started_at = max(now, old + 1)` advance, and preserved `unlocked_items` + `consumable_spent` are settled into `growth_coin_credit` so post-clear balance starts cleanly at `0` and newly earned coins are immediately spendable. The newer period replaces earlier check-ins, claims, and exam passes (on higher `reset_epoch`, `sync-server` wipes `progression_checkins`, `progression_claims`, and `progression_rank_exams`). Older period data cannot restore them. Inventory and equipment (`progression_unlocks`, `progression_equipped`) merge across periods and are preserved on clear/reset. The desktop stores `growth_started_at` and `growth_coin_credit` in `meta` and filters only progression queries.
+- `growthStartedAt` (Unix milliseconds), `growthCoinCredit`, and `consumableSpent` (lifetime consumable spend mirrored from `meta.coins_spent`) default to zero. `consumableSpent` merges monotonically via `max(local, remote)` across devices so consumable purchases (e.g. `streak_shield`) deduct coins consistently on every PC. On `clear_history`, both `reset_epoch` and `growth_started_at = max(now, old + 1)` advance, and preserved `unlocked_items` + `consumable_spent` are settled into `growth_coin_credit` so post-clear balance starts cleanly at `0` and newly earned coins are immediately spendable. The newer period replaces earlier check-ins, claims, and exam passes (on higher `reset_epoch`, `sync-server` wipes `progression_checkins`, `progression_claims`, and `progression_rank_exams`). Older period data cannot restore them. Inventory and equipment (`progression_unlocks`, `progression_equipped`) merge across periods and are preserved on clear/reset. The desktop stores `growth_started_at` and `growth_coin_credit` in `meta` and filters only progression queries.
 - `passedExams` merges by `targetTierId`, earliest `passedAt`, maximum `bestCpm` and `bestAccuracy`.
 - `checkins`: set-union by `date`, keeping earliest `claimedAt` (`usedShield` accepts both JSON boolean and `0`/`1` integer on server ingress).
 - `claimedRewards`: set-union by `claimKey`, keeping earliest `claimedAt`.
@@ -317,7 +320,7 @@ Growth period and merge rules
 
 ## 7. Client Outbox & Offline Tolerance (`monitor-app`)
 - **Conditional enqueue & cleanup**: Events are written to `sync_outbox` inside the same SQLite transaction as `keystrokes`/`lines`/`sessions` **only when cloud sync is enabled**. After `POST /api/v1/sync/push` returns `200 OK`, confirmed outbox rows (`seq <= pushed_seq`) are automatically pruned so `stats.db` stays bounded.
-- `sync_now()` is serialized by `db.sync_lock`, pushes up to 20×2,000 outbox events + local `ProgressionSyncState` (over the built-in or external SSH encrypted tunnel), advances `sync_last_pushed_seq` and prunes confirmed rows only after server `200 OK`, then pulls paginated remote events (`queue_for_sync = false`) and CRDT-merges remote progression.
+- `sync_now()` is serialized by `db.sync_lock`, pushes up to 20×2,000 outbox events + local `ProgressionSyncState` (over the built-in or external SSH encrypted tunnel), strictly verifies full batch acknowledgement (`accepted + duplicates == sent_count`) before advancing `sync_last_pushed_seq` and pruning confirmed rows, then pulls paginated remote events (`queue_for_sync = false`) and CRDT-merges remote progression.
 - If the SSH tunnel or remote server is unreachable, `sync_now()` sets `state = "offline"` and preserves every pending outbox row intact for automatic catch-up on the next sync.
 
 ---
