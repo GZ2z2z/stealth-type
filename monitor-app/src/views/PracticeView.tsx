@@ -17,6 +17,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Shuffle,
   SkipForward,
   SlidersHorizontal,
   Sparkles,
@@ -36,6 +37,22 @@ import {
   loadAutoCoachSnapshot,
   saveAutoCoachSnapshot
 } from '../typing/autoCoach';
+import {
+  describeAdaptiveSlot,
+  formatRoundSummary,
+  parseConfusionRequest,
+  pickFallbackBanksForSlot,
+  planAdaptiveRound,
+  type AdaptiveDirection,
+  type AdaptiveRole,
+  type AdaptiveSlot
+} from '../typing/adaptiveRotation';
+import { extractEnglishWords, isDynamicBankId } from '../typing/adaptiveItems';
+import { drawPracticeSet, markPracticeLineShown } from '../typing/practiceDraw';
+import {
+  AdaptiveRoundCoordinator,
+  type RotationSnapshot
+} from '../typing/adaptiveProgress';
 import {
   normalizeKeyboardStyle,
   normalizeKeyEffect as normalizeAllKeyEffect
@@ -162,6 +179,17 @@ interface ActiveRunConfig {
   mode: PracticeMode;
   targetLineCount: number;
   isAuto: boolean;
+  intent: 'normal' | 'replay';
+  isAdaptive?: boolean;
+  roundNo?: number;
+  slotId?: string;
+  bankKey?: string;
+  category?: string;
+  role?: AdaptiveRole;
+  direction?: AdaptiveDirection;
+  itemOrigIndices?: number[];
+  isDynamic?: boolean;
+  sourceBankLen?: number;
   replayContext: ReplayStageContext | null;
   items: WordbankData['items'];
 }
@@ -174,6 +202,13 @@ interface CompletedSetState {
   nextStageLabel: string | null;
   dailyRoundCompleted: boolean;
   isAuto: boolean;
+  isAdaptive?: boolean;
+  isRoundEnd?: boolean;
+  isReplay?: boolean;
+  roundSummaryText?: string | null;
+  preparingNextRound?: boolean;
+  nextRoundError?: string | null;
+  pendingRoundNo?: number;
   isSprint: boolean;
   isSurvival: boolean;
   earnedXp: number;
@@ -312,22 +347,6 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
-/**
- * Slices `count` items starting at `offset`, wrapping around when a bank has fewer
- * items than `count` so AutoCoach stages never stall early on small/custom banks.
- */
-function pickSetSlice(bank: WordbankData, count: number, offset: number): WordbankData['items'] {
-  if (bank.items.length === 0) {
-    return [];
-  }
-  const size = Math.max(1, count);
-  const out: WordbankData['items'] = [];
-  for (let i = 0; i < size; i += 1) {
-    out.push(bank.items[(offset + i) % bank.items.length]);
-  }
-  return out;
-}
-
 function resolveAvailableBankId(requestedId: string, metas: WordbankMeta[], stageIndex?: number): string {
   if (
     requestedId.startsWith('confusion:') ||
@@ -378,7 +397,13 @@ export function PracticeView({
   const visuals = useVisuals();
   const [prefs, setPrefs] = useState<PracticePrefs>(() => loadPrefs());
   const [adaptivePlan, setAdaptivePlan] = useState<AdaptiveCoachPlan | null>(null);
-  const [adaptiveStageIdx, setAdaptiveStageIdx] = useState(0);
+  const [activeEngine, setActiveEngine] = useState<'adaptive' | 'classic' | 'manual' | 'exam'>('classic');
+  const [adaptiveSlots, setAdaptiveSlots] = useState<AdaptiveSlot[]>([]);
+  const [adaptiveRoundNo, setAdaptiveRoundNo] = useState(0);
+  const [adaptiveActiveSlotIdx, setAdaptiveActiveSlotIdx] = useState(0);
+  const [adaptiveNormalSlotIdx, setAdaptiveNormalSlotIdx] = useState(0);
+  const [adaptiveIsReplay, setAdaptiveIsReplay] = useState(false);
+  const [adaptiveRetryAvailable, setAdaptiveRetryAvailable] = useState(false);
   const [adaptiveExpanded, setAdaptiveExpanded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sprintSecondsLeft, setSprintSecondsLeft] = useState<number | null>(null);
@@ -445,7 +470,29 @@ export function PracticeView({
   const bannerTimerRef = useRef<number | null>(null);
   const pausedAtRef = useRef(0);
   const adaptivePlanRef = useRef<AdaptiveCoachPlan | null>(null);
-  const adaptiveStageIdxRef = useRef(0);
+  const activeEngineRef = useRef<'adaptive' | 'classic' | 'manual' | 'exam'>('classic');
+  const adaptiveSlotsRef = useRef<AdaptiveSlot[]>([]);
+  const adaptiveRoundNoRef = useRef(0);
+  const adaptiveActiveSlotIdxRef = useRef(0);
+  const adaptiveNormalSlotIdxRef = useRef(0);
+  const adaptiveIsReplayRef = useRef(false);
+  const adaptiveCoordinatorRef = useRef<AdaptiveRoundCoordinator | null>(null);
+  if (!adaptiveCoordinatorRef.current) {
+    adaptiveCoordinatorRef.current = new AdaptiveRoundCoordinator();
+  }
+  const getCoordinator = useCallback(() => {
+    if (!adaptiveCoordinatorRef.current) {
+      adaptiveCoordinatorRef.current = new AdaptiveRoundCoordinator();
+    }
+    return adaptiveCoordinatorRef.current;
+  }, []);
+  const adaptiveRecentWordsRef = useRef<string[][]>([]);
+  const adaptiveRunWordsRef = useRef<Set<string>>(new Set());
+  const adaptiveRunInstanceRef = useRef(0);
+  const adaptiveRetryFnRef = useRef<(() => void) | null>(null);
+  const startClassicAutoCoachRef = useRef<(metas?: WordbankMeta[], bannerPrefix?: string) => Promise<void>>(
+    async () => {}
+  );
   const lineStartActiveMsRef = useRef(0);
   const lineCharTimestampsRef = useRef<number[]>([]);
   const lineHadErrorRef = useRef(false);
@@ -460,7 +507,6 @@ export function PracticeView({
   const survivalPoolCursorRef = useRef(0);
   const lastSpokenWordRef = useRef('');
   const speechUnavailableNoticedRef = useRef(false);
-  const batchCursorRef = useRef<Record<string, number>>({});
   const stageTargetRef = useRef(MANUAL_SET_SIZE);
   const replayStageRef = useRef<ReplayStageContext | null>(null);
   const runConfigRef = useRef<ActiveRunConfig | null>(null);
@@ -504,7 +550,12 @@ export function PracticeView({
   examSubmittingRef.current = examSubmitting;
   settingsOpenRef.current = settingsOpen;
   adaptivePlanRef.current = adaptivePlan;
-  adaptiveStageIdxRef.current = adaptiveStageIdx;
+  activeEngineRef.current = activeEngine;
+  adaptiveSlotsRef.current = adaptiveSlots;
+  adaptiveRoundNoRef.current = adaptiveRoundNo;
+  adaptiveActiveSlotIdxRef.current = adaptiveActiveSlotIdx;
+  adaptiveNormalSlotIdxRef.current = adaptiveNormalSlotIdx;
+  adaptiveIsReplayRef.current = adaptiveIsReplay;
   onSessionCompletedRef.current = onSessionCompleted ?? onSessionSynced;
   onExamFinishedRef.current = onExamFinished;
 
@@ -684,32 +735,37 @@ export function PracticeView({
     return { label, tip: st.tip };
   }, []);
 
-  const refreshAdaptivePlanAfterFlush = useCallback(async (prevStageId: string | null) => {
-    if (!prefsRef.current.autoMode || prefsRef.current.autoCoachEngine === 'classic') {
-      return;
-    }
-    try {
-      await flushEvents();
-      const plan = await api.getAdaptiveCoachPlan();
-      if (unmountedRef.current || !plan || plan.stages.length === 0) return;
-      adaptivePlanRef.current = plan;
-      setAdaptivePlan(plan);
-      if (prevStageId) {
-        const foundIdx = plan.stages.findIndex((s) => s.id === prevStageId);
-        if (foundIdx >= 0) {
-          adaptiveStageIdxRef.current = foundIdx;
-          setAdaptiveStageIdx(foundIdx);
-          return;
-        }
-      }
-      if (adaptiveStageIdxRef.current >= plan.stages.length) {
-        adaptiveStageIdxRef.current = 0;
-        setAdaptiveStageIdx(0);
-      }
-    } catch {
-      // Keep existing plan on transient refresh errors
-    }
-  }, [flushEvents]);
+  const getIsAdaptiveEligible = useCallback(
+    () =>
+      !isDiscarded() &&
+      !unmountedRef.current &&
+      prefsRef.current.autoMode &&
+      prefsRef.current.autoCoachEngine !== 'classic' &&
+      (prefsRef.current.practiceMode ?? 'standard') === 'standard' &&
+      !activeExamRef.current,
+    [isDiscarded]
+  );
+
+  const setActualEngine = useCallback((engine: 'adaptive' | 'classic' | 'manual' | 'exam') => {
+    activeEngineRef.current = engine;
+    setActiveEngine(engine);
+  }, []);
+
+  const syncAdaptiveRibbon = useCallback(
+    (roundNo: number, slots: AdaptiveSlot[], activeIdx: number, normalIdx: number, isReplay: boolean) => {
+      adaptiveRoundNoRef.current = roundNo;
+      adaptiveSlotsRef.current = slots;
+      adaptiveActiveSlotIdxRef.current = activeIdx;
+      adaptiveNormalSlotIdxRef.current = normalIdx;
+      adaptiveIsReplayRef.current = isReplay;
+      setAdaptiveRoundNo(roundNo);
+      setAdaptiveSlots(slots);
+      setAdaptiveActiveSlotIdx(activeIdx);
+      setAdaptiveNormalSlotIdx(normalIdx);
+      setAdaptiveIsReplay(isReplay);
+    },
+    []
+  );
 
   const startBankSession = useCallback(
     async (
@@ -717,7 +773,7 @@ export function PracticeView({
       options: {
         isAuto: boolean;
         targetLines?: number;
-        advanceCursor?: boolean;
+        reuse?: { bank: WordbankData; items: WordbankData['items'] };
         stageIndex?: number;
         stageId?: string | null;
         stageLabel?: string | null;
@@ -727,6 +783,10 @@ export function PracticeView({
         modeOverride?: PracticeMode;
       }
     ) => {
+      getCoordinator().invalidate();
+      adaptiveRetryFnRef.current = null;
+      setAdaptiveRetryAvailable(false);
+      setActualEngine(options.isAuto ? 'classic' : 'manual');
       loadSeqRef.current += 1;
       const reqId = loadSeqRef.current;
 
@@ -754,7 +814,7 @@ export function PracticeView({
         rawRequestId === 'weak-drill' ||
         rawRequestId === 'full-benchmark' ||
         rawRequestId.startsWith('confusion:');
-      if (!isSpecialBankId && !metas.some((m) => m.id === rawRequestId)) {
+      if (!options.reuse && !isSpecialBankId && !metas.some((m) => m.id === rawRequestId)) {
         try {
           const refreshedMetas = await api.listWordbanks();
           if (reqId !== loadSeqRef.current || unmountedRef.current) {
@@ -782,7 +842,7 @@ export function PracticeView({
 
       try {
         // Ensure recent keystrokes hit SQLite before building a fresh weak-drill set.
-        if (bankId === 'weak-drill') {
+        if (!options.reuse && bankId === 'weak-drill') {
           await flushEvents();
           if (reqId !== loadSeqRef.current || unmountedRef.current) {
             return;
@@ -790,7 +850,9 @@ export function PracticeView({
         }
 
         let bank: WordbankData;
-        if (bankId.startsWith('confusion:')) {
+        if (options.reuse) {
+          bank = options.reuse.bank;
+        } else if (bankId.startsWith('confusion:')) {
           const rest = bankId.slice('confusion:'.length);
           const sep = rest.indexOf(':');
           const rawExp = sep === -1 ? rest : rest.slice(0, sep);
@@ -867,16 +929,33 @@ export function PracticeView({
               ? Math.min(bank.items.length, SURVIVAL_UPCOMING_KEEP + 1)
               : (options.targetLines ?? Math.min(bank.items.length, MANUAL_SET_SIZE));
 
-        // Fresh weak-drill sets are ranked highest-priority first; reset offset to 0 unless stepping within same set.
-        const prevOffset =
-          bank.id === 'weak-drill' && !options.advanceCursor ? 0 : (batchCursorRef.current[rawRequestId] ?? 0);
-        const offset = options.advanceCursor
-          ? (prevOffset + targetCount) % bank.items.length
-          : prevOffset % bank.items.length;
-        batchCursorRef.current[rawRequestId] = offset;
-
-        const sliced = pickSetSlice(bank, targetCount, offset);
-        survivalPoolCursorRef.current = (offset + sliced.length) % bank.items.length;
+        if (isDiscarded()) return;
+        let sliced: WordbankData['items'];
+        let isDynamicRun = isDynamicBankId(rawRequestId, bank.id);
+        if (options.reuse) {
+          sliced = options.reuse.items;
+        } else if (rawRequestId === 'full-benchmark') {
+          // The backend already samples and shuffles the 20-question assessment.
+          sliced = bank.items.slice(0, targetCount);
+          isDynamicRun = true;
+        } else {
+          const draw = drawPracticeSet(bank, {
+            requestBankId: rawRequestId,
+            targetCount,
+            recentLineKeys: getCoordinator().getSnapshot().recentLineKeys
+          });
+          sliced = draw.items;
+          isDynamicRun = draw.isDynamic;
+          if (pMode !== 'standard') bank = { ...bank, items: draw.pool };
+        }
+        if (!sliced.length) {
+          setLoadError('该词库暂无可用的练习内容');
+          setActiveBank(null);
+          setSessionItems([]);
+          setSnapshot(null);
+          return;
+        }
+        survivalPoolCursorRef.current = sliced.length % bank.items.length;
 
         const engine = new SessionEngine(bank.id, bank.name);
         const snap = engine.startLine(sliced[0]);
@@ -894,6 +973,9 @@ export function PracticeView({
           mode: pMode,
           targetLineCount: sliced.length,
           isAuto: options.isAuto,
+          intent: options.replayContext ? 'replay' : 'normal',
+          isAdaptive: false,
+          isDynamic: isDynamicRun,
           replayContext: options.replayContext ?? null,
           items: sliced
         };
@@ -942,11 +1024,714 @@ export function PracticeView({
         }
       }
     },
-    [clearHeldKeys, finalizeCurrentEngine, flushEvents, formatStageStatus, resetSmartTimer]
+    [clearHeldKeys, finalizeCurrentEngine, flushEvents, formatStageStatus, getCoordinator, isDiscarded, resetSmartTimer, setActualEngine]
+  );
+
+  const startAdaptiveSlot = useCallback(
+    async (
+      slot: AdaptiveSlot,
+      options: {
+        roundNo: number;
+        roundSlots: AdaptiveSlot[];
+        slotIndex: number;
+        normalIndex: number;
+        intent: 'normal' | 'replay';
+        seq: number;
+        metasOverride?: WordbankMeta[];
+        planOverride?: AdaptiveCoachPlan | null;
+        bannerPrefix?: string;
+        reuse?: {
+          bank: WordbankData;
+          items: WordbankData['items'];
+          origIndices?: number[];
+          isDynamic?: boolean;
+          sourceBankLen?: number;
+        };
+      }
+    ): Promise<boolean> => {
+      const coordinator = getCoordinator();
+      if (!coordinator.isCurrent(options.seq, getIsAdaptiveEligible)) {
+        return false;
+      }
+      loadSeqRef.current += 1;
+      const reqId = loadSeqRef.current;
+      const runInstance = ++adaptiveRunInstanceRef.current;
+
+      setActualEngine('adaptive');
+      setLoading(true);
+      setLoadError(null);
+      adaptiveRetryFnRef.current = null;
+      setAdaptiveRetryAvailable(false);
+      setCompletedSet(null);
+      setModalDismissed(false);
+      setActiveExam(null);
+      setExamResult(null);
+      setExamSubmitting(false);
+      setExamSubmitError(null);
+      pendingExamSubmissionRef.current = null;
+      setLastWasError(false);
+      setLastPressed(null);
+      cancelSpeechSynthesis();
+      clearHeldKeys();
+      finalizeCurrentEngine();
+
+      const snap = coordinator.getSnapshot();
+      let metas = options.metasOverride ?? bankMetasRef.current;
+      const planForCopy = options.planOverride !== undefined ? options.planOverride : adaptivePlanRef.current;
+
+      const applyLoaded = (
+        chosenSlot: AdaptiveSlot,
+        updatedSlots: AdaptiveSlot[],
+        bank: WordbankData,
+        items: WordbankData['items'],
+        origIndices: number[] | undefined,
+        isDynamic: boolean,
+        sourceBankLen: number | undefined
+      ) => {
+        sprintStartedRef.current = false;
+        sprintDurationLimitMsRef.current = null;
+        sprintRemainingRef.current = null;
+        sprintSecRef.current = null;
+        setSprintSecondsLeft(null);
+        heartsLeftRef.current = 3;
+        setHeartsLeft(3);
+        survivalMistakesRef.current = [];
+        lineStartActiveMsRef.current = 0;
+        lineCharTimestampsRef.current = [];
+        lineHadErrorRef.current = false;
+        slowestSegmentRef.current = null;
+        lastSpokenWordRef.current = '';
+        adaptiveRunWordsRef.current = new Set();
+        setPaceCharIndex(null);
+
+        const copy = describeAdaptiveSlot(
+          chosenSlot,
+          options.roundNo,
+          options.slotIndex,
+          updatedSlots.length,
+          metas,
+          planForCopy,
+          snap.recent
+        );
+        const headerLabel =
+          options.intent === 'replay' ? `单独练习 · ${copy.stageHeader}` : copy.stageHeader;
+
+        const engine = new SessionEngine(bank.id, bank.name);
+        const firstSnap = engine.startLine(items[0]!);
+
+        runConfigRef.current = {
+          requestBankId: chosenSlot.requestBankId,
+          displayBankId: bank.id,
+          stageId: chosenSlot.sourceStageId ?? null,
+          stageLabel: headerLabel,
+          mode: 'standard',
+          targetLineCount: items.length,
+          isAuto: true,
+          intent: options.intent,
+          isAdaptive: true,
+          roundNo: options.roundNo,
+          slotId: chosenSlot.slotId,
+          bankKey: chosenSlot.bankKey,
+          category: chosenSlot.category,
+          role: chosenSlot.role,
+          direction: chosenSlot.direction,
+          itemOrigIndices: origIndices,
+          isDynamic,
+          sourceBankLen,
+          replayContext:
+            options.intent === 'replay'
+              ? {
+                  bankId: chosenSlot.requestBankId,
+                  bankName: bank.name,
+                  targetLines: items.length,
+                  label: headerLabel,
+                  stageId: chosenSlot.sourceStageId ?? null
+                }
+              : null,
+          items
+        };
+
+        engineRef.current = engine;
+        sessionStartEmittedRef.current = false;
+        stageTargetRef.current = items.length;
+        replayStageRef.current = runConfigRef.current.replayContext;
+        recentAccuraciesRef.current = [];
+        sessionLinesRef.current = 0;
+        sessionLineScaledXpRef.current = 0;
+
+        syncAdaptiveRibbon(
+          options.roundNo,
+          updatedSlots,
+          options.slotIndex,
+          options.normalIndex,
+          options.intent === 'replay'
+        );
+        setActiveBank(bank);
+        setSessionItems(items);
+        setCurrentIndex(0);
+        setSnapshot(firstSnap);
+        setPaused(false);
+        setIdleTimedOut(false);
+        setSessionLinesDone(0);
+        setSessionLineScaledXp(0);
+        prevComboRef.current = 0;
+        setCoachLabel(headerLabel);
+        setCoachTip(copy.reason);
+
+        if (options.bannerPrefix) {
+          showTransientBanner(`${options.bannerPrefix}${copy.roleTitle} · ${bank.name}`);
+        } else if (options.intent === 'replay') {
+          showTransientBanner(`单独练习，不改变本轮进度（${bank.name}）`);
+        }
+
+        if (bank.description) {
+          setBankMetas((prev) =>
+            prev.map((m) => (m.id === bank.id ? { ...m, description: bank.description ?? m.description } : m))
+          );
+        }
+
+        setLoading(false);
+        resetSmartTimer();
+      };
+
+      if (options.reuse && options.reuse.items.length > 0) {
+        applyLoaded(
+          slot,
+          options.roundSlots,
+          options.reuse.bank,
+          options.reuse.items,
+          options.reuse.origIndices,
+          Boolean(options.reuse.isDynamic),
+          options.reuse.sourceBankLen
+        );
+        return true;
+      }
+
+      const recentWordsSet = new Set<string>();
+      for (const batch of adaptiveRecentWordsRef.current) {
+        for (const w of batch) recentWordsSet.add(w);
+      }
+
+      const fetchSlotBank = async (cand: AdaptiveSlot) => {
+        if (cand.requestBankId === 'weak-drill') {
+          await flushEvents();
+          if (
+            !coordinator.isCurrent(options.seq, getIsAdaptiveEligible) ||
+            reqId !== loadSeqRef.current ||
+            runInstance !== adaptiveRunInstanceRef.current
+          ) {
+            return null;
+          }
+        }
+
+        let bank: WordbankData;
+        if (cand.requestBankId.startsWith('confusion:')) {
+          const parsed = parseConfusionRequest(cand.requestBankId);
+          if (!parsed) {
+            throw new Error('无效的易混专练请求');
+          }
+          bank = await api.getConfusionDrill(parsed.expected, parsed.actual, 14);
+        } else {
+          bank = await api.getWordbankItems(cand.requestBankId);
+        }
+
+        if (
+          !coordinator.isCurrent(options.seq, getIsAdaptiveEligible) ||
+          reqId !== loadSeqRef.current ||
+          runInstance !== adaptiveRunInstanceRef.current
+        ) {
+          return null;
+        }
+
+        return bank;
+      };
+
+      const blockedKeys = new Set<string>();
+      const usedInRound = new Set(
+        options.roundSlots
+          .filter((s) => s.slotId !== slot.slotId)
+          .map((s) => s.bankKey)
+      );
+      let candidates: AdaptiveSlot[] = [slot];
+      let refreshedMetas = false;
+
+      for (let attempt = 0; attempt < candidates.length; attempt += 1) {
+        const cand = candidates[attempt]!;
+        let failed = false;
+        try {
+          const bank = await fetchSlotBank(cand);
+          if (!bank || !coordinator.isCurrent(options.seq, getIsAdaptiveEligible) ||
+              reqId !== loadSeqRef.current || runInstance !== adaptiveRunInstanceRef.current) {
+            return false;
+          }
+          const selected = drawPracticeSet(bank, {
+            requestBankId: cand.requestBankId,
+            targetCount: cand.targetLines,
+            recentLineKeys: snap.recentLineKeys,
+            recentEnglishWords: recentWordsSet
+          });
+          if (selected.items.length === 0) {
+            failed = true;
+          } else {
+            let nextSlots = options.roundSlots;
+            if (attempt > 0) {
+              nextSlots = options.roundSlots.map((s) =>
+                s.slotId === slot.slotId ? { ...cand, slotId: slot.slotId } : s
+              );
+              if (options.intent === 'normal') {
+                coordinator.replaceSlot(options.roundNo, slot.slotId, cand, Date.now());
+              }
+              showTransientBanner(`原词库不可用，已替换为「${bank.name}」`, 'warn');
+            }
+            applyLoaded(
+              cand,
+              nextSlots,
+              bank,
+              selected.items,
+              selected.origIndices,
+              selected.isDynamic,
+              bank.items.length
+            );
+            return true;
+          }
+        } catch {
+          if (
+            !coordinator.isCurrent(options.seq, getIsAdaptiveEligible) ||
+            reqId !== loadSeqRef.current ||
+            runInstance !== adaptiveRunInstanceRef.current
+          ) {
+            return false;
+          }
+          failed = true;
+        }
+
+        if (failed) {
+          blockedKeys.add(cand.bankKey);
+          if (!refreshedMetas) {
+            refreshedMetas = true;
+            try {
+              const latest = await api.listWordbanks();
+              if (
+                !coordinator.isCurrent(options.seq, getIsAdaptiveEligible) ||
+                reqId !== loadSeqRef.current ||
+                runInstance !== adaptiveRunInstanceRef.current
+              ) {
+                return false;
+              }
+              if (latest.length > 0) {
+                metas = latest;
+                bankMetasRef.current = latest;
+                setBankMetas(latest);
+              }
+            } catch {
+              // Keep existing metas on refresh error
+            }
+            if (!coordinator.isCurrent(options.seq, getIsAdaptiveEligible)) return false;
+            const fallbacks = pickFallbackBanksForSlot(
+              slot,
+              metas,
+              snap.recent,
+              options.roundNo,
+              usedInRound,
+              blockedKeys,
+              2
+            );
+            candidates = [...candidates, ...fallbacks];
+          }
+        }
+      }
+
+      if (
+        coordinator.isCurrent(options.seq, getIsAdaptiveEligible) &&
+        reqId === loadSeqRef.current &&
+        runInstance === adaptiveRunInstanceRef.current
+      ) {
+        setLoadError('当前词库及备选均不可用，请重试');
+        setActiveBank(null);
+        setSessionItems([]);
+        setSnapshot(null);
+        setLoading(false);
+        adaptiveRetryFnRef.current = () => {
+          const retrySeq = coordinator.beginRequest();
+          void startAdaptiveSlot(slot, {
+            ...options,
+            seq: retrySeq,
+            metasOverride: bankMetasRef.current
+          });
+        };
+        setAdaptiveRetryAvailable(true);
+      }
+      return false;
+    },
+    [
+      clearHeldKeys,
+      finalizeCurrentEngine,
+      flushEvents,
+      getCoordinator,
+      getIsAdaptiveEligible,
+      resetSmartTimer,
+      setActualEngine,
+      showTransientBanner,
+      syncAdaptiveRibbon
+    ]
+  );
+
+  const prepareNextAdaptiveRoundForModal = useCallback(
+    async (seq: number, pendingRoundNo: number): Promise<RotationSnapshot | null> => {
+      const coordinator = getCoordinator();
+      const result = await coordinator.prepareNextRound(
+        {
+          flushEvents,
+          getPlan: () => api.getAdaptiveCoachPlan(),
+          getMetas: () => api.listWordbanks(),
+          isActive: getIsAdaptiveEligible
+        },
+        seq
+      );
+      if (!coordinator.isCurrent(seq, getIsAdaptiveEligible)) {
+        return null;
+      }
+      if (result.status === 'ready' && result.snapshot && result.snapshot.slots.length > 0) {
+        if (result.plan !== undefined) {
+          adaptivePlanRef.current = result.plan;
+          setAdaptivePlan(result.plan);
+        }
+        const firstSlot = result.snapshot.slots[0]!;
+        const nextCopy = describeAdaptiveSlot(
+          firstSlot,
+          result.snapshot.roundNo,
+          0,
+          result.snapshot.slots.length,
+          bankMetasRef.current,
+          result.plan ?? adaptivePlanRef.current,
+          result.snapshot.recent
+        );
+        setCompletedSet((prev) =>
+          prev && prev.pendingRoundNo === pendingRoundNo
+            ? {
+                ...prev,
+                preparingNextRound: false,
+                nextRoundError: null,
+                nextStageLabel: `${nextCopy.roleTitle} · ${nextCopy.bankName}`
+              }
+            : prev
+        );
+        return result.snapshot;
+      }
+      if (result.status === 'empty' || result.status === 'error') {
+        const msg =
+          result.status === 'empty'
+            ? '暂无可用词库安排下一轮，请点击重试'
+            : '下一轮诊断加载失败，请点击重试';
+        setCompletedSet((prev) =>
+          prev && prev.pendingRoundNo === pendingRoundNo
+            ? {
+                ...prev,
+                preparingNextRound: false,
+                nextRoundError: msg,
+                nextStageLabel: null
+              }
+            : prev
+        );
+      }
+      return null;
+    },
+    [flushEvents, getCoordinator, getIsAdaptiveEligible]
+  );
+
+  const startClassicAutoCoachRun = useCallback(
+    async (metas?: WordbankMeta[], bannerPrefix?: string) => {
+      getCoordinator().invalidate();
+      setActualEngine('classic');
+      coachRef.current.ensureDate();
+      const st = coachRef.current.getCurrentStage();
+      const remaining = Math.max(1, st.targetLines - st.lineInStage);
+      if (bannerPrefix) {
+        showTransientBanner(`${bannerPrefix}${coachRef.current.getStatusLabel()}`);
+      }
+      await startBankSession(st.bankId, {
+        isAuto: true,
+        targetLines: remaining,
+        stageIndex: st.stageIndex,
+        metasOverride: metas
+      });
+    },
+    [getCoordinator, setActualEngine, showTransientBanner, startBankSession]
+  );
+  startClassicAutoCoachRef.current = startClassicAutoCoachRun;
+
+  const enterAdaptiveMode = useCallback(
+    async (metasOverride?: WordbankMeta[], bannerPrefix?: string) => {
+      // Invalidate pending manual/exam loads before waiting for a new diagnosis.
+      loadSeqRef.current += 1;
+      activeExamRef.current = null;
+      setActiveExam(null);
+      finalizeCurrentEngine();
+      const coordinator = getCoordinator();
+      const seq = coordinator.beginRequest();
+      setLoading(true);
+      setLoadError(null);
+      adaptiveRetryFnRef.current = null;
+      setAdaptiveRetryAvailable(false);
+
+      const now = Date.now();
+      coordinator.reloadFromStorage(now);
+      coordinator.expireIfStale(now);
+      const snap = coordinator.getSnapshot();
+
+      const metas =
+        metasOverride && metasOverride.length > 0 ? metasOverride : bankMetasRef.current;
+
+      // Resume an active unfinished round cleanly without re-planning.
+      if (snap.slots.length > 0 && snap.nextIndex < snap.slots.length) {
+        const slot = snap.slots[snap.nextIndex]!;
+        setActualEngine('adaptive');
+        syncAdaptiveRibbon(snap.roundNo, snap.slots, snap.nextIndex, snap.nextIndex, false);
+        // Fetch diagnosis strictly for the info strip & weak-stage counts without altering frozen slots.
+        void api
+          .getAdaptiveCoachPlan()
+          .then((plan) => {
+            if (!coordinator.isCurrent(seq, getIsAdaptiveEligible) || !plan) return;
+            adaptivePlanRef.current = plan;
+            setAdaptivePlan(plan);
+          })
+          .catch(() => {
+            // Keep UI working without diagnosis strip if refresh fails transiently
+          });
+        await startAdaptiveSlot(slot, {
+          roundNo: snap.roundNo,
+          roundSlots: snap.slots,
+          slotIndex: snap.nextIndex,
+          normalIndex: snap.nextIndex,
+          intent: 'normal',
+          seq,
+          metasOverride: metas,
+          bannerPrefix
+        });
+        return;
+      }
+
+      // Otherwise flush events, diagnose, plan a new round, and persist it.
+      try {
+        await flushEvents();
+        if (!coordinator.isCurrent(seq, getIsAdaptiveEligible)) {
+          return;
+        }
+        const [plan, freshMetas] = await Promise.all([
+          api.getAdaptiveCoachPlan(),
+          metasOverride && metasOverride.length > 0
+            ? Promise.resolve(metasOverride)
+            : api.listWordbanks().catch(() => metas)
+        ]);
+        if (!coordinator.isCurrent(seq, getIsAdaptiveEligible)) {
+          return;
+        }
+        if (freshMetas.length > 0) {
+          bankMetasRef.current = freshMetas;
+          setBankMetas(freshMetas);
+        }
+        if (freshMetas.length === 0) {
+          setLoadError('暂无可用词库，请稍后重试');
+          setLoading(false);
+          adaptiveRetryFnRef.current = () => {
+            void enterAdaptiveMode(undefined, bannerPrefix);
+          };
+          setAdaptiveRetryAvailable(true);
+          return;
+        }
+
+        if (!plan || plan.stages.length === 0) {
+          showTransientBanner('暂用经典训练', 'warn');
+          await startClassicAutoCoachRef.current(freshMetas, bannerPrefix);
+          return;
+        }
+
+        const planned = planAdaptiveRound(plan, freshMetas, snap.recent, snap.roundNo + 1);
+        if (!planned.mode || planned.slots.length === 0) {
+          setLoadError('暂无可编排的可用词库，请稍后重试');
+          setLoading(false);
+          adaptiveRetryFnRef.current = () => {
+            void enterAdaptiveMode(undefined, bannerPrefix);
+          };
+          setAdaptiveRetryAvailable(true);
+          return;
+        }
+
+        const nextRoundNo = snap.roundNo + 1;
+        const nextSnap: RotationSnapshot = {
+          ...snap,
+          roundNo: nextRoundNo,
+          slots: planned.slots,
+          nextIndex: 0,
+          recent: snap.recent.filter((r) => r.roundNo >= Math.max(0, nextRoundNo - 3)),
+          updatedAt: Date.now()
+        };
+        if (!coordinator.commitSnapshot(nextSnap, seq, getIsAdaptiveEligible)) {
+          return;
+        }
+        adaptivePlanRef.current = plan;
+        setAdaptivePlan(plan);
+        setActualEngine('adaptive');
+        await startAdaptiveSlot(planned.slots[0]!, {
+          roundNo: nextSnap.roundNo,
+          roundSlots: nextSnap.slots,
+          slotIndex: 0,
+          normalIndex: 0,
+          intent: 'normal',
+          seq,
+          metasOverride: freshMetas,
+          planOverride: plan,
+          bannerPrefix
+        });
+      } catch {
+        if (!coordinator.isCurrent(seq, getIsAdaptiveEligible)) {
+          return;
+        }
+        if (metas.length === 0) {
+          setLoadError('无法加载智能训练计划，请重试');
+          setLoading(false);
+          adaptiveRetryFnRef.current = () => {
+            void enterAdaptiveMode(undefined, bannerPrefix);
+          };
+          setAdaptiveRetryAvailable(true);
+          return;
+        }
+        showTransientBanner('暂用经典训练', 'warn');
+        await startClassicAutoCoachRef.current(metas, bannerPrefix);
+      }
+    },
+    [
+      finalizeCurrentEngine,
+      flushEvents,
+      getCoordinator,
+      getIsAdaptiveEligible,
+      setActualEngine,
+      showTransientBanner,
+      startAdaptiveSlot,
+      syncAdaptiveRibbon
+    ]
+  );
+
+  const launchNextAdaptiveStage = useCallback(
+    async (isSkip: boolean) => {
+      const coordinator = getCoordinator();
+      const lockToken = coordinator.acquireLaunchLock();
+      if (lockToken === null) {
+        return;
+      }
+      try {
+        const cfg = runConfigRef.current;
+        if (isSkip) {
+          if (cfg?.isAdaptive && cfg.intent === 'normal' && cfg.roundNo !== undefined && cfg.slotId) {
+            const settleRes = coordinator.settleCurrentSlot(
+              cfg.roundNo,
+              cfg.slotId,
+              'skipped',
+              Date.now()
+            );
+            if (settleRes.roundEnded) {
+              const seq = coordinator.beginRequest();
+              const nextSnap = await prepareNextAdaptiveRoundForModal(seq, cfg.roundNo);
+              if (!coordinator.isCurrent(seq, getIsAdaptiveEligible)) return;
+              if (nextSnap && nextSnap.slots.length > 0) {
+                await startAdaptiveSlot(nextSnap.slots[0]!, {
+                  roundNo: nextSnap.roundNo,
+                  roundSlots: nextSnap.slots,
+                  slotIndex: 0,
+                  normalIndex: 0,
+                  intent: 'normal',
+                  seq
+                });
+              } else {
+                setLoadError('下一轮安排失败，请点击重试');
+                setActiveBank(null);
+                setSessionItems([]);
+                setSnapshot(null);
+                setLoading(false);
+                adaptiveRetryFnRef.current = () => {
+                  void enterAdaptiveMode();
+                };
+                setAdaptiveRetryAvailable(true);
+              }
+              return;
+            }
+            if (settleRes.snapshot.slots.length > 0) {
+              const seq = coordinator.beginRequest();
+              const nextIdx = settleRes.snapshot.nextIndex;
+              await startAdaptiveSlot(settleRes.snapshot.slots[nextIdx]!, {
+                roundNo: settleRes.snapshot.roundNo,
+                roundSlots: settleRes.snapshot.slots,
+                slotIndex: nextIdx,
+                normalIndex: nextIdx,
+                intent: 'normal',
+                seq
+              });
+              return;
+            }
+          }
+          // Skip during a replay returns to the current normal slot without marking a skip.
+        }
+
+        const snap = coordinator.getSnapshot();
+        if (snap.slots.length > 0 && snap.nextIndex < snap.slots.length) {
+          const seq = coordinator.beginRequest();
+          await startAdaptiveSlot(snap.slots[snap.nextIndex]!, {
+            roundNo: snap.roundNo,
+            roundSlots: snap.slots,
+            slotIndex: snap.nextIndex,
+            normalIndex: snap.nextIndex,
+            intent: 'normal',
+            seq
+          });
+          return;
+        }
+
+        // At round boundary: share the in-flight prepareNextRound promise with the modal.
+        const pendingRoundNo = completedRef.current?.pendingRoundNo ?? snap.roundNo;
+        const seq = coordinator.getGeneration();
+        setCompletedSet((prev) =>
+          prev
+            ? {
+                ...prev,
+                preparingNextRound: true,
+                nextRoundError: null
+              }
+            : prev
+        );
+        const prepared = await prepareNextAdaptiveRoundForModal(seq, pendingRoundNo);
+        if (!coordinator.isCurrent(seq, getIsAdaptiveEligible)) {
+          return;
+        }
+        if (prepared && prepared.slots.length > 0) {
+          const startSeq = coordinator.beginRequest();
+          await startAdaptiveSlot(prepared.slots[0]!, {
+            roundNo: prepared.roundNo,
+            roundSlots: prepared.slots,
+            slotIndex: 0,
+            normalIndex: 0,
+            intent: 'normal',
+            seq: startSeq
+          });
+        }
+      } finally {
+        coordinator.releaseLaunchLock(lockToken);
+      }
+    },
+    [
+      enterAdaptiveMode,
+      getCoordinator,
+      getIsAdaptiveEligible,
+      prepareNextAdaptiveRoundForModal,
+      startAdaptiveSlot
+    ]
   );
 
   const startExamSession = useCallback(
     async (tierId: RankTierId | string) => {
+      getCoordinator().invalidate();
+      adaptiveRetryFnRef.current = null;
+      setAdaptiveRetryAvailable(false);
+      setActualEngine('exam');
       loadSeqRef.current += 1;
       const reqId = loadSeqRef.current;
 
@@ -1042,59 +1827,23 @@ export function PracticeView({
         }
       }
     },
-    [clearHeldKeys, finalizeCurrentEngine, flushEvents, resetSmartTimer]
+    [clearHeldKeys, finalizeCurrentEngine, flushEvents, getCoordinator, resetSmartTimer, setActualEngine]
   );
 
   const startAutoModeRun = useCallback(
     async (metas?: WordbankMeta[], bannerPrefix?: string) => {
       const p = prefsRef.current;
-      if (p.autoCoachEngine !== 'classic') {
-        setLoading(true);
-        try {
-          const plan = await api.getAdaptiveCoachPlan();
-          if (unmountedRef.current) return;
-          if (plan && plan.stages.length > 0) {
-            adaptivePlanRef.current = plan;
-            setAdaptivePlan(plan);
-            const idx = adaptiveStageIdxRef.current % plan.stages.length;
-            const st = plan.stages[idx];
-            adaptiveStageIdxRef.current = idx;
-            setAdaptiveStageIdx(idx);
-            if (bannerPrefix) {
-              showTransientBanner(`${bannerPrefix}${st.label}`);
-            }
-            await startBankSession(st.bankId, {
-              isAuto: true,
-              targetLines: st.targetLines,
-              stageId: st.id,
-              stageLabel: `智能 ${idx + 1}/${plan.stages.length} · ${st.label}`,
-              stageTip: st.tip,
-              metasOverride: metas
-            });
-            return;
-          }
-        } catch {
-          if (unmountedRef.current) return;
-        }
-        showTransientBanner('暂用经典训练', 'warn');
+      if (p.autoCoachEngine !== 'classic' && (p.practiceMode ?? 'standard') === 'standard') {
+        await enterAdaptiveMode(metas, bannerPrefix);
+        return;
       }
-      coachRef.current.ensureDate();
-      const st = coachRef.current.getCurrentStage();
-      const remaining = Math.max(1, st.targetLines - st.lineInStage);
-      if (bannerPrefix) {
-        showTransientBanner(`${bannerPrefix}${coachRef.current.getStatusLabel()}`);
-      }
-      await startBankSession(st.bankId, {
-        isAuto: true,
-        targetLines: remaining,
-        stageIndex: st.stageIndex,
-        metasOverride: metas
-      });
+      await startClassicAutoCoachRun(metas, bannerPrefix);
     },
-    [showTransientBanner, startBankSession]
+    [enterAdaptiveMode, startClassicAutoCoachRun]
   );
 
   const exitExamToPractice = useCallback(() => {
+    activeExamRef.current = null;
     setActiveExam(null);
     setExamResult(null);
     setExamSubmitting(false);
@@ -1273,17 +2022,19 @@ export function PracticeView({
       if (latestPrefs.speedUnit !== prefsRef.current.speedUnit) {
         setPrefs((p) => ({ ...p, speedUnit: latestPrefs.speedUnit }));
       }
-      const savedCoach = loadAutoCoachSnapshot();
-      if (!savedCoach && prefsRef.current.autoMode) {
-        const currentSnap = coachRef.current.getSnapshot();
-        if (currentSnap.stageIndex !== 0 || currentSnap.lineInStage !== 0 || currentSnap.roundCompleted) {
-          coachRef.current = new AutoCoach();
-          const st = coachRef.current.getCurrentStage();
-          void startBankSession(st.bankId, {
-            isAuto: true,
-            targetLines: st.targetLines,
-            stageIndex: st.stageIndex
-          });
+      if (prefsRef.current.autoMode && prefsRef.current.autoCoachEngine === 'classic') {
+        const savedCoach = loadAutoCoachSnapshot();
+        if (!savedCoach) {
+          const currentSnap = coachRef.current.getSnapshot();
+          if (currentSnap.stageIndex !== 0 || currentSnap.lineInStage !== 0 || currentSnap.roundCompleted) {
+            coachRef.current = new AutoCoach();
+            const st = coachRef.current.getCurrentStage();
+            void startBankSession(st.bankId, {
+              isAuto: true,
+              targetLines: st.targetLines,
+              stageIndex: st.stageIndex
+            });
+          }
         }
       }
       rootRef.current?.focus({ preventScroll: true });
@@ -1319,6 +2070,7 @@ export function PracticeView({
     }, FLUSH_INTERVAL_MS);
 
     return () => {
+      getCoordinator().invalidate();
       window.clearInterval(interval);
       clearSmartTimer();
       cancelIdleNotify();
@@ -1498,128 +2250,153 @@ export function PracticeView({
 
   const handleReplayAdaptiveStage = useCallback(
     (idx: number) => {
-      const plan = adaptivePlanRef.current;
-      if (!plan || !plan.stages[idx]) return;
-      const st = plan.stages[idx];
-      adaptiveStageIdxRef.current = idx;
-      setAdaptiveStageIdx(idx);
-      const label = `智能 ${idx + 1}/${plan.stages.length} · ${st.label}`;
-      showTransientBanner(`智能处方 ${idx + 1}/${plan.stages.length}：${st.label}`);
-      void startBankSession(st.bankId, {
-        isAuto: true,
-        targetLines: st.targetLines,
-        stageId: st.id,
-        stageLabel: label,
-        stageTip: st.tip,
-        replayContext: {
-          bankId: st.bankId,
-          bankName: st.label,
-          targetLines: st.targetLines,
-          label,
-          stageId: st.id
-        }
+      if (activeEngineRef.current !== 'adaptive') return;
+      const slots = adaptiveSlotsRef.current;
+      const clicked = slots[idx];
+      if (!clicked) return;
+
+      const coordinator = getCoordinator();
+      const liveSnap = coordinator.getSnapshot();
+      const cfg = runConfigRef.current;
+      const roundNo = adaptiveRoundNoRef.current;
+      const isLiveRound = liveSnap.slots.length > 0 && liveSnap.roundNo === roundNo;
+      const normalIdx = isLiveRound ? liveSnap.nextIndex : slots.length;
+
+      // Clicking the active normal slot returns to normal progress (reusing items if already on it).
+      if (isLiveRound && idx === liveSnap.nextIndex) {
+        const sameLoaded =
+          !completedRef.current &&
+          cfg?.isAdaptive &&
+          cfg.roundNo === roundNo &&
+          cfg.slotId === clicked.slotId &&
+          cfg.items.length > 0 &&
+          activeBankRef.current;
+        const seq = coordinator.beginRequest();
+        void startAdaptiveSlot(clicked, {
+          roundNo,
+          roundSlots: liveSnap.slots,
+          slotIndex: idx,
+          normalIndex: idx,
+          intent: 'normal',
+          seq,
+          reuse: sameLoaded
+            ? {
+                bank: activeBankRef.current!,
+                items: cfg.items,
+                origIndices: cfg.itemOrigIndices,
+                isDynamic: cfg.isDynamic,
+                sourceBankLen: cfg.sourceBankLen
+              }
+            : undefined
+        });
+        return;
+      }
+
+      // Clicking any other stage (or revisiting after completion) is a temporary replay.
+      const reuseSame =
+        cfg?.isAdaptive &&
+        cfg.roundNo === roundNo &&
+        cfg.slotId === clicked.slotId &&
+        cfg.items.length > 0 &&
+        activeBankRef.current;
+      const seq = coordinator.beginRequest();
+      void startAdaptiveSlot(clicked, {
+        roundNo,
+        roundSlots: slots,
+        slotIndex: idx,
+        normalIndex: normalIdx,
+        intent: 'replay',
+        seq,
+        reuse: reuseSame
+          ? {
+              bank: activeBankRef.current!,
+              items: cfg.items,
+              origIndices: cfg.itemOrigIndices,
+              isDynamic: cfg.isDynamic,
+              sourceBankLen: cfg.sourceBankLen
+            }
+          : undefined
       });
     },
-    [showTransientBanner, startBankSession]
+    [getCoordinator, startAdaptiveSlot]
   );
 
   const handleRestartSet = useCallback(
-    (advanceCursor = false) => {
+    (newSet = false) => {
       if (activeExamRef.current) {
         void startExamSession(activeExamRef.current.targetTierId);
         return;
       }
-      const p = prefsRef.current;
       const cfg = runConfigRef.current;
-      // Preserve exact raw requestBankId (e.g. confusion:o:p or full-benchmark)
-      if (cfg && (cfg.requestBankId.startsWith('confusion:') || cfg.requestBankId === 'full-benchmark')) {
-        void startBankSession(cfg.requestBankId, {
-          isAuto: cfg.isAuto,
-          targetLines: cfg.requestBankId === 'full-benchmark' ? cfg.targetLineCount : undefined,
-          stageId: cfg.stageId,
-          stageLabel: cfg.stageLabel,
-          replayContext: cfg.replayContext,
-          advanceCursor,
-          modeOverride: cfg.requestBankId === 'full-benchmark' ? 'standard' : p.practiceMode
-        });
-        return;
-      }
-      if (cfg && (cfg.mode === '15s' || cfg.mode === '30s' || cfg.mode === '60s' || cfg.mode === 'survival')) {
-        void startBankSession(cfg.requestBankId, {
-          isAuto: false,
-          advanceCursor,
-          modeOverride: cfg.mode
-        });
-        return;
-      }
-      if (replayStageRef.current && p.autoMode) {
-        const rp = replayStageRef.current;
-        void startBankSession(rp.bankId, {
-          isAuto: true,
-          targetLines: rp.targetLines,
-          stageId: rp.stageId ?? null,
-          stageLabel: rp.label,
-          replayContext: rp,
-          advanceCursor
-        });
-        return;
-      }
-      if (completedRef.current && cfg) {
-        const fullTarget = Math.max(1, stageTargetRef.current);
-        const replayCtx: ReplayStageContext | null = p.autoMode
-          ? {
-              bankId: cfg.requestBankId,
-              bankName: activeBankRef.current?.name ?? cfg.displayBankId,
-              targetLines: fullTarget,
-              label: completedRef.current.stageLabel ?? activeBankRef.current?.name ?? '',
-              stageId: cfg.stageId
+
+      // Adaptive standard mode: restart reuses original items (mid-stage stays normal; post-completion is replay).
+      if (
+        cfg?.isAdaptive &&
+        activeEngineRef.current === 'adaptive' &&
+        !newSet &&
+        cfg.items.length > 0 &&
+        activeBankRef.current
+      ) {
+        const slots = adaptiveSlotsRef.current;
+        const roundNo = cfg.roundNo ?? adaptiveRoundNoRef.current;
+        const slotIdx = Math.max(0, slots.findIndex((s) => s.slotId === cfg.slotId));
+        const targetSlot = slots[slotIdx];
+        if (targetSlot) {
+          const isPostCompleteReplay = Boolean(completedRef.current);
+          const intent: 'normal' | 'replay' = isPostCompleteReplay ? 'replay' : cfg.intent;
+          const liveSnap = getCoordinator().getSnapshot();
+          const normalIdx =
+            liveSnap.slots.length > 0 && liveSnap.roundNo === roundNo
+              ? liveSnap.nextIndex
+              : slots.length;
+          const seq = getCoordinator().beginRequest();
+          void startAdaptiveSlot(targetSlot, {
+            roundNo,
+            roundSlots: slots,
+            slotIndex: slotIdx,
+            normalIndex: normalIdx,
+            intent,
+            seq,
+            reuse: {
+              bank: activeBankRef.current,
+              items: cfg.items,
+              origIndices: cfg.itemOrigIndices,
+              isDynamic: cfg.isDynamic,
+              sourceBankLen: cfg.sourceBankLen
             }
-          : null;
-        void startBankSession(cfg.requestBankId, {
-          isAuto: p.autoMode,
-          replayContext: replayCtx,
-          stageId: cfg.stageId,
-          stageLabel: cfg.stageLabel,
-          targetLines: p.autoMode ? fullTarget : undefined,
-          advanceCursor
-        });
-        return;
-      }
-      if (p.autoMode) {
-        const plan = adaptivePlanRef.current;
-        if (p.autoCoachEngine !== 'classic' && plan && plan.stages.length > 0) {
-          const st = plan.stages[adaptiveStageIdxRef.current % plan.stages.length];
-          void startBankSession(st.bankId, {
-            isAuto: true,
-            targetLines: st.targetLines,
-            stageId: st.id,
-            stageLabel: `智能 ${(adaptiveStageIdxRef.current % plan.stages.length) + 1}/${plan.stages.length} · ${st.label}`,
-            stageTip: st.tip,
-            advanceCursor
           });
           return;
         }
-        const st = coachRef.current.getCurrentStage();
-        const remaining = Math.max(1, st.targetLines - st.lineInStage);
-        void startBankSession(st.bankId, {
-          isAuto: true,
-          targetLines: advanceCursor ? st.targetLines : remaining,
-          advanceCursor,
-          stageIndex: st.stageIndex
-        });
-      } else if (cfg) {
-        void startBankSession(cfg.requestBankId, {
-          isAuto: false,
-          advanceCursor
-        });
-      } else if (activeBankRef.current) {
-        void startBankSession(activeBankRef.current.id, {
-          isAuto: false,
-          advanceCursor
-        });
       }
+      if (cfg?.isAdaptive) {
+        void enterAdaptiveMode();
+        return;
+      }
+      const bank = activeBankRef.current;
+      if (!cfg || !bank) return;
+      const replayContext = cfg.replayContext ?? (cfg.isAuto && completedRef.current ? {
+        bankId: cfg.requestBankId,
+        bankName: bank.name,
+        targetLines: cfg.targetLineCount,
+        label: completedRef.current.stageLabel ?? bank.name,
+        stageId: cfg.stageId
+      } : null);
+      // Classic coach credits each line immediately. Restart only the remaining
+      // part of a live stage, so completed lines aren't credited twice.
+      const items = cfg.isAuto && !replayContext && cfg.mode === 'standard'
+        ? cfg.items.slice(indexRef.current)
+        : cfg.items;
+      void startBankSession(cfg.requestBankId, {
+        isAuto: cfg.isAuto,
+        modeOverride: cfg.mode,
+        targetLines: cfg.isAuto ? items.length : undefined,
+        stageId: cfg.stageId,
+        stageLabel: cfg.stageLabel,
+        replayContext,
+        reuse: newSet ? undefined : { bank, items }
+      });
     },
-    [startBankSession, startExamSession]
+    [enterAdaptiveMode, getCoordinator, startAdaptiveSlot, startBankSession, startExamSession]
   );
 
   const handleReplayStageByIndex = useCallback(
@@ -1660,31 +2437,13 @@ export function PracticeView({
 
   const handleNextStage = useCallback(() => {
     const p = prefsRef.current;
-    const plan = adaptivePlanRef.current;
-    const useAdaptive =
-      p.autoMode && p.autoCoachEngine !== 'classic' && Boolean(plan && plan.stages.length > 0);
-    if (useAdaptive && plan) {
-      const nextIdx = (adaptiveStageIdxRef.current + 1) % plan.stages.length;
-      const st = plan.stages[nextIdx];
-      adaptiveStageIdxRef.current = nextIdx;
-      setAdaptiveStageIdx(nextIdx);
-      const label = `智能 ${nextIdx + 1}/${plan.stages.length} · ${st.label}`;
-      showTransientBanner(`智能处方 ${nextIdx + 1}/${plan.stages.length} · ${st.label}`);
-      void startBankSession(st.bankId, {
-        isAuto: true,
-        targetLines: st.targetLines,
-        stageId: st.id,
-        stageLabel: label,
-        stageTip: st.tip,
-        advanceCursor: true,
-        replayContext: {
-          bankId: st.bankId,
-          bankName: st.label,
-          targetLines: st.targetLines,
-          label,
-          stageId: st.id
-        }
-      });
+    if (
+      p.autoMode &&
+      activeEngineRef.current === 'adaptive' &&
+      (p.practiceMode ?? 'standard') === 'standard'
+    ) {
+      const isSkip = !completedRef.current;
+      void launchNextAdaptiveStage(isSkip);
       return;
     }
     if (p.autoMode) {
@@ -1703,14 +2462,13 @@ export function PracticeView({
       void startBankSession(targetStage.bankId, {
         isAuto: true,
         targetLines: targetStage.targetLines,
-        advanceCursor: true,
         stageIndex: targetStage.stageIndex,
         replayContext: null
       });
     } else {
       handleRestartSet(true);
     }
-  }, [handleRestartSet, showTransientBanner, startBankSession]);
+  }, [handleRestartSet, launchNextAdaptiveStage, showTransientBanner, startBankSession]);
 
   // Global keyboard capture + live 3D physical key press/release + IME/CapsLock/Shift guards
   useEffect(() => {
@@ -2158,6 +2916,16 @@ export function PracticeView({
             }
             const nextTargetItem = itemsRef.current[nextEndlessIdx];
             if (nextTargetItem) {
+              const cfgRun = runConfigRef.current;
+              const bankNow = activeBankRef.current;
+              if (cfgRun && bankNow) {
+                markPracticeLineShown(
+                  cfgRun.requestBankId,
+                  bankNow.id,
+                  nextTargetItem.targetText,
+                  Boolean(cfgRun.isDynamic)
+                );
+              }
               const nextSnap = engine.startLine(nextTargetItem);
               lineStartActiveMsRef.current = nextSnap.sessionDurationMs;
               setPaceCharIndex(null);
@@ -2180,19 +2948,39 @@ export function PracticeView({
             showTransientBanner('最近两行准度偏低，建议放慢 15% 稳住标准指法', 'warn');
           }
 
+          const cfgNow = runConfigRef.current;
           const isAuto = prefsRef.current.autoMode;
-          const useAdaptive =
-            isAuto &&
-            prefsRef.current.autoCoachEngine !== 'classic' &&
-            Boolean(adaptivePlanRef.current && adaptivePlanRef.current.stages.length > 0);
-          const isReplaying = Boolean(replayStageRef.current);
+          const useAdaptive = Boolean(
+            cfgNow?.isAdaptive && activeEngineRef.current === 'adaptive'
+          );
+          const isReplaying = cfgNow ? cfgNow.intent === 'replay' : Boolean(replayStageRef.current);
           const shouldAdvanceCoach = isAuto && !useAdaptive && !isReplaying;
-          const stageBeforeStep = isAuto ? coachRef.current.getCurrentStage() : null;
+          const stageBeforeStep = isAuto && !useAdaptive ? coachRef.current.getCurrentStage() : null;
           let autoStep = null;
           if (shouldAdvanceCoach) {
             autoStep = coachRef.current.recordLineComplete();
             saveAutoCoachSnapshot(coachRef.current.getSnapshot());
             setCoachStageTick((t) => t + 1);
+          }
+
+          if (useAdaptive && cfgNow && !isDiscarded()) {
+            const finishedItem = itemsRef.current[indexRef.current];
+            if (
+              finishedItem &&
+              (cfgNow.category === 'en_common' ||
+                cfgNow.category === 'confusion' ||
+                cfgNow.requestBankId === 'en-double' ||
+                cfgNow.requestBankId === 'en-misspelled')
+            ) {
+              for (const w of extractEnglishWords(finishedItem)) {
+                adaptiveRunWordsRef.current.add(w);
+              }
+            }
+
+            getCoordinator().recordLine(
+              outcome.completedLine.targetText,
+              Date.now()
+            );
           }
 
           const nextLineIdx = indexRef.current + 1;
@@ -2202,10 +2990,9 @@ export function PracticeView({
 
           if (reachedSetEnd) {
             const currentBankName = activeBankRef.current?.name ?? '';
-            const requestBankId = runConfigRef.current?.requestBankId ?? activeBankRef.current?.id ?? '';
-            const completedStageId = runConfigRef.current?.stageId ?? null;
+            const requestBankId = cfgNow?.requestBankId ?? activeBankRef.current?.id ?? '';
             const completedStageTitle = useAdaptive
-              ? (runConfigRef.current?.stageLabel ?? adaptivePlanRef.current?.stages[adaptiveStageIdxRef.current]?.label ?? currentBankName)
+              ? (cfgNow?.stageLabel ?? currentBankName)
               : isReplaying
                 ? (replayStageRef.current?.label ?? currentBankName)
                 : stageBeforeStep
@@ -2218,21 +3005,99 @@ export function PracticeView({
             notifySessionProgress();
             clearHeldKeys();
             cancelSpeechSynthesis();
-            // Refresh adaptive plan ONLY after flushing events at set end, re-anchoring by stage ID
-            if (useAdaptive) {
-              void refreshAdaptivePlanAfterFlush(completedStageId);
+
+            if (useAdaptive && adaptiveRunWordsRef.current.size > 0) {
+              adaptiveRecentWordsRef.current = [
+                ...adaptiveRecentWordsRef.current,
+                Array.from(adaptiveRunWordsRef.current)
+              ].slice(-2);
+              adaptiveRunWordsRef.current = new Set();
             }
-            if (summary) {
-              let nextLabel: string | null = null;
-              if (useAdaptive && adaptivePlanRef.current) {
-                const nIdx = (adaptiveStageIdxRef.current + 1) % adaptivePlanRef.current.stages.length;
-                nextLabel = `智能 ${nIdx + 1}/${adaptivePlanRef.current.stages.length} · ${adaptivePlanRef.current.stages[nIdx].label}`;
-              } else if (isAuto) {
-                const nextSt = coachRef.current.getCurrentStage();
-                nextLabel = nextSt.roundCompleted
-                  ? `自动循环 · ${nextSt.label}`
-                  : `自动 ${nextSt.stageIndex + 1}/${nextSt.totalStages} · ${nextSt.label}`;
+
+            let isRoundEnd = false;
+            let roundSummaryText: string | null = null;
+            let preparingNextRound = false;
+            let nextLabel: string | null = null;
+            let pendingRoundNo: number | undefined;
+
+            if (useAdaptive && cfgNow && !isDiscarded()) {
+              const coordinator = getCoordinator();
+              const roundNo = cfgNow.roundNo ?? adaptiveRoundNoRef.current;
+              pendingRoundNo = roundNo;
+
+              if (!isReplaying && cfgNow.slotId) {
+                const settleRes = coordinator.settleCurrentSlot(
+                  roundNo,
+                  cfgNow.slotId,
+                  'completed',
+                  Date.now()
+                );
+                isRoundEnd = settleRes.roundEnded;
+                if (settleRes.roundEnded) {
+                  // Keep frozen round visible while next round prepares asynchronously.
+                  syncAdaptiveRibbon(
+                    roundNo,
+                    adaptiveSlotsRef.current,
+                    adaptiveActiveSlotIdxRef.current,
+                    adaptiveSlotsRef.current.length,
+                    false
+                  );
+                  roundSummaryText = formatRoundSummary(roundNo, settleRes.snapshot.recent);
+                  preparingNextRound = true;
+                  const prepSeq = coordinator.getGeneration();
+                  void prepareNextAdaptiveRoundForModal(prepSeq, roundNo);
+                } else if (settleRes.snapshot.slots.length > 0) {
+                  const nIdx = settleRes.snapshot.nextIndex;
+                  const nextSlot = settleRes.snapshot.slots[nIdx]!;
+                  syncAdaptiveRibbon(
+                    roundNo,
+                    settleRes.snapshot.slots,
+                    adaptiveActiveSlotIdxRef.current,
+                    nIdx,
+                    false
+                  );
+                  const nextCopy = describeAdaptiveSlot(
+                    nextSlot,
+                    roundNo,
+                    nIdx,
+                    settleRes.snapshot.slots.length,
+                    bankMetasRef.current,
+                    adaptivePlanRef.current,
+                    settleRes.snapshot.recent
+                  );
+                  nextLabel = `${nextCopy.roleTitle} · ${nextCopy.bankName}`;
+                }
+              } else {
+                const liveSnap = coordinator.getSnapshot();
+                if (liveSnap.slots.length > 0 && liveSnap.nextIndex < liveSnap.slots.length) {
+                  const nIdx = liveSnap.nextIndex;
+                  const nextSlot = liveSnap.slots[nIdx]!;
+                  const nextCopy = describeAdaptiveSlot(
+                    nextSlot,
+                    liveSnap.roundNo,
+                    nIdx,
+                    liveSnap.slots.length,
+                    bankMetasRef.current,
+                    adaptivePlanRef.current,
+                    liveSnap.recent
+                  );
+                  nextLabel = `${nextCopy.roleTitle} · ${nextCopy.bankName}`;
+                } else {
+                  isRoundEnd = true;
+                  preparingNextRound = true;
+                  pendingRoundNo = liveSnap.roundNo;
+                  const prepSeq = coordinator.getGeneration();
+                  void prepareNextAdaptiveRoundForModal(prepSeq, liveSnap.roundNo);
+                }
               }
+            } else if (isAuto) {
+              const nextSt = coachRef.current.getCurrentStage();
+              nextLabel = nextSt.roundCompleted
+                ? `自动循环 · ${nextSt.label}`
+                : `自动 ${nextSt.stageIndex + 1}/${nextSt.totalStages} · ${nextSt.label}`;
+            }
+
+            if (summary) {
               const earnedXp = estimateSessionXp(summary.totalChars, sessionLineScaledXpRef.current);
               setModalDismissed(false);
               sharedSoundEngine.cue('complete');
@@ -2244,6 +3109,13 @@ export function PracticeView({
                 nextStageLabel: nextLabel,
                 dailyRoundCompleted: Boolean(autoStep?.dailyRoundCompleted),
                 isAuto,
+                isAdaptive: useAdaptive,
+                isRoundEnd,
+                isReplay: isReplaying,
+                roundSummaryText,
+                preparingNextRound,
+                nextRoundError: null,
+                pendingRoundNo,
                 isSprint: false,
                 isSurvival: false,
                 earnedXp,
@@ -2324,15 +3196,18 @@ export function PracticeView({
     flushMidSetQuietly,
     formatStageStatus,
     handleNextStage,
+    getCoordinator,
     handleRestartSet,
+    isDiscarded,
     notifySessionProgress,
-    refreshAdaptivePlanAfterFlush,
+    prepareNextAdaptiveRoundForModal,
     releaseControlFocus,
     resetSmartTimer,
     showTransientBanner,
     startBankSession,
     startExamSession,
-    submitExamPayload
+    submitExamPayload,
+    syncAdaptiveRibbon
   ]);
 
   const { pinnedBanks, regularBanks } = useMemo(() => {
@@ -2360,10 +3235,11 @@ export function PracticeView({
   const isSprintMode = practiceMode === '15s' || practiceMode === '30s' || practiceMode === '60s';
   const isSurvivalMode = practiceMode === 'survival';
   const useAdaptiveRibbon =
+    activeEngine === 'adaptive' &&
     prefs.autoMode &&
     !activeExam &&
-    prefs.autoCoachEngine !== 'classic' &&
-    Boolean(adaptivePlan && adaptivePlan.stages.length > 0);
+    adaptiveSlots.length > 0;
+  const adaptiveHistory = useAdaptiveRibbon ? getCoordinator().getSnapshot().recent : [];
   const targetPaceCpm = (() => {
     const pt = prefs.paceTarget ?? 'off';
     if (pt === 'off' || pt === 'ghost') return 0;
@@ -2620,9 +3496,22 @@ export function PracticeView({
   const modalPrimaryAction = completedSet
     ? completedSet.isSprint || completedSet.isSurvival
       ? { label: '原题重赛', run: () => handleRestartSet(false) }
-      : completedSet.isAuto
-        ? { label: '下一阶段', run: handleNextStage }
-        : { label: '换一组', run: () => handleRestartSet(true) }
+      : completedSet.isAdaptive
+        ? {
+            label: completedSet.nextRoundError
+              ? '重试安排下一轮'
+              : completedSet.preparingNextRound
+                ? '正在安排下一轮…'
+                : completedSet.isReplay
+                  ? '回到下一阶段'
+                  : completedSet.isRoundEnd
+                    ? '进入下一轮'
+                    : '下一阶段',
+            run: handleNextStage
+          }
+        : completedSet.isAuto
+          ? { label: '下一阶段', run: handleNextStage }
+          : { label: '换一组', run: () => handleRestartSet(true) }
     : null;
 
   const handleLaunchSurvivalRescue = useCallback(() => {
@@ -3031,6 +3920,22 @@ export function PracticeView({
             )}
           </div>
 
+          {!prefs.autoMode && !activeExam && activeBank && (
+            <button
+              type="button"
+              className="pv-icon-btn"
+              aria-label="随机换一组"
+              title="随机换一组，优先练习未出现的题目"
+              disabled={loading}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                releaseControlFocus();
+                handleRestartSet(true);
+              }}
+            >
+              <Shuffle size={15} strokeWidth={1.9} />
+            </button>
+          )}
           {prefs.autoMode && !activeExam && (
             <button
               type="button"
@@ -3125,22 +4030,40 @@ export function PracticeView({
         prefs.autoMode && (
           <div className="pv-stage-ribbon" aria-label={useAdaptiveRibbon ? '智能弱项处方阶段' : '每日 7 阶段训练进度'}>
             <div className="pv-stage-steps">
-              {useAdaptiveRibbon && adaptivePlan ? (
-                adaptivePlan.stages.map((st, idx) => {
-                  const isCurrent = idx === adaptiveStageIdx;
+              {useAdaptiveRibbon ? (
+                adaptiveSlots.map((slot, idx) => {
+                  const copy = describeAdaptiveSlot(
+                    slot,
+                    adaptiveRoundNo,
+                    idx,
+                    adaptiveSlots.length,
+                    bankMetas,
+                    adaptivePlan,
+                    adaptiveHistory
+                  );
+                  const skipped = adaptiveHistory.some(r =>
+                    r.roundNo === adaptiveRoundNo && r.slotId === slot.slotId && r.outcome === 'skipped'
+                  );
+                  const isDone = idx < adaptiveNormalSlotIdx && !skipped;
+                  const isCurrent = idx === adaptiveActiveSlotIdx && !adaptiveIsReplay;
+                  const isReplayingThis = idx === adaptiveActiveSlotIdx && adaptiveIsReplay;
                   return (
                     <button
-                      key={st.id}
+                      key={slot.slotId}
                       type="button"
-                      className={`pv-stage-pill${isCurrent ? ' is-current' : ''}`}
-                      title={`${st.tip}（${st.reason} · ${st.targetLines} 行）`}
+                      className={`pv-stage-pill${isDone ? ' is-done' : ''}${
+                        isCurrent ? ' is-current' : ''
+                      }${isReplayingThis ? ' is-replaying' : ''}`}
+                      title={`${skipped ? '已跳过 · ' : ''}${copy.bankName} · ${copy.reason}（${slot.targetLines} 行）`}
                       onClick={(e) => {
                         e.currentTarget.blur();
                         releaseControlFocus();
                         handleReplayAdaptiveStage(idx);
                       }}
                     >
-                      <span>{idx + 1}. {st.label}</span>
+                      <span>{copy.shortPill}</span>
+                      {skipped && <SkipForward size={11} aria-label="已跳过" />}
+                      {isDone && <Check size={11} strokeWidth={2.6} aria-hidden="true" />}
                     </button>
                   );
                 })
@@ -3182,41 +4105,22 @@ export function PracticeView({
               )}
             </div>
             <div className="pv-stage-actions">
-              {adaptivePlan && adaptivePlan.stages.length > 0 && (
-                <button
-                  type="button"
-                  className="pv-stage-action-btn"
-                  title="在个性化智能处方与经典 7 阶段热身之间切换"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    releaseControlFocus();
-                    const nextEngine = useAdaptiveRibbon ? 'classic' : 'adaptive';
-                    prefsRef.current = { ...prefsRef.current, autoCoachEngine: nextEngine };
-                    setPrefs((p) => ({ ...p, autoCoachEngine: nextEngine }));
-                    if (nextEngine === 'adaptive') {
-                      const st = adaptivePlan.stages[0];
-                      setAdaptiveStageIdx(0);
-                      adaptiveStageIdxRef.current = 0;
-                      void startBankSession(st.bankId, {
-                        isAuto: true,
-                        targetLines: st.targetLines,
-                        stageId: st.id,
-                        stageLabel: `智能 1/${adaptivePlan.stages.length} · ${st.label}`,
-                        stageTip: st.tip
-                      });
-                    } else {
-                      const st = coachRef.current.getCurrentStage();
-                      void startBankSession(st.bankId, {
-                        isAuto: true,
-                        targetLines: Math.max(1, st.targetLines - st.lineInStage),
-                        stageIndex: st.stageIndex
-                      });
-                    }
-                  }}
-                >
-                  {useAdaptiveRibbon ? '切经典7阶' : '切智能处方'}
-                </button>
-              )}
+              <button
+                type="button"
+                className="pv-stage-action-btn"
+                disabled={practiceMode !== 'standard' || loading}
+                title={practiceMode === 'standard' ? '在个性化智能处方与经典 7 阶段热身之间切换' : '切回标准组后可切换智能处方'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  releaseControlFocus();
+                  const nextEngine = useAdaptiveRibbon ? 'classic' : 'adaptive';
+                  prefsRef.current = { ...prefsRef.current, autoCoachEngine: nextEngine };
+                  setPrefs((p) => ({ ...p, autoCoachEngine: nextEngine }));
+                  void startAutoModeRun();
+                }}
+              >
+                {useAdaptiveRibbon ? '切经典7阶' : '切智能处方'}
+              </button>
               <button
                 type="button"
                 className="pv-stage-action-btn"
@@ -3248,7 +4152,7 @@ export function PracticeView({
         )
       )}
 
-      {prefs.autoMode && !activeExam && adaptivePlan && adaptivePlan.diagnosisBullets.length > 0 && (
+      {useAdaptiveRibbon && adaptivePlan && adaptivePlan.diagnosisBullets.length > 0 && (
         <button
           type="button"
           className={`pv-adaptive-strip${adaptiveExpanded ? ' is-expanded' : ''}`}
@@ -3412,7 +4316,24 @@ export function PracticeView({
 
         <div className="pv-stage-body" onMouseDown={releaseControlFocus}>
           {loadError ? (
-            <div className="empty-state">{loadError}</div>
+            <div className="empty-state" style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
+              <span>{loadError}</span>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  if (adaptiveRetryFnRef.current) {
+                    adaptiveRetryFnRef.current();
+                  } else if (prefsRef.current.autoMode) {
+                    void startAutoModeRun();
+                  } else {
+                    void startBankSession(prefsRef.current.selectedBankId, { isAuto: false });
+                  }
+                }}
+              >
+                {adaptiveRetryAvailable ? '重试加载词库' : '重试'}
+              </button>
+            </div>
           ) : loading && sessionItems.length === 0 ? (
             <div className="empty-state">正在生成个性化训练计划…</div>
           ) : (
@@ -3647,7 +4568,14 @@ export function PracticeView({
                   {completedSet.stageLabel && completedSet.stageLabel !== completedSet.bankName
                     ? `${completedSet.stageLabel}（${completedSet.bankName}）`
                     : completedSet.bankName}
-                  {completedSet.nextStageLabel ? ` · 下一阶段：${completedSet.nextStageLabel}` : ''}
+                  {completedSet.roundSummaryText ? ` · ${completedSet.roundSummaryText}` : ''}
+                  {completedSet.isAdaptive && completedSet.preparingNextRound
+                    ? ' · 正在安排下一轮…'
+                    : completedSet.isAdaptive && completedSet.nextRoundError
+                      ? ` · ${completedSet.nextRoundError}`
+                      : completedSet.nextStageLabel
+                        ? ` · ${completedSet.isAdaptive && completedSet.isRoundEnd ? '下一轮' : '下一阶段'} · ${completedSet.nextStageLabel}`
+                        : ''}
                 </p>
               </div>
               {completedSet.earnedXp > 0 && (
@@ -3739,7 +4667,7 @@ export function PracticeView({
               )}
               {!completedSet.isSprint && !completedSet.isSurvival && (
                 <button type="button" className="btn-secondary" onClick={() => handleRestartSet(false)}>
-                  再来一组
+                  原题重练
                 </button>
               )}
               {modalPrimaryAction && (

@@ -32,6 +32,8 @@ import {
   writeCachedResolvedTheme,
   writeStoredSpeedUnit
 } from './utils/dashboard';
+import { clearAdaptiveRotationSnapshot } from './typing/adaptiveProgress';
+import { clearPracticeDraws } from './typing/practiceDraw';
 import {
   INITIAL_UPDATE_STATE,
   formatUpdateError,
@@ -922,6 +924,8 @@ export function App() {
 
   const handleCleared = useCallback(async () => {
     clearStoredAutoCoach();
+    clearAdaptiveRotationSnapshot();
+    clearPracticeDraws();
     try {
       localStorage.removeItem(GHOST_STORAGE_KEY);
     } catch {

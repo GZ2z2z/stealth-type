@@ -57,6 +57,7 @@
 
 /* Only the equipped emblem, large preview and hovered samples move. */
 .rank-emblem :is(.steel-trace,.coal,.regalia,.prism-pulse,.facet-flash,.ice-stars) { opacity:0; }
+.rank-emblem .emblem-spark { opacity:.55; }
 @media (prefers-reduced-motion:no-preference) {
   :is(.rank-emblem[data-motion-visible], .rank-emblem[data-frame-motion=hover]:hover,
     .frame-options button:is(:hover,:focus-visible) .rank-emblem[data-frame-motion=hover]) {
@@ -69,7 +70,13 @@
     --facet:prismLight 3.3s ease-in-out infinite;
     --crown:crownGlint 3.6s ease-in-out infinite;
     --wings:wingBeat 3.9s ease-in-out infinite;
+    --aura:emblemAuraPulse 3.4s ease-in-out infinite alternate;
+    --halo:emblemHaloSpin 26s linear infinite;
+    --glint:emblemSparkle 2.8s ease-in-out infinite;
   }
+  .emblem-aura { animation:var(--aura,none); transform-origin:50px 49px; }
+  .emblem-halo { animation:var(--halo,none); transform-origin:50px 49px; }
+  .emblem-spark { animation:var(--glint,none); }
   .steel-trace { animation:var(--steel,none); }
   .frame-orbit { animation:var(--orbit,none); transform-origin:50px 54px; }
   .coal { animation:var(--spark,none); }
@@ -80,6 +87,9 @@
   .facet-flash { animation:var(--facet,none); }
   .regalia { animation:var(--crown,none); }
   .wing-plume { animation:var(--wings,none); transform-origin:47px 70px; }
+  @keyframes emblemAuraPulse { from{opacity:.42;transform:scale(.94)} to{opacity:.95;transform:scale(1.04)} }
+  @keyframes emblemHaloSpin { to{transform:rotate(360deg)} }
+  @keyframes emblemSparkle { 0%,100%{opacity:.28} 45%{opacity:1} 65%{opacity:.52} }
   @keyframes steelTrace { 0%,75%,100%{opacity:0} 15%,57%{opacity:1} 0%{stroke-dashoffset:0} 75%,100%{stroke-dashoffset:-100} }
   @keyframes emberOrbit { to {transform:rotate(-360deg)} }
   @keyframes emberRise { 0%{opacity:0;transform:translate(0,8px)} 24%{opacity:1} 85%,100%{opacity:0;transform:translate(5px,-38px)} }

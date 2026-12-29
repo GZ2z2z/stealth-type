@@ -152,8 +152,8 @@
   color:#fffbef;
 }
 .rank-ladder-item[data-rank=challenger] .rank-ladder-pill { --alloy:#ffbf42; }
-.rank-ladder-item[data-rank=grandmaster] .rank-ladder-pill { --alloy:#d68bff; }
-.rank-ladder-item[data-rank=master] .rank-ladder-pill { --alloy:#ff7659; }
+.rank-ladder-item[data-rank=grandmaster] .rank-ladder-pill { --alloy:#ff6b57; }
+.rank-ladder-item[data-rank=master] .rank-ladder-pill { --alloy:#d68bff; }
 .rank-ladder-item[aria-current] .rank-ladder-pill { outline:2px solid var(--alloy); outline-offset:1px; }
 .rank-ladder .rank-ladder-pill { padding-block:12px; }
 .rank-ladder .rank-ladder-pill.is-current { box-shadow:inset 0 -4px var(--alloy),0 0 13px color-mix(in srgb,var(--alloy) 42%,transparent); }
