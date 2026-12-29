@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { buildLineView } from '../src/layout';
 import {
   clearShuffleBags,
   isValidItem,
@@ -16,6 +17,43 @@ import {
 } from '../src/wordbanks';
 
 const BUILTIN_DIR = path.resolve(__dirname, '..', '..', 'wordbanks');
+
+test('the extension can practice every desktop pool and the mixed benchmark offline', () => {
+  const banks = loadWordbanks(BUILTIN_DIR);
+  const byId = new Map(banks.map(b => [b.id, b]));
+  const desktop = fs.readFileSync(path.resolve(BUILTIN_DIR, '../../monitor-app/src-tauri/src/pools.rs'), 'utf8');
+  const ids = Array.from(desktop.matchAll(/PoolBankSpec\s*\{\s*id:\s*"([^"]+)"/g), m => m[1]);
+  assert.ok(ids.includes('en-toefl'));
+  for (const id of [...ids, 'full-benchmark']) {
+    const bank = byId.get(id);
+    assert.ok(bank, 'missing desktop bank ' + id);
+    assert.equal(bank.items.length, 0, 'opening the picker should not generate questions');
+    const draws = Array.from({ length: id === 'full-benchmark' ? 20 : 40 }, () => pickRandomItem(bank, -1, () => 0.37).item);
+    const firstBatch = bank.items;
+    pickRandomItem(bank, -1);
+    assert.notEqual(bank.items, firstBatch, 'draw a new batch when exhausted');
+    for (const item of draws) {
+      assert.ok(isValidItem(item), id);
+      assert.match(item.targetText, /^[\x20-\x7e]+$/, id);
+    }
+    if (id === 'en-toefl') {
+      assert.match(bank.name, /TOEFL/);
+      assert.ok((bank.poolSize ?? 0) > 6000);
+      const first = draws.find(item => item.tokens[0].gloss)!;
+      assert.equal(buildLineView(first, 0, [], []).tokenHint, first.tokens[0].gloss);
+      assert.equal(buildLineView(first, first.tokens[0].keys.length, [], []).tokenHint, undefined);
+      assert.ok(draws.some(item => item.tokens.some(t => 'gloss' in t && t.gloss)));
+    }
+    if (id === 'zh-poetry') {
+      assert.ok(buildLineView(draws[0], 0, [], []).tokenHint);
+      assert.ok(draws.every(item => item.tokens.some(t => 'pinyin' in t && t.pinyin)));
+    }
+    if (id === 'full-benchmark') {
+      assert.ok(draws.some(item => item.hanziCount > 0));
+      assert.ok(draws.some(item => !item.hanziCount));
+    }
+  }
+});
 
 const EXPECTED_MINS: Record<string, number> = {
   'num-pure': 80,

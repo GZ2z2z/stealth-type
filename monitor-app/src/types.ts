@@ -674,6 +674,7 @@ export type SshTunnelState =
   | 'invalid_config'
   | 'missing_ssh'
   | 'port_in_use'
+  | 'reused'
   | 'starting'
   | 'connected'
   | 'reconnecting'

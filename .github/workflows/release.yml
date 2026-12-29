@@ -55,7 +55,7 @@ jobs:
           $assetsFile = Join-Path $env:RUNNER_TEMP 'existing-assets.txt'
           $PSNativeCommandUseErrorActionPreference = $false
           try {
-            gh release view $tagName -R $repo --json assets --jq '.assets[].name' 2>$null | Out-File -FilePath $assetsFile -Encoding utf8
+            gh release view $tagName -R $repo --json isDraft,assets --jq 'select(.isDraft == false) | .assets[].name' 2>$null | Out-File -FilePath $assetsFile -Encoding utf8
             $global:LASTEXITCODE = 0
           } finally {
             $PSNativeCommandUseErrorActionPreference = $true
@@ -200,6 +200,9 @@ jobs:
           releaseBody: |
             StealthType Windows 桌面端 v__VERSION__ 自动构建发布。
 
+            - VS Code 扩展可离线使用 25 套扩展词库和全面测试。运行「StealthType: 手动选择词库」即可搜索托福、雅思、四六级等。
+            - Windows x64 用户可安装带桌面端的 `*-win32-x64-*.vsix`，已有桌面端或使用其他平台时可安装通用 VSIX，二选一即可。
+            - Windows 桌面端会复用配置匹配的现有 SSH 隧道，并区分其他程序占用端口的情况。
             - 推荐下载 NSIS 安装包（`*-setup.exe`），安装后可在「设置 → 软件更新」内自动远程升级（minisign 签名校验）。
             - 从 `v0.6.2` 及更早免安装单文件版迁移时，请先手动运行一次 `*-setup.exe`。
             - 更新清单 `latest.json` 与签名文件 `.sig` 已由 GitHub Actions 自动生成并上传。
@@ -209,6 +212,20 @@ jobs:
           updaterJsonPreferNsis: true
           uploadUpdaterSignatures: true
           uploadPlainBinary: true
+
+      - name: Package and verify both VS Code extensions
+        if: steps.check_release.outputs.exists != 'true'
+        shell: pwsh
+        run: ./monitor-app/scripts/package-extensions.ps1
+
+      - name: Upload verified extensions to the draft
+        if: startsWith(github.ref, 'refs/tags/v') && steps.check_release.outputs.exists != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content -Raw vscode-ext/package.json | ConvertFrom-Json).version
+          gh release upload $env:GITHUB_REF_NAME "vscode-ext/stealth-type-$version.vsix" "vscode-ext/stealth-type-win32-x64-$version.vsix" --clobber
 
       - name: Build and verify sync-server when missing from existing release
         if: startsWith(github.ref, 'refs/tags/v') && steps.check_release.outputs.exists == 'true' && steps.check_release.outputs.server_exists != 'true'
@@ -247,8 +264,12 @@ jobs:
           $ver = $tag -replace '^v', ''
           $setupName = "StealthType_${ver}_x64-setup.exe"
           $assets = @(gh release view $tag -R $repo --json assets --jq '.assets[].name')
-          if (-not ($assets -contains $setupName)) {
-            throw "Expected release asset '$setupName' not found in draft release $tag."
+          $extVersion = (Get-Content -Raw vscode-ext/package.json | ConvertFrom-Json).version
+          foreach ($required in @($setupName, "$setupName.sig", "latest.json", "stealth-type-server.exe",
+              "stealth-type-$extVersion.vsix", "stealth-type-win32-x64-$extVersion.vsix")) {
+            if ($assets -notcontains $required) {
+              throw "Expected release asset '$required' not found in draft release $tag."
+            }
           }
           $directUrl = "https://github.com/$repo/releases/download/$tag/$setupName"
           $tmpDir = Join-Path $env:RUNNER_TEMP "updater-json"

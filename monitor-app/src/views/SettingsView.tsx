@@ -719,7 +719,7 @@ export function SettingsView({
           <div className="sync-hero-title-group">
             <div
               className={`update-orb ${
-                sshStatus?.state === 'connected'
+                sshStatus?.state === 'connected' || sshStatus?.state === 'reused'
                   ? 'is-ssh-ok'
                   : sshStatus?.state === 'error' ||
                       sshStatus?.state === 'invalid_config' ||
@@ -751,7 +751,7 @@ export function SettingsView({
               <div className="sync-hero-meta tabular">
                 <span
                   className={
-                    sshStatus?.state === 'connected'
+                    sshStatus?.state === 'connected' || sshStatus?.state === 'reused'
                       ? 'text-good'
                       : sshStatus?.state === 'error' ||
                           sshStatus?.state === 'invalid_config' ||
@@ -899,7 +899,7 @@ export function SettingsView({
             严格校验主机指纹（StrictHostKeyChecking=yes）
           </label>
           <span className="ssh-hint">
-            配置仅保存在本机 SQLite，不会随云端同步上传；启用前请先停用旧计划任务 StealthTypeSyncTunnel 防端口冲突。
+            配置仅保存在本机。匹配的已有隧道会自动复用，关闭开关或退出时只停止本次由软件启动的 SSH 进程。
           </span>
         </div>
       </section>

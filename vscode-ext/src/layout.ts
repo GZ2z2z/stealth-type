@@ -27,6 +27,7 @@ export interface LineView {
   slots: VisualSlot[];
   visibleKeys: KeyCharView[];
   fingerLabel: string;
+  tokenHint?: string;
   cursorIndex: number;
   targetLength: number;
 }
@@ -90,6 +91,7 @@ export function buildLineView(
   const tokenPadAfter = new Map<number, number>(); // keyIndex -> extra ch padding
 
   let keyOffset = 0;
+  let tokenHint: string | undefined;
   for (let i = 0; i < item.tokens.length; i++) {
     const tok = item.tokens[i];
     const displayWidth = getDisplayWidth(tok.display);
@@ -99,6 +101,7 @@ export function buildLineView(
     const nextKind = i + 1 < item.tokens.length ? item.tokens[i + 1].kind : null;
     const gapAfterCh = nextKind && needsMixedGap(tok.kind, nextKind) ? 1 : 0;
     const isHighlighted = cursorIndex >= startKeyIndex && cursorIndex < endKeyIndex;
+    if (isHighlighted) tokenHint = tok.gloss || tok.pinyin;
 
     slots.push({
       tokenIndex: i,
@@ -164,6 +167,7 @@ export function buildLineView(
     slots,
     visibleKeys,
     fingerLabel,
+    tokenHint,
     cursorIndex,
     targetLength: targetLen
   };

@@ -453,7 +453,8 @@ export class StealthRenderer implements vscode.Disposable {
     const line2Meta = `${inputLine}:${iCol}:${iLeadSpaces}:${prefixText}`;
     const line2PrefixDirty = themeChanged || line2Meta !== this.prevLine2Meta;
 
-    const fingerText = showFingerHint && view.fingerLabel ? view.fingerLabel : '';
+    const fingerText = [showFingerHint ? view.fingerLabel : '', view.tokenHint]
+      .filter(Boolean).join(' · ');
     const fingerKey = fingerText ? `${inputLine}:${iCol}:${fingerText}` : '';
     const fingerChanged = fingerText
       ? (themeChanged || fingerKey !== this.prevFingerKey)

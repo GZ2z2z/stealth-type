@@ -15,7 +15,8 @@
 | `vscode-ext/` | TypeScript、esbuild | 行内零修改练习、洗牌袋选题、逐键采集、防冲突 `type` 命令捕获、多窗口非阻塞输入法守护、启动监控。装饰池按十进制位宽排序，更新脏区时重绘尾部。 |
 | `monitor-app/` | Tauri 2、React、Three.js、Rust、SQLite | 独立练习室（Zen 专注模式、全局快捷键、限时冲刺、3 心精准生存、PB 影子/配速光标、英文朗读与默写、AutoCoach 2.0）、指法分析、成长、商店（188 件）、成就（108 组）、内置 SSH 加密隧道与历史。关闭窗口会退出进程，离线日志在下次运行时补录。 |
 | `sync-server/` | Rust、tiny_http、SQLite | 对齐版本 `1.4.0`，默认监听 `127.0.0.1:37890`，通过内置或独立 SSH 隧道同步，部署说明见 [Windows 部署](../sync-server/deploy/README.md)。 |
-| `monitor-app/scripts/sync_wordbanks.py` | uv、pypinyin | 以 `vscode-ext/wordbanks/` 为单源，为桌面词库添加带调拼音，校验 **16 套内置精选词库（7,080 条）**；桌面端额外集成 **25 套压缩扩展词池（118,822 条，合计 125,902 条）** 及自定义文本规范化导入。 |
+| `monitor-app/scripts/sync_wordbanks.py` | uv、pypinyin | 从 `vscode-ext/wordbanks/` 校验 16 套精选词库，为桌面端添加带调拼音。 |
+| `vscode-ext/build-pools.mjs` | Node.js | 扩展测试和打包时，从桌面端的 7 个压缩文件生成 25 套词库的目录、行数据和偏移索引。修改 `pools.rs` 的分类时同步核对筛选规则，检查 VSIX 中的 `dist/pools/`。 |
 
 ### 跨进程数据流与核心契约（详见 [shared/contract.md](../shared/contract.md)）
 1. **VS Code → 桌面端**：写入 `%USERPROFILE%\.stealth-type\events.jsonl` 并 best-effort 推送至本地 `http://127.0.0.1:<port>/ingest`（Bearer 鉴权、`2 MiB`/`5,000` 限流、`Origin` `403`）；桌面端后台每 1s 分块轮询 `events.jsonl` 补齐离线记录，并支持 `events.jsonl` 自动安全轮转。

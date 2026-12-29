@@ -15,6 +15,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const SSH_META_KEY: &str = "ssh_tunnel_config";
+#[cfg(windows)]
+mod listener;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -96,19 +98,19 @@ mod win_job {
         })
     }
 
-    pub(crate) fn attach_child(child: &Child) {
-        if let Some(job) = shared_kill_job() {
-            unsafe {
-                let _ = AssignProcessToJobObject(job as *mut c_void, child.as_raw_handle());
-            }
+    pub(crate) fn attach_child(child: &Child) -> std::io::Result<()> {
+        let job = shared_kill_job().ok_or_else(|| std::io::Error::other("无法建立进程清理任务"))?;
+        if unsafe { AssignProcessToJobObject(job as *mut c_void, child.as_raw_handle()) } == 0 {
+            return Err(std::io::Error::last_os_error());
         }
+        Ok(())
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 mod win_job {
     use super::Child;
-    pub(crate) fn attach_child(_child: &Child) {}
+    pub(crate) fn attach_child(_child: &Child) -> std::io::Result<()> { Ok(()) }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -402,6 +404,22 @@ fn is_local_port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(350)).is_ok()
 }
 
+// A zero PID means a listener exists but its owner could not be verified.
+fn local_listener(port: u16) -> Option<u32> {
+    #[cfg(windows)]
+    if let Ok(Some(pid)) = listener::owner(port) {
+        return Some(pid);
+    }
+    // A dual-stack listener can be absent from the IPv4 table.
+    is_local_port_open(port).then_some(0)
+}
+
+impl Drop for SshTunnelManager {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 fn sleep_interruptible(gen: u64, generation: &AtomicU64, shutdown: &AtomicBool, total: Duration) -> bool {
     let step = Duration::from_millis(250);
     let deadline = Instant::now() + total;
@@ -521,20 +539,31 @@ impl SshTunnelManager {
             let mut attempt = 0usize;
 
             while !shutdown.load(Ordering::SeqCst) && generation.load(Ordering::SeqCst) == gen {
-                // Detect if the local port is already bound (e.g., old scheduled task still running)
-                if is_local_port_open(clean.local_port) {
+                if let Some(owner) = local_listener(clean.local_port) {
+                    #[cfg(windows)]
+                    let reusable = owner != 0 && listener::compatible(owner, &ssh_path, &clean);
+                    #[cfg(not(windows))]
+                    let reusable = false;
                     if let Ok(mut rt) = runtime.lock() {
                         if generation.load(Ordering::SeqCst) != gen {
                             break;
                         }
-                        rt.pid = None;
-                        rt.state = "port_in_use".to_string();
-                        rt.message = format!(
-                            "本地端口 {} 已被占用（若旧计划任务 StealthTypeSyncTunnel 仍在运行，请先停用）",
-                            clean.local_port
-                        );
+                        rt.last_error = None;
+                        if reusable {
+                            attempt = 0;
+                            rt.pid = Some(owner);
+                            rt.state = "reused".into();
+                            rt.message = format!("复用已有 SSH 隧道（端口 {}，PID {owner}），断开后自动接管", clean.local_port);
+                        } else {
+                            rt.pid = None;
+                            rt.state = "port_in_use".into();
+                            let who = if owner == 0 { "无法确认占用者".into() } else { format!("PID {owner}") };
+                            rt.message = format!("本地端口 {} 已被占用（{who}），请核对转发配置或更换本地端口", clean.local_port);
+                        }
                     }
-                    if !sleep_interruptible(gen, &generation, &shutdown, Duration::from_secs(5)) {
+                    // Monitor passively. Never put an external PID in our killable child slot.
+                    let delay = if reusable { 10 } else { 30 };
+                    if !sleep_interruptible(gen, &generation, &shutdown, Duration::from_secs(delay)) {
                         break;
                     }
                     continue;
@@ -568,7 +597,19 @@ impl SshTunnelManager {
                 };
 
                 let pid = spawned.id();
-                win_job::attach_child(&spawned);
+                if let Err(err) = win_job::attach_child(&spawned) {
+                    let _ = spawned.kill();
+                    let _ = spawned.wait();
+                    if let Ok(mut rt) = runtime.lock() {
+                        if generation.load(Ordering::SeqCst) == gen {
+                            rt.pid = None;
+                            rt.state = "error".into();
+                            rt.message = format!("无法托管 SSH 进程，已停止本次连接：{err}");
+                            rt.last_error = Some(rt.message.clone());
+                        }
+                    }
+                    break;
+                }
                 let last_stderr = Arc::new(Mutex::new(None::<String>));
                 let stderr_handle = spawned.stderr.take().map(|stderr| {
                     let slot = last_stderr.clone();
@@ -633,7 +674,11 @@ impl SshTunnelManager {
                         break;
                     }
 
-                    if !connected && is_local_port_open(clean.local_port) {
+                    #[cfg(windows)]
+                    let ready = !connected && listener::owner(clean.local_port) == Ok(Some(pid));
+                    #[cfg(not(windows))]
+                    let ready = !connected && is_local_port_open(clean.local_port);
+                    if ready {
                         connected = true;
                         attempt = 0;
                         if let Ok(mut rt) = runtime.lock() {
@@ -695,6 +740,34 @@ impl SshTunnelManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreign_listener_is_not_mistaken_for_a_scheduled_task_or_terminated() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cfg = SshTunnelConfig {
+            enabled: true,
+            host: "localhost".into(),
+            username: "test".into(),
+            local_port: port,
+            ..Default::default()
+        };
+        let manager = SshTunnelManager::new(cfg);
+        let until = Instant::now() + Duration::from_secs(5);
+        while manager.status().state == "starting" && Instant::now() < until {
+            thread::sleep(Duration::from_millis(30));
+        }
+        let status = manager.status();
+        manager.stop();
+        if status.state == "missing_ssh" {
+            return;
+        }
+        assert_eq!(status.state, "port_in_use");
+        assert!(!status.message.contains("StealthTypeSyncTunnel"));
+        #[cfg(windows)]
+        assert!(status.message.contains(&std::process::id().to_string()));
+        assert!(is_local_port_open(port));
+    }
 
     #[test]
     fn ssh_tunnel_validates_rejects_option_injection_and_builds_args() {

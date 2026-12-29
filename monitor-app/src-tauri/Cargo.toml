@@ -1,6 +1,6 @@
 [package]
 name = "stealth-type-monitor"
-version = "1.4.2"
+version = "1.4.3"
 edition = "2021"
 description = "StealthType desktop typing telemetry monitor"
 
@@ -26,7 +26,8 @@ dirs = "5"
 flate2 = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_NetworkManagement_IpHelper"] }
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 
 [profile.release]
 # Balanced fast multi-core release builds (keep opt-level "s" & strip for compact binaries).

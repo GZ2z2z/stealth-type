@@ -2,7 +2,7 @@
   "name": "stealth-type",
   "displayName": "StealthType 隐蔽指法练习",
   "description": "Zero-edit comment-disguised standard touch typing trainer inside VS Code with real-time finger hints and desktop telemetry.",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "publisher": "b4dman",
   "license": "MIT",
   "repository": {
@@ -320,14 +320,15 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p tsconfig.json",
+    "compile": "node build-pools.mjs && tsc -p tsconfig.json",
+    "pretest": "node build-pools.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
     "lint": "oxlint src test",
     "test": "tsc -p tsconfig.test.json && node --test \"out/test/*.test.js\"",
     "build": "node esbuild.mjs --production",
     "build:dev": "node esbuild.mjs --dev",
-    "package": "node esbuild.mjs --production && npx @vscode/vsce package --no-dependencies",
-    "package:win": "node esbuild.mjs --production --with-monitor && npx @vscode/vsce package --no-dependencies --target win32-x64"
+    "package": "node esbuild.mjs --production && npx --yes @vscode/vsce@4.1.1 package --no-dependencies",
+    "package:win": "node esbuild.mjs --production --with-monitor && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --target win32-x64"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

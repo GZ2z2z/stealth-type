@@ -110,7 +110,7 @@ if ($DryRun) {
     Write-Host "    1. Run wordbank check, desktop/vscode-ext checks, Rust tests & clippy (unless -SkipTests)"
     Write-Host "    2. Run 'npx tauri build' with key at $KeyPath and build stealth-type-server.exe"
     Write-Host "    3. Generate direct-URL latest.json for $tag"
-    Write-Host "    4. Verify HEAD is on origin, create --draft release, upload all 5 assets, and publish with $publishFlag"
+    Write-Host "    4. Verify both VSIX packages and HEAD on origin, upload all 7 assets to a draft, and publish with $publishFlag"
     return
 }
 
@@ -260,7 +260,9 @@ $latestPath = Join-Path $stageDir 'latest.json'
     [System.Text.UTF8Encoding]::new($false)
 )
 
-# 8. Verify HEAD is already pushed to origin, then atomically create --draft -> upload all 5 assets -> publish
+# 8. Verify both extensions before creating the draft.
+$packages = @(& (Join-Path $scriptDir 'package-extensions.ps1'))
+if ($packages.Count -ne 2) { throw 'Expected universal and Windows VSIX packages.' }
 $notesPath = Join-Path $stageDir 'notes.md'
 [System.IO.File]::WriteAllText($notesPath, $releaseNotes, [System.Text.UTF8Encoding]::new($false))
 Push-Location $repoRoot
@@ -303,8 +305,8 @@ if (-not $releaseExists) {
     Write-Host "==> Updating existing release $tag..."
 }
 
-Write-Host "==> Uploading all 5 release assets for $tag..."
-Invoke-Native gh release upload $tag $setupPath $sigPath $latestPath $portableStage $syncServerPath -R $Repo --clobber
+Write-Host "==> Uploading all 7 release assets for $tag..."
+Invoke-Native gh release upload $tag $setupPath $sigPath $latestPath $portableStage $syncServerPath $packages[0] $packages[1] -R $Repo --clobber
 Invoke-Native gh release edit $tag -R $Repo --notes-file $notesPath --draft=false $publishFlag
 
 Push-Location $repoRoot

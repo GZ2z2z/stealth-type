@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import esbuild from 'esbuild';
+import './build-pools.mjs';
 
 const isDev = process.argv.includes('--dev');
 const outfile = 'dist/extension.js';

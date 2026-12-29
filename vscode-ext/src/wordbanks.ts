@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { addPoolBanks } from './pools';
 
 export type TokenKind = 'zh' | 'en' | 'num' | 'punct' | 'space';
 
@@ -7,6 +8,8 @@ export interface PromptToken {
   display: string;
   keys: string;
   kind: TokenKind;
+  gloss?: string;
+  pinyin?: string;
 }
 
 export interface WordbankItem {
@@ -21,6 +24,9 @@ export interface Wordbank {
   name: string;
   mode: 'zh' | 'en' | 'mixed';
   items: WordbankItem[];
+  poolSize?: number;
+  layer?: 'muscle' | 'vocab' | 'corpus';
+  draw?: (rng: () => number, lines?: number) => WordbankItem[];
 }
 
 export const MAX_BANK_FILE_BYTES = 10 * 1024 * 1024;
@@ -28,7 +34,7 @@ export const MAX_ITEM_TOKENS = 120;
 export const MAX_ITEM_TARGET_LENGTH = 200;
 
 const VALID_TOKEN_KINDS = new Set<TokenKind>(['zh', 'en', 'num', 'punct', 'space']);
-const RESERVED_USER_BANK_IDS = new Set(['weak-drill', '__auto__']);
+const RESERVED_USER_BANK_IDS = new Set(['weak-drill', '__auto__', 'full-benchmark']);
 
 interface RawToken {
   display: string;
@@ -325,6 +331,7 @@ export function loadWordbanks(
       byId.set(bank.id, bank);
     }
   }
+  addPoolBanks(path.resolve(builtinDir, '../dist/pools'), byId);
   return Array.from(byId.values());
 }
 
@@ -398,6 +405,10 @@ export function pickRandomItem(
   lastIndex: number,
   rng: () => number = Math.random
 ): { item: WordbankItem; index: number } {
+  if (bank.draw && (!bank.items.length || !shuffleBags.get(bank.id)?.queue.length)) {
+    bank.items = bank.draw(rng);
+    shuffleBags.delete(bank.id);
+  }
   if (bank.items.length === 0) {
     throw new Error(`Wordbank ${bank.id} is empty`);
   }

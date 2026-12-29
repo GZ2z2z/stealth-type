@@ -280,7 +280,7 @@ class StealthTypeController implements vscode.Disposable {
   private refreshWeakDrillBank(): void {
     this.weakRefreshSeq++;
     this.weakProfile = analyzeWeaknesses(getDataDir());
-    const weakBank = buildWeakDrillBank(this.weakProfile, this.staticBanks);
+    const weakBank = buildWeakDrillBank(this.weakProfile, this.staticBanks.filter(b => !b.draw));
     this.banks = [...this.staticBanks, weakBank];
     if (this.currentBank?.id === 'weak-drill') {
       this.currentBank = weakBank;
@@ -297,7 +297,7 @@ class StealthTypeController implements vscode.Disposable {
       return;
     }
     this.weakProfile = profile;
-    const weakBank = buildWeakDrillBank(this.weakProfile, this.staticBanks);
+    const weakBank = buildWeakDrillBank(this.weakProfile, this.staticBanks.filter(b => !b.draw));
     this.banks = [...this.staticBanks, weakBank];
     if (this.currentBank?.id === 'weak-drill') {
       this.currentBank = weakBank;
@@ -382,13 +382,18 @@ class StealthTypeController implements vscode.Disposable {
               ? `${b.items.length} 条 · 仅 0-9，专注顶排十指盲打`
               : b.id === 'sym-pure'
                 ? `${b.items.length} 条 · 仅 ASCII 符号，覆盖全部 32 个符号`
-                : `${b.items.length} 条`,
+                : b.id === 'full-benchmark'
+                  ? '跨词库随机抽取 20 题'
+                  : b.layer
+                    ? `${b.poolSize} 条 · ${({ muscle: '指法', vocab: '词汇', corpus: '语料' })[b.layer]}`
+                    : `${b.items.length} 条`,
         detail: b.id === this.currentBank?.id && !this.autoMode ? '当前练习中' : undefined,
         bankId: b.id
       }))
     ];
     const picked = await vscode.window.showQuickPick(items, {
-      placeHolder: '手动选择词库（或切回自动强化模式）'
+      placeHolder: '手动选择词库（或切回自动强化模式）',
+      matchOnDescription: true
     });
     if (this.disposed || !picked) {
       return;
